@@ -34,7 +34,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 const fr = d => (d ? d.split('-').reverse().join('/') : '');
 const uniq = a => [...new Set(a.filter(Boolean))];
 
-function createWatcher({ getConfig, indexer, history, plex, qbit, tmdb, bestOf, has, RE_1080, RE_4K }) {
+function createWatcher({ getConfig, indexer, history, media, qbit, tmdb, bestOf, has, RE_1080, RE_4K }) {
   let state = { enabled: true, items: [], log: [] };
   try { state = { ...state, ...JSON.parse(fs.readFileSync(FILE, 'utf8')) }; } catch (e) { /* première fois */ }
   let running = false;
@@ -110,8 +110,8 @@ function createWatcher({ getConfig, indexer, history, plex, qbit, tmdb, bestOf, 
     it.onIndexer = false;
     const early = !!(it.date && it.date > today());
     if (early && !signal(it)) { it.note = t('⏳ Sort le {date} · flux {site} surveillé', { date: fr(it.date), site: site() }); return 0; }
-    const [pres] = await plex.presence(cfg.plex.url, cfg.plex.token, [it]);
-    if (pres.present) { it.done = true; it.note = t('✅ Déjà sur Plex'); return 0; }
+    const [pres] = await media.presence([it]);
+    if (pres.present) { it.done = true; it.note = t('✅ Déjà sur {srv}'); return 0; }
     it.onIndexer = true;
     if (!due(it)) return 0; // rien de nouveau : la note précédente reste vraie
     await gently();
@@ -174,7 +174,7 @@ function createWatcher({ getConfig, indexer, history, plex, qbit, tmdb, bestOf, 
         if (!s.aired && wanted(packs[s.number] || []).length) out = s.episodes; // saison mise en ligne d'un coup
       }
       if (out < 1) { notes.push(t('S{n} pas encore diffusée', { n: pad(s.number) })); waiting = true; continue; }
-      const chk = await plex.check(cfg.plex.url, cfg.plex.token, { titles: uniq([it.title, it.originalTitle]), type: 'tv', tmdbId: it.id, season: s.number, expectedEpisodes: out });
+      const chk = await media.check({ titles: uniq([it.title, it.originalTitle]), type: 'tv', tmdbId: it.id, season: s.number, expectedEpisodes: out });
       const have = chk.haveEpisodes || [];
       const grabbed = e => it.grabbed.includes(`S${s.number}E${e}`);
       const missing = Array.from({ length: out }, (_, i) => i + 1).filter(e => !have.includes(e) && !grabbed(e));

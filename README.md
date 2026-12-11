@@ -4,7 +4,7 @@
 
 **Cherchez un film ou une série, voyez ce que vous avez déjà sur Plex, et envoyez la meilleure version à qBittorrent en un clic.** Suivez les sorties des plateformes : ce qui paraît est récupéré tout seul, dans la version que vous avez choisie.
 
-Une seule petite application web (un conteneur, un port), qui parle à **TMDB**, à votre **indexeur Torznab** (Prowlarr, Jackett ou un tracker compatible), à **Plex** (facultatif) et à **qBittorrent**. Aucun serveur tiers, aucune télémétrie, aucune vérification de mise à jour.
+Une seule petite application web (un conteneur, un port), qui parle à **TMDB**, à votre **indexeur Torznab** (Prowlarr, Jackett ou un tracker compatible), à **Plex** ou **Jellyfin** (facultatif) et à **qBittorrent**. Aucun serveur tiers, aucune télémétrie, aucune vérification de mise à jour.
 
 > Elle ne renomme ni ne range rien : les fichiers arrivent dans le dossier de téléchargement de qBittorrent. Pour le rangement, voir [kesal-rangeur](https://github.com/keketrial/kesal-rangeur).
 
@@ -51,7 +51,7 @@ docker compose up -d --build
 docker compose logs app     # affiche le code d'installation
 ```
 
-Ouvrez **http://localhost:3085**, saisissez le code d'installation affiché dans les journaux, choisissez votre mot de passe, puis renseignez ⚙️ Réglages (TMDB, indexeur, qBittorrent, Plex).
+Ouvrez **http://localhost:3085**, saisissez le code d'installation affiché dans les journaux, choisissez votre mot de passe, puis renseignez ⚙️ Réglages (TMDB, indexeur, qBittorrent, Plex ou Jellyfin).
 
 L'image est aussi publiée à chaque version : `ghcr.io/keketrial/kesal-findarr:latest` (remplacez `build: .` par `image:` dans `docker-compose.yml`).
 
@@ -68,11 +68,13 @@ Tout est dans ⚙️ Réglages ; les variables d'environnement ne servent que de
 | `QBIT_URL`, `QBIT_USER`, `QBIT_PASS` | qBittorrent (interface web) |
 | `QBIT_SAVEPATH`, `QBIT_CATEGORY` | Dossier de destination vu par qBittorrent, catégorie (`arr`) |
 | `PLEX_URL`, `PLEX_TOKEN` | Plex, facultatif |
+| `JELLYFIN_URL`, `JELLYFIN_KEY` | Jellyfin, facultatif (clé API : Tableau de bord → Clés API) |
+| `MEDIA_SERVER` | `plex` ou `jellyfin` ; vide = celui qui est renseigné |
 | `DOWNLOAD_SPEED_MBPS`, `PROCESSING_TIME_SECONDS` | Pour le délai estimé |
 | `TRUST_PROXY` | `1` derrière un proxy inverse |
 | `AUTH=off` | Désactive le mot de passe (seulement si un proxy d'authentification est devant) |
 
-Plex ou qBittorrent sur la machine hôte : utilisez `http://host.docker.internal:PORT`. Un fichier `docker-compose.override.yml` (ignoré par git) permet d'ajouter vos réseaux Docker ou un DNS.
+Plex, Jellyfin ou qBittorrent sur la machine hôte : utilisez `http://host.docker.internal:PORT`. Un fichier `docker-compose.override.yml` (ignoré par git) permet d'ajouter vos réseaux Docker ou un DNS.
 
 ## Sécurité
 
@@ -81,13 +83,13 @@ Plex ou qBittorrent sur la machine hôte : utilisez `http://host.docker.internal
 
 ## Vie privée
 
-L'application contacte seulement : TMDB (vos recherches et les identifiants des titres), votre indexeur, Plex et qBittorrent que vous avez configurés. Votre navigateur charge les affiches depuis `image.tmdb.org`. Rien d'autre : pas de compteur d'installations, pas de vérification de mise à jour.
+L'application contacte seulement : TMDB (vos recherches et les identifiants des titres), votre indexeur, Plex ou Jellyfin et qBittorrent que vous avez configurés. Votre navigateur charge les affiches depuis `image.tmdb.org`. Rien d'autre : pas de compteur d'installations, pas de vérification de mise à jour.
 
 ## Limites
 
 - Interface en français, anglais et espagnol (choix dans ⚙️ Réglages ; par défaut, la langue du navigateur). Les noms de plateformes et de versions restent ceux des releases.
 - Les noms de version exigés (MULTI, VFF…) sont ceux des releases francophones. « Peu importe » désactive le filtre.
-- Plex uniquement (pas encore Jellyfin ni Emby) ; qBittorrent uniquement.
+- Plex ou Jellyfin, un seul à la fois (pas Emby) ; qBittorrent uniquement. Jellyfin : la reconnaissance se fait par l'identifiant TMDB des fiches, donc les films et séries doivent y être identifiés (bibliothèques de type Films / Séries).
 - L'indexeur doit gérer la recherche par identifiant TMDB (`tmdbid`) pour de bons résultats ; sinon la recherche retombe sur le titre.
 - Les dates de sortie des films sont celles de TMDB (sortie en salle), pas la date d'arrivée sur la plateforme.
 - Pas de gestion de la musique, ni de comptes multiples.

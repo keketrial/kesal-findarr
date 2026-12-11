@@ -20,9 +20,15 @@ export const locale = () => LOCALES[current];
 // Le changement de langue recharge la page : tous les textes sont relus d'un coup.
 export const setLang = lang => { localStorage.setItem('lang', lang); };
 
+// Valeurs par défaut des {variables} (ex. {srv} = Plex ou Jellyfin), valables pour tous les textes.
+// Le dernier serveur connu est gardé pour éviter un « Plex » furtif au chargement chez un utilisateur Jellyfin.
+const vars = { srv: localStorage.getItem('srv') || 'Plex' };
+export const setVars = v => { Object.assign(vars, v); if (v.srv) localStorage.setItem('srv', v.srv); };
+
 export function t(key, params) {
   const s = (DICT[current] && DICT[current][key]) || key;
-  return params ? s.replace(/\{(\w+)\}/g, (m, k) => (k in params ? params[k] : m)) : s;
+  const all = params ? { ...vars, ...params } : vars;
+  return s.replace(/\{(\w+)\}/g, (m, k) => (k in all ? all[k] : m));
 }
 
 // Date courte (« 2026-12-18 » → 18/12/2026, 18/12/2026 ou 18/12/2026 selon la langue).

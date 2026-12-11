@@ -1,10 +1,11 @@
 require('dotenv').config();
 const express = require('express');
 const { createAuth } = require('./auth');
-const { t, getLang, setLang, SUPPORTED } = require('./i18n');
+const { t, getLang, setLang, setVars, SUPPORTED } = require('./i18n');
 const torznab = require('./torznab');
 const qbit = require('./qbittorrent');
 const plexRaw = require('./plex');
+const jellyfinRaw = require('./jellyfin');
 const tmdb = require('./tmdb');
 const { createHistory } = require('./history');
 const history = createHistory();
@@ -31,7 +32,9 @@ let config = {
     savepath: process.env.QBIT_SAVEPATH || '/downloads',
     category: process.env.QBIT_CATEGORY || 'arr'
   },
+  mediaServer: process.env.MEDIA_SERVER, // 'plex' | 'jellyfin' ; vide = celui qui est renseigné
   plex: { url: process.env.PLEX_URL, token: process.env.PLEX_TOKEN },
+  jellyfin: { url: process.env.JELLYFIN_URL, key: process.env.JELLYFIN_KEY },
   tmdb: { key: process.env.TMDB_KEY, language: process.env.TMDB_LANGUAGE, region: process.env.TMDB_REGION },
   downloadSpeedMbps: parseFloat(process.env.DOWNLOAD_SPEED_MBPS) || 100,
   processingTimeSeconds: parseFloat(process.env.PROCESSING_TIME_SECONDS) || 120
@@ -53,17 +56,35 @@ function mergeDefined(target, patch) {
 try {
   config = mergeDefined(config, JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')));
 } catch (e) { /* premier démarrage */ }
-// Plex est facultatif : sans adresse ni jeton, tout est simplement « pas sur Plex ».
-const plexOn = () => !!(config.plex.url && config.plex.token);
-const plex = {
-  ...plexRaw,
-  presence: (u, t, items) => (plexOn() ? plexRaw.presence(u, t, items) : Promise.resolve(items.map(() => ({ present: false })))),
-  check: (u, t, q) => (plexOn() ? plexRaw.check(u, t, q) : Promise.resolve({ available: false, present: null, detail: null, haveEpisodes: [] })),
-  seasonsOnPlex: (u, t, titles, id) => (plexOn() ? plexRaw.seasonsOnPlex(u, t, titles, id) : Promise.resolve({ present: false, seasons: {} }))
+// Serveur de médias : Plex ou Jellyfin, facultatif. Sans adresse ni identifiants, tout est simplement « pas dessus ».
+const SERVER_NAMES = { plex: 'Plex', jellyfin: 'Jellyfin' };
+const activeServer = () => {
+  const p = !!(config.plex.url && config.plex.token), j = !!(config.jellyfin.url && config.jellyfin.key);
+  if (config.mediaServer === 'jellyfin') return j ? 'jellyfin' : null;
+  if (config.mediaServer === 'plex') return p ? 'plex' : null;
+  return p ? 'plex' : j ? 'jellyfin' : null; // pas de choix explicite : celui qui est configuré (Plex d'abord)
+};
+const media = {
+  presence: items => {
+    const s = activeServer();
+    if (!s) return Promise.resolve(items.map(() => ({ present: false })));
+    return s === 'plex' ? plexRaw.presence(config.plex.url, config.plex.token, items) : jellyfinRaw.presence(config.jellyfin.url, config.jellyfin.key, items);
+  },
+  check: q => {
+    const s = activeServer();
+    if (!s) return Promise.resolve({ available: false, present: null, detail: null, haveEpisodes: [] });
+    return s === 'plex' ? plexRaw.check(config.plex.url, config.plex.token, q) : jellyfinRaw.check(config.jellyfin.url, config.jellyfin.key, q);
+  },
+  seasons: (titles, id) => {
+    const s = activeServer();
+    if (!s) return Promise.resolve({ present: false, seasons: {} });
+    return s === 'plex' ? plexRaw.seasonsOnPlex(config.plex.url, config.plex.token, titles, id) : jellyfinRaw.seasonsOnServer(config.jellyfin.url, config.jellyfin.key, titles, id);
+  }
 };
 // Langue des titres et pays des plateformes : ceux saisis, sinon ceux qui vont avec la langue de l'interface.
 const TMDB_BY_LANG = { fr: ['fr-FR', 'FR'], en: ['en-US', 'US'], es: ['es-ES', 'ES'] };
 const applySettings = () => {
+  setVars({ srv: SERVER_NAMES[activeServer()] || 'Plex' });
   const [language, region] = TMDB_BY_LANG[getLang()] || TMDB_BY_LANG.en;
   torznab.configure({ ...config.indexer, name: config.indexer.name || t('Indexeur') });
   tmdb.configure({ ...config.tmdb, language: config.tmdb.language || language, region: config.tmdb.region || region });
@@ -100,6 +121,7 @@ app.get('/api/config', (req, res) => {
     qbitUrl: config.qbittorrent.url || '', qbitUser: config.qbittorrent.user || '',
     qbitPassSet: !!config.qbittorrent.pass, qbitSavepath: config.qbittorrent.savepath || '', qbitCategory: config.qbittorrent.category || 'arr',
     plexUrl: config.plex.url || '', plexTokenSet: !!config.plex.token,
+    jellyfinUrl: config.jellyfin.url || '', jellyfinKeySet: !!config.jellyfin.key, mediaServer: config.mediaServer || '', server: activeServer(),
     tmdbKeySet: !!config.tmdb.key, lang: getLang(),
     speed: config.downloadSpeedMbps, processingTime: config.processingTimeSeconds
   });
@@ -161,9 +183,9 @@ app.get('/api/tmdb/person/:id', async (req, res) => {
 });
 
 // Présence sur Plex d'une longue liste (filmographie) : oui / non + lien, sans le détail des épisodes.
-app.post('/api/plex/presence', async (req, res) => {
+app.post('/api/media/presence', async (req, res) => {
   const items = Array.isArray(req.body.items) ? req.body.items.slice(0, 300) : [];
-  try { res.json({ present: await plex.presence(config.plex.url, config.plex.token, items) }); }
+  try { res.json({ present: await media.presence(items) }); }
   catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -175,17 +197,17 @@ app.get('/api/tmdb/tv/:id', async (req, res) => {
 const uniq = arr => [...new Set(arr.filter(Boolean))];
 
 // Présence sur Plex de plusieurs résultats TMDB d'un coup (badges sur les affiches).
-app.post('/api/plex/batch', async (req, res) => {
+app.post('/api/media/batch', async (req, res) => {
   const items = Array.isArray(req.body.items) ? req.body.items.slice(0, 20) : [];
   const out = await Promise.all(items.map(async it => {
     try {
       const titles = uniq([it.title, it.originalTitle]);
       if (it.type !== 'tv') {
-        const r = await plex.check(config.plex.url, config.plex.token, { titles, year: it.year, type: 'movie', tmdbId: it.id });
+        const r = await media.check({ titles, year: it.year, type: 'movie', tmdbId: it.id });
         return { state: r.available ? 'complete' : 'absent', ratingKey: r.ratingKey };
       }
       // Série : on compare les épisodes présents sur Plex à ceux déjà diffusés (TMDB).
-      const onPlex = await plex.seasonsOnPlex(config.plex.url, config.plex.token, titles, it.id);
+      const onPlex = await media.seasons(titles, it.id);
       if (!onPlex.present) return { state: 'absent' };
       const { seasons } = await tmdb.tvDetails(config.tmdb.key, it.id);
       let have = 0, total = 0;
@@ -200,21 +222,23 @@ app.post('/api/plex/batch', async (req, res) => {
   res.json({ present: out });
 });
 
-// Pour les liens « Ouvrir dans Plex » : identifiant du serveur + port (l'hôte est celui du navigateur).
-app.get('/api/plex/info', async (req, res) => {
+// Serveur de médias actif + de quoi construire les liens « Ouvrir dans Plex / Jellyfin » (l'hôte est celui du navigateur).
+app.get('/api/media/info', async (req, res) => {
+  const server = activeServer();
+  if (!server) return res.json({ server: null });
   try {
-    const machineId = await cached('plex:identity', () => plex.identity(config.plex.url, config.plex.token), 60 * 60 * 1000);
-    let port = '32400';
-    try { port = new URL(config.plex.url).port || '32400'; } catch (e) { /* garde 32400 */ }
-    res.json({ machineId, port });
+    const port = (() => { try { return new URL(config[server].url).port || (server === 'plex' ? '32400' : '8096'); } catch (e) { return server === 'plex' ? '32400' : '8096'; } })();
+    if (server === 'jellyfin') return res.json({ server, name: 'Jellyfin', port });
+    const machineId = await cached('plex:identity', () => plexRaw.identity(config.plex.url, config.plex.token), 60 * 60 * 1000);
+    res.json({ server, name: 'Plex', machineId, port });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-app.get('/api/plex/check', async (req, res) => {
+app.get('/api/media/check', async (req, res) => {
   const { title, originalTitle, year, type, season, episode, episodes, tmdbId } = req.query;
   if (!title) return res.status(400).json({ error: t('Titre requis') });
   try {
-    res.json(await plex.check(config.plex.url, config.plex.token, {
+    res.json(await media.check({
       titles: uniq([title, originalTitle]), year, type: type === 'tv' ? 'tv' : 'movie', tmdbId,
       season, episode, expectedEpisodes: episodes
     }));
@@ -310,7 +334,7 @@ function seriesOverview(tmdbId, title, originalTitle) {
     const [details, releases, onPlex] = await Promise.all([
       tmdb.tvDetails(config.tmdb.key, tmdbId),
       torznab.listSeries(config.indexer.url, config.indexer.key, tmdbId),
-      plex.seasonsOnPlex(config.plex.url, config.plex.token, uniq([title, originalTitle]), tmdbId).catch(() => null)
+      media.seasons(uniq([title, originalTitle]), tmdbId).catch(() => null)
     ]);
 
     const packs = {}, eps = {};
@@ -335,7 +359,7 @@ function seriesOverview(tmdbId, title, originalTitle) {
     for (const s of details.seasons) {
       const n = onPlex?.seasons?.[s.number] || 0;
       if (n > 0 && n < s.aired) {
-        const p = await plex.check(config.plex.url, config.plex.token, { titles: uniq([title, originalTitle]), type: 'tv', tmdbId, season: s.number, expectedEpisodes: s.aired }).catch(() => null);
+        const p = await media.check({ titles: uniq([title, originalTitle]), type: 'tv', tmdbId, season: s.number, expectedEpisodes: s.aired }).catch(() => null);
         have_[s.number] = p?.haveEpisodes || [];
       }
     }
@@ -430,7 +454,7 @@ app.get('/api/search', async (req, res) => {
     if (isTv && season && !episode) {
       let have = [];
       try {
-        const p = await plex.check(config.plex.url, config.plex.token, {
+        const p = await media.check({
           titles: uniq([title, originalTitle]), type: 'tv', tmdbId, season, expectedEpisodes: summary?.aired || summary?.total
         });
         have = p.haveEpisodes || [];
@@ -510,7 +534,7 @@ app.post('/api/download', async (req, res) => {
 
 // --- Liste de suivi : téléchargement automatique des titres cochés dans le calendrier ---
 const { createWatcher } = require('./watch');
-const watcher = createWatcher({ getConfig: () => config, indexer: torznab, history, plex, qbit, tmdb, bestOf, has, RE_1080, RE_4K });
+const watcher = createWatcher({ getConfig: () => config, indexer: torznab, history, media, qbit, tmdb, bestOf, has, RE_1080, RE_4K });
 watcher.start();
 
 app.get('/api/history', (req, res) => res.json({ items: history.list() }));

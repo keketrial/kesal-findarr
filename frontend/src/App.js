@@ -4,10 +4,11 @@ import Calendar from './Calendar';
 import Seasons from './Seasons';
 import History from './History';
 import { SiteContext } from './site';
-import { t, LANGS, getLang, setLang } from './i18n';
+import { t, LANGS, getLang, setLang, setVars } from './i18n';
 import './App.css';
 
-const EMPTY = { tmdbKey: '', indexerName: '', indexerUrl: '', indexerKey: '', tmdbLanguage: '', tmdbRegion: '', qbitUrl: '', qbitUser: '', qbitPass: '', qbitSavepath: '', plexUrl: '', plexToken: '', speed: '', processingTime: '' };
+const SERVER_NAMES = { plex: 'Plex', jellyfin: 'Jellyfin' };
+const EMPTY = { tmdbKey: '', indexerName: '', indexerUrl: '', indexerKey: '', tmdbLanguage: '', tmdbRegion: '', qbitUrl: '', qbitUser: '', qbitPass: '', qbitSavepath: '', plexUrl: '', plexToken: '', jellyfinUrl: '', jellyfinKey: '', mediaServer: 'plex', speed: '', processingTime: '' };
 
 function Field({ label, value, onChange, type = 'text', placeholder }) {
   return (
@@ -38,7 +39,7 @@ function PersonView({ person, presence, PlexLink, onOpen, onBack }) {
           <div><b>{person.name}</b> <span className="small">{DEPT[person.department] || person.department}{person.birthday ? t(' · né(e) le {date}', { date: person.birthday.split('-').reverse().join('/') }) : ''}</span></div>
           {person.bio && <div className="small" style={{ marginTop: 6 }}>{person.bio}{person.bio.length >= 400 ? '…' : ''}</div>}
           <div style={{ marginTop: 8 }}>
-            {loaded ? <b className="ok">{t('✅ {n} sur Plex', { n: onPlexCount })}</b> : <span className="small">{t('Vérification de Plex…')}</span>}
+            {loaded ? <b className="ok">{t('✅ {n} sur {srv}', { n: onPlexCount })}</b> : <span className="small">{t('Vérification de {srv}…')}</span>}
             <span className="small">{t(' · {n} films et séries', { n: person.credits.length })}</span>
           </div>
         </div>
@@ -49,7 +50,7 @@ function PersonView({ person, presence, PlexLink, onOpen, onBack }) {
         {[['all', t('Tout')], ['movie', t('Films')], ['tv', t('Séries')]].map(([k, l]) =>
           <button key={k} className={'chipbtn' + (kind === k ? ' on' : '')} onClick={() => setKind(k)}>{l}</button>)}
         <span style={{ width: 12 }} />
-        {[['all', t('Tous')], ['plex', t('Sur Plex')], ['missing', t('Pas sur Plex')]].map(([k, l]) =>
+        {[['all', t('Tous')], ['plex', t('Sur {srv}')], ['missing', t('Pas sur {srv}')]].map(([k, l]) =>
           <button key={k} className={'chipbtn' + (filter === k ? ' on' : '')} onClick={() => setFilter(k)} disabled={!loaded}>{l}</button>)}
       </div>
 
@@ -64,8 +65,8 @@ function PersonView({ person, presence, PlexLink, onOpen, onBack }) {
               <div className="psub"><span className={'badge ' + (c.type === 'tv' ? 'h265' : '')}>{kindName(c.type)}</span> {c.year}</div>
               {c.roles[0] && <div className="small arole">{c.roles[0]}</div>}
               {p && (p.present
-                ? <div className="plexb ok"><PlexLink ratingKey={p.ratingKey}>{t('✅ Sur Plex')}</PlexLink></div>
-                : <div className="plexb bad">{t('Pas sur Plex')}</div>)}
+                ? <div className="plexb ok"><PlexLink ratingKey={p.ratingKey}>{t('✅ Sur {srv}')}</PlexLink></div>
+                : <div className="plexb bad">{t('Pas sur {srv}')}</div>)}
             </div>
           );
         })}
@@ -119,10 +120,12 @@ function App() {
   const loadConfig = useCallback(async () => {
     try {
       const { data } = await axios.get('/api/config');
+      setVars({ srv: SERVER_NAMES[data.server || data.mediaServer] || 'Plex' });
       setStatus(data);
       setForm(f => ({
         ...f, indexerName: data.indexerName, indexerUrl: data.indexerUrl, tmdbLanguage: data.tmdbLanguage, tmdbRegion: data.tmdbRegion, qbitUrl: data.qbitUrl, qbitUser: data.qbitUser,
-        qbitSavepath: data.qbitSavepath, plexUrl: data.plexUrl,
+        qbitSavepath: data.qbitSavepath, plexUrl: data.plexUrl, jellyfinUrl: data.jellyfinUrl,
+        mediaServer: data.mediaServer || data.server || 'plex',
         speed: String(data.speed ?? ''), processingTime: String(data.processingTime ?? '')
       }));
       if (data.lang !== getLang()) axios.post('/api/lang', { lang: getLang() }).catch(() => {});
@@ -131,23 +134,26 @@ function App() {
   }, []);
 
   useEffect(() => { loadConfig(); }, [loadConfig]);
-  useEffect(() => { axios.get('/api/plex/info').then(r => setPlexInfo(r.data)).catch(() => {}); }, []);
+  const loadMedia = useCallback(() => axios.get('/api/media/info').then(r => setPlexInfo(r.data)).catch(() => {}), []);
+  useEffect(() => { loadMedia(); }, [loadMedia]);
 
-  // Lien vers la fiche Plex :
+  // Lien vers la fiche Plex ou Jellyfin. Plex :
   //  - iPhone / iPad : lien natif plex:// (ouvre l'appli Plex, un lien web n'y fait rien d'utile) ;
   //  - sinon app.plex.tv (vous y êtes en général déjà connecté, quelle que soit l'adresse de cette page) ;
   //  - « local » = l'interface web du serveur Plex lui-même.
   const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const plexUrl = (ratingKey, mode) => {
-    if (!plexInfo || !ratingKey) return null;
+    if (!plexInfo?.server || !ratingKey) return null;
+    // Jellyfin : l'interface web du serveur, sur le même hôte que cette page.
+    if (plexInfo.server === 'jellyfin') return `http://${window.location.hostname}:${plexInfo.port}/web/index.html#!/details?id=${encodeURIComponent(ratingKey)}`;
     const key = encodeURIComponent('/library/metadata/' + ratingKey);
     if (mode === 'local') return `http://${window.location.hostname}:${plexInfo.port}/web/index.html#!/server/${plexInfo.machineId}/details?key=${key}`;
     if (mode === 'ios') return `plex://preplay/?metadataKey=${key}&server=${plexInfo.machineId}`;
     return `https://app.plex.tv/desktop/#!/server/${plexInfo.machineId}/details?key=${key}`;
   };
   // Pas de target=_blank pour plex:// (iOS l'ignore) ; les autres liens s'ouvrent dans un nouvel onglet.
-  const plexAttrs = isIOS ? {} : { target: '_blank', rel: 'noreferrer' };
-  const mainMode = isIOS ? 'ios' : undefined;
+  const plexAttrs = isIOS && plexInfo?.server === 'plex' ? {} : { target: '_blank', rel: 'noreferrer' };
+  const mainMode = isIOS && plexInfo?.server === 'plex' ? 'ios' : undefined;
   // useCallback : le composant garde la même identité d'un rendu à l'autre (sinon le lien est recréé toutes les 5 s
   // par le suivi qBittorrent et un clic en cours peut être perdu).
   const PlexLink = useCallback(({ ratingKey, children }) => {
@@ -163,12 +169,15 @@ function App() {
         tmdb: { key: form.tmdbKey, language: form.tmdbLanguage, region: form.tmdbRegion },
         indexer: { name: form.indexerName, url: form.indexerUrl, key: form.indexerKey },
         qbittorrent: { url: form.qbitUrl, user: form.qbitUser, pass: form.qbitPass, savepath: form.qbitSavepath },
+        mediaServer: form.mediaServer,
         plex: { url: form.plexUrl, token: form.plexToken },
+        jellyfin: { url: form.jellyfinUrl, key: form.jellyfinKey },
         downloadSpeedMbps: form.speed === '' ? '' : parseFloat(form.speed),
         processingTimeSeconds: form.processingTime === '' ? '' : parseFloat(form.processingTime)
       });
-      setForm(f => ({ ...f, tmdbKey: '', indexerKey: '', qbitPass: '', plexToken: '' }));
+      setForm(f => ({ ...f, tmdbKey: '', indexerKey: '', qbitPass: '', plexToken: '', jellyfinKey: '' }));
       await loadConfig();
+      loadMedia();
       setShowSettings(false);
       setMsg({ type: 'ok', text: t('Configuration enregistrée.') });
     } catch (e) {
@@ -181,7 +190,7 @@ function App() {
   // Affiche des résultats TMDB avec leur présence sur Plex. L'indexeur n'est interrogé qu'au clic sur un titre.
   const showItems = res => {
     setResults(res); setOnPlex({});
-    axios.post('/api/plex/batch', { items: res }).then(b => {
+    axios.post('/api/media/batch', { items: res }).then(b => {
       const m = {}; res.forEach((it, i) => { m[it.type + it.id] = b.data.present[i]; });
       setOnPlex(m);
     }).catch(() => {});
@@ -215,7 +224,7 @@ function App() {
       season: seasonObj?.number, episode: ep || undefined, episodes: seasonObj?.aired ?? seasonObj?.episodes
     };
     try {
-      const p = await axios.get('/api/plex/check', { params });
+      const p = await axios.get('/api/media/check', { params });
       setPlex(p.data);
       if (!p.data.available) {
         const r = await axios.get('/api/search', { params });
@@ -280,7 +289,7 @@ function App() {
       const { data } = await axios.get(`/api/tmdb/person/${id}`);
       setPerson(data);
       const items = data.credits.map(c => ({ id: c.id, type: c.type, title: c.title, originalTitle: c.originalTitle, year: c.year }));
-      const pr = await axios.post('/api/plex/presence', { items });
+      const pr = await axios.post('/api/media/presence', { items });
       const m = {}; data.credits.forEach((c, i) => { m[c.type + c.id] = pr.data.present[i]; });
       setPersonPlex(m);
     } catch (err) {
@@ -305,7 +314,7 @@ function App() {
     const item = { id: it.id, type: it.type, title: it.title, originalTitle: it.originalTitle || it.title, year: it.year, poster: it.poster, overview: it.overview || '' };
     setResults(null);
     try {
-      const pr = await axios.post('/api/plex/presence', { items: [item] });
+      const pr = await axios.post('/api/media/presence', { items: [item] });
       const p = pr.data.present[0];
       setOnPlex({ [item.type + item.id]: { state: p.present ? 'complete' : 'absent', ratingKey: p.ratingKey } });
     } catch (e) { setOnPlex({}); }
@@ -351,7 +360,7 @@ function App() {
           <div style={{ flex: '1 1 220px', minWidth: 0 }}>
             <div className="star">{t('📦 PAS DE PACK : ÉPISODE PAR ÉPISODE')}</div>
             <div className="name">{incomplete ? t(n > 1 ? '{n} épisodes à récupérer' : '{n} épisode à récupérer', { n }) : t('Saison complète : {n} épisodes', { n })}</div>
-            <div className="small" style={{ marginTop: 4 }}>{t('{size} Go au total · dispo sur Plex dans ~{eta}', { size: bundle.sizeGB, eta: bundle.estimatedLabel })}</div>
+            <div className="small" style={{ marginTop: 4 }}>{t('{size} Go au total · dispo sur {srv} dans ~{eta}', { size: bundle.sizeGB, eta: bundle.estimatedLabel })}</div>
           </div>
           <div className="grab">
             <button onClick={() => grabAll(items)} disabled={!!bulk || done === items.length}>
@@ -394,7 +403,7 @@ function App() {
         <button onClick={() => handleDownload(r)} disabled={s === 'busy' || done}>
           {s === 'busy' ? t('⏳ Envoi…') : s === 'added' ? t('✅ Envoyé') : s === 'duplicate' ? t('✅ Déjà dans qBittorrent') : t('📥 Récupérer')}
         </button>
-        {s === 'added' && <div className="small">{t('Sur Plex dans ~{eta}', { eta: r.estimatedLabel })}</div>}
+        {s === 'added' && <div className="small">{t('Sur {srv} dans ~{eta}', { eta: r.estimatedLabel })}</div>}
         {s && s !== 'busy' && !done && <div className="small graberr">{t('Erreur : {msg}', { msg: s })}</div>}
       </div>
     );
@@ -420,7 +429,7 @@ function App() {
           {status && <>
             <span className="small">TMDB {dot(status.tmdbKeySet)}</span>
             <span className="small">{site} {dot(status.indexerKeySet)}</span>
-            <span className="small">Plex {dot(status.plexTokenSet)}</span>
+            <span className="small">{SERVER_NAMES[status.server || status.mediaServer] || 'Plex'} {dot(!!status.server)}</span>
             <span className="small">qBit {dot(status.qbitPassSet)}</span>
           </>}
           <button className="ghost" onClick={() => setShowSettings(s => !s)}>{t('⚙️ Réglages')}</button>
@@ -452,8 +461,20 @@ function App() {
             <Field label={t('Utilisateur qBittorrent')} value={form.qbitUser} onChange={set('qbitUser')} />
             <Field label={t('Mot de passe qBittorrent') + (status?.qbitPassSet ? t(' (déjà enregistré)') : '')} type="password" value={form.qbitPass} onChange={set('qbitPass')} placeholder={status?.qbitPassSet ? t('•••••• (laisser vide pour garder)') : ''} />
             <Field label={t('Dossier surveillé (vu par qBittorrent)')} value={form.qbitSavepath} onChange={set('qbitSavepath')} />
-            <Field label={t('URL Plex')} value={form.plexUrl} onChange={set('plexUrl')} />
-            <Field label={t('Token Plex') + (status?.plexTokenSet ? t(' (déjà enregistré)') : '')} type="password" value={form.plexToken} onChange={set('plexToken')} placeholder={status?.plexTokenSet ? t('•••••• (laisser vide pour garder)') : ''} />
+            <div>
+              <label htmlFor="media-server">{t('Serveur de médias')}</label>
+              <select id="media-server" value={form.mediaServer} onChange={e => set('mediaServer')(e.target.value)}>
+                <option value="plex">Plex</option>
+                <option value="jellyfin">Jellyfin</option>
+              </select>
+            </div>
+            {form.mediaServer === 'jellyfin' ? <>
+              <Field label={t('URL Jellyfin')} value={form.jellyfinUrl} onChange={set('jellyfinUrl')} placeholder="http://host.docker.internal:8096" />
+              <Field label={t('Clé API Jellyfin') + (status?.jellyfinKeySet ? t(' (déjà enregistrée)') : '')} type="password" value={form.jellyfinKey} onChange={set('jellyfinKey')} placeholder={status?.jellyfinKeySet ? t('•••••• (laisser vide pour garder)') : t('Tableau de bord → Clés API')} />
+            </> : <>
+              <Field label={t('URL Plex')} value={form.plexUrl} onChange={set('plexUrl')} />
+              <Field label={t('Token Plex') + (status?.plexTokenSet ? t(' (déjà enregistré)') : '')} type="password" value={form.plexToken} onChange={set('plexToken')} placeholder={status?.plexTokenSet ? t('•••••• (laisser vide pour garder)') : ''} />
+            </>}
             <Field label={t('Vitesse de connexion (Mbps)')} type="number" value={form.speed} onChange={set('speed')} />
             <Field label={t('Temps de traitement de l\'appli (s)')} type="number" value={form.processingTime} onChange={set('processingTime')} />
             <div>
@@ -545,9 +566,9 @@ function App() {
                 {(() => {
                   const p = onPlex[it.type + it.id];
                   if (!p) return null;
-                  if (p.state === 'complete') return <div className="plexb ok"><PlexLink ratingKey={p.ratingKey}>{it.type === 'tv' ? t('✅ Complète sur Plex') : t('✅ Sur Plex')}</PlexLink></div>;
-                  if (p.state === 'partial') return <div className="plexb mid"><PlexLink ratingKey={p.ratingKey}>{t('⚠️ Incomplète sur Plex ({have}/{total} ép.)', { have: p.have, total: p.total })}</PlexLink></div>;
-                  return <div className="plexb bad">{t('Pas sur Plex')}</div>;
+                  if (p.state === 'complete') return <div className="plexb ok"><PlexLink ratingKey={p.ratingKey}>{it.type === 'tv' ? t('✅ Complète sur {srv}') : t('✅ Sur {srv}')}</PlexLink></div>;
+                  if (p.state === 'partial') return <div className="plexb mid"><PlexLink ratingKey={p.ratingKey}>{t('⚠️ Incomplète sur {srv} ({have}/{total} ép.)', { have: p.have, total: p.total })}</PlexLink></div>;
+                  return <div className="plexb bad">{t('Pas sur {srv}')}</div>;
                 })()}
               </div>
             ))}
@@ -568,9 +589,9 @@ function App() {
               : <button className="ghost" onClick={resetSelection}>{t('← Autre résultat')}</button>}
             {plexUrl(onPlex[selected.type + selected.id]?.ratingKey, mainMode) && (
               <>
-                <a className="plexbtn" href={plexUrl(onPlex[selected.type + selected.id].ratingKey, mainMode)} {...plexAttrs}>{t('▶ Ouvrir dans Plex')}</a>
-                {isIOS && <a className="small" href={plexUrl(onPlex[selected.type + selected.id].ratingKey)} target="_blank" rel="noreferrer">{t('ou dans le navigateur ↗')}</a>}
-                <a className="small" href={plexUrl(onPlex[selected.type + selected.id].ratingKey, 'local')} target="_blank" rel="noreferrer">{t('ou sur le serveur local ↗')}</a>
+                <a className="plexbtn" href={plexUrl(onPlex[selected.type + selected.id].ratingKey, mainMode)} {...plexAttrs}>{t('▶ Ouvrir dans {srv}')}</a>
+                {isIOS && plexInfo?.server === 'plex' && <a className="small" href={plexUrl(onPlex[selected.type + selected.id].ratingKey)} target="_blank" rel="noreferrer">{t('ou dans le navigateur ↗')}</a>}
+                {plexInfo?.server === 'plex' && <a className="small" href={plexUrl(onPlex[selected.type + selected.id].ratingKey, 'local')} target="_blank" rel="noreferrer">{t('ou sur le serveur local ↗')}</a>}
               </>
             )}
           </div>
@@ -592,7 +613,7 @@ function App() {
         </div>
       )}
 
-      {selected?.type === 'tv' && overview === 'loading' && <div className="banner">{t('⏳ Analyse des saisons sur {site} et Plex…', { site })}</div>}
+      {selected?.type === 'tv' && overview === 'loading' && <div className="banner">{t('⏳ Analyse des saisons sur {site} et {srv}…', { site })}</div>}
 
       {selected?.type === 'tv' && overview && overview !== 'loading' && !season && (
         <Seasons key={selected.id} seasons={overview.seasons} sent={sent} busy={bulk !== null} grabAll={grabAll} onOpen={openSeason} />
@@ -620,7 +641,7 @@ function App() {
 
       {summary && summary.onPlex && summary.onPlex.length > 0 && releases.length > 0 && (
         <div className="small" style={{ margin: '6px 2px' }}>
-          {t('Déjà sur Plex, donc masqués : {list}.', { list: summary.onPlex.map(n => 'E' + n).join(', ') })}
+          {t('Déjà sur {srv}, donc masqués : {list}.', { list: summary.onPlex.map(n => 'E' + n).join(', ') })}
         </div>
       )}
 
@@ -631,7 +652,7 @@ function App() {
           <div style={{ flex: 1 }}>
             <div className="star">{t('★ MEILLEURE VERSION')}</div>
             <div className="name">{releases[0].title}</div>
-            <div className="small" style={{ marginTop: 4 }}>{t('{quality} · {codec} · {size} Go · {seeders} sources · dispo sur Plex dans ~{eta}', { quality: releases[0].quality, codec: releases[0].codec, size: releases[0].sizeGB, seeders: releases[0].seeders, eta: releases[0].estimatedLabel })}</div>
+            <div className="small" style={{ marginTop: 4 }}>{t('{quality} · {codec} · {size} Go · {seeders} sources · dispo sur {srv} dans ~{eta}', { quality: releases[0].quality, codec: releases[0].codec, size: releases[0].sizeGB, seeders: releases[0].seeders, eta: releases[0].estimatedLabel })}</div>
           </div>
           {grabButton(releases[0])}
         </div>

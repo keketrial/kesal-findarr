@@ -9,7 +9,7 @@ Ouvrez un signalement privé : onglet **Security → Report a vulnerability** du
 - Un mot de passe unique protège toute l'interface et toute l'API (`APP_PASSWORD`, ou création au premier lancement avec un code affiché dans les journaux du conteneur).
 - Le mot de passe est stocké haché (scrypt). La session est un cookie `HttpOnly`, `SameSite=Lax` (et `Secure` derrière HTTPS), valable 30 jours ; changer le mot de passe déconnecte tous les appareils.
 - Cinq essais ratés bloquent l'adresse pendant 15 minutes.
-- Les clés (indexeur, TMDB, Plex, qBittorrent) ne ressortent jamais par l'API : l'interface sait seulement si elles sont renseignées.
+- Les clés (indexeur, TMDB, Plex, Jellyfin, qBittorrent) ne ressortent jamais par l'API : l'interface sait seulement si elles sont renseignées.
 
 ## Ce qu'il ne faut pas faire
 

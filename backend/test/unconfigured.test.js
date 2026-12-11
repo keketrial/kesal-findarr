@@ -17,7 +17,7 @@ test('sans Plex ni indexeur ni qBittorrent : messages clairs, pas d\'erreur tech
   const base = `http://127.0.0.1:${server.address().port}`;
   const get = async p => ({ status: (await fetch(base + p)).status, json: await (await fetch(base + p)).json() });
   try {
-    const plex = await get('/api/plex/check?tmdbId=1&title=X&type=movie');
+    const plex = await get('/api/media/check?tmdbId=1&title=X&type=movie');
     assert.strictEqual(plex.json.available, false);
     assert.ok(!plex.json.error);
     const search = await get('/api/search?tmdbId=1&title=X&type=movie');

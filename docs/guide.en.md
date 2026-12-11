@@ -10,7 +10,7 @@
    - **TMDB**: the free API key (themoviedb.org → Settings → API);
    - **Indexer**: its name, Torznab URL and key (Prowlarr: `http://prowlarr:9696/1/`, the key is in its settings);
    - **qBittorrent**: URL, credentials, and the destination folder *as qBittorrent sees it*;
-   - **Plex** (optional): URL and token, to spot what you already have.
+   - **Plex** or **Jellyfin** (optional): URL and token (Jellyfin: API key), to spot what you already have.
 
 The dots at the top turn green once each service is set. The **interface language** (Français, English, Español) is chosen in the same place; by default it is your browser's.
 

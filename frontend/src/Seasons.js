@@ -23,7 +23,7 @@ export default function Seasons({ seasons, sent, busy, grabAll, onOpen }) {
   const incomplete = chosen.filter(s => s.plan.missing.length);
 
   const line = s => {
-    if (s.plexComplete) return <div className="plexb ok">{t('✅ Déjà sur Plex')}</div>;
+    if (s.plexComplete) return <div className="plexb ok">{t('✅ Déjà sur {srv}')}</div>;
     if (s.status === 'upcoming') return <div className="small">{t('⏳ Pas encore diffusée')}</div>;
     const p = s.plan;
     if (!p || !p.items.length) return <div className="small">{t('❌ Rien sur {site}', { site })}</div>;
@@ -35,7 +35,7 @@ export default function Seasons({ seasons, sent, busy, grabAll, onOpen }) {
         <div className="small">
           {KIND[p.kind]}{p.kind === 'episodes' ? ` (${t(p.items.length > 1 ? '{n} fichiers' : '{n} fichier', { n: p.items.length })})` : ''} · {first.quality} {first.codec}{first.lang ? ` · ${first.lang}` : ''} · {t('{size} Go', { size: sizeGB })}
         </div>
-        {s.plexHave > 0 && <div className="plexb mid">{t('Plex : {have}/{total} épisodes', { have: s.plexHave, total: s.aired })}</div>}
+        {s.plexHave > 0 && <div className="plexb mid">{t('{srv} : {have}/{total} épisodes', { have: s.plexHave, total: s.aired })}</div>}
         {p.missing.length > 0 && <div className="small graberr">{t(p.missing.length > 1 ? '⚠️ Incomplète : {list} introuvables' : '⚠️ Incomplète : {list} introuvable', { list: eps(p.missing) })}</div>}
         {p.upcoming > 0 && <div className="small">{t(p.upcoming > 1 ? '⏳ {n} épisodes pas encore diffusés' : '⏳ {n} épisode pas encore diffusé', { n: p.upcoming })}</div>}
         {sentCount > 0 && <div className="plexb ok">{sentCount === p.items.length ? t('✅ Envoyée à qBittorrent') : t('Envoi {a}/{b}', { a: sentCount, b: p.items.length })}</div>}

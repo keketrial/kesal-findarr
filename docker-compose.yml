@@ -18,12 +18,15 @@ services:
       - QBIT_SAVEPATH=${QBIT_SAVEPATH:-}
       - PLEX_URL=${PLEX_URL:-}
       - PLEX_TOKEN=${PLEX_TOKEN:-}
+      - JELLYFIN_URL=${JELLYFIN_URL:-}
+      - JELLYFIN_KEY=${JELLYFIN_KEY:-}
+      - MEDIA_SERVER=${MEDIA_SERVER:-}
       - DOWNLOAD_SPEED_MBPS=${DOWNLOAD_SPEED_MBPS:-}
       - PROCESSING_TIME_SECONDS=${PROCESSING_TIME_SECONDS:-}
       - APP_PASSWORD=${APP_PASSWORD:-}
       - TRUST_PROXY=${TRUST_PROXY:-}
     volumes:
       - ./data:/data
-    # Plex ou qBittorrent installés sur la machine hôte : http://host.docker.internal:PORT
+    # Plex, Jellyfin ou qBittorrent installés sur la machine hôte : http://host.docker.internal:PORT
     extra_hosts:
       - "host.docker.internal:host-gateway"

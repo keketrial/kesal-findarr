@@ -10,7 +10,7 @@
    - **TMDB** : la clé API gratuite (themoviedb.org → Réglages → API) ;
    - **Indexeur** : son nom, son adresse Torznab et sa clé (Prowlarr : `http://prowlarr:9696/1/`, la clé est dans ses réglages) ;
    - **qBittorrent** : adresse, identifiants, et le dossier de destination *tel que qBittorrent le voit* ;
-   - **Plex** (facultatif) : adresse et jeton, pour repérer ce que vous avez déjà.
+   - **Plex** ou **Jellyfin** (facultatif) : adresse et jeton (Jellyfin : clé API), pour repérer ce que vous avez déjà.
 
 Les pastilles en haut de page passent au vert quand chaque service est renseigné. La **langue de l'interface** (français, English, Español) se choisit au même endroit ; par défaut, c'est celle du navigateur.
 

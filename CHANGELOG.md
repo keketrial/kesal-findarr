@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.0
+
+- Jellyfin en plus de Plex : choix du serveur de médias dans les réglages (ou `MEDIA_SERVER`), présence repérée épisode par épisode, lien « Ouvrir dans Jellyfin ». Les textes affichent le nom du serveur choisi.
+- La route `/api/plex/*` devient `/api/media/*`.
+
 ## 1.0.0
 
 Première version publique.

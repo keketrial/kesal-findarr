@@ -19,7 +19,7 @@ function setup({ aired = 0, upcoming = true } = {}) {
       listSeries: async () => { calls.push('série'); return world.series; },
       getReleaseFile: async (u, k, id) => id
     },
-    plex: { presence: async () => [{ present: false }], check: async () => ({ haveEpisodes: world.onPlex }) },
+    media: { presence: async () => [{ present: false }], check: async () => ({ haveEpisodes: world.onPlex }) },
     qbit: { addItem: async (a, b, c, buf) => { taken.push(buf); return 'added'; } },
     tmdb: { tvDetails: async () => ({ seasons: [{ number: 1, aired: world.aired, episodes: 8, upcoming: world.upcoming }] }) },
     bestOf: l => l[0], has: (n, re) => re.test(n.toLowerCase()), RE_1080: /1080p/, RE_4K: /2160p/

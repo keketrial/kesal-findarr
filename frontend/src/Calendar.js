@@ -35,7 +35,7 @@ export default function Calendar({ onOpen }) {
         if (stale) return;
         const list = r.data.items || [];
         setItems(list);
-        axios.post('/api/plex/presence', { items: list }).then(p => {
+        axios.post('/api/media/presence', { items: list }).then(p => {
           if (stale) return;
           const m = {}; list.forEach((it, i) => { m[keyOf(it)] = p.data.present[i]; });
           setPresence(m);
@@ -87,7 +87,7 @@ export default function Calendar({ onOpen }) {
         <div className="psub"><span className={'badge ' + (it.type === 'tv' ? 'h265' : '')}>{it.type === 'tv' ? t('Série') : t('Film')}</span> {mode === 'new' ? shortDate(it.date) : ''}</div>
         {it.tag && <div className="small eptag">{it.tag}</div>}
         <div className="pfs">{(it.platforms || []).map(n => <span key={n} className={'pf pf-' + n.split(/[ +]/)[0].toLowerCase()}>{n}</span>)}</div>
-        {p && (p.present ? <div className="plexb ok">✅ {it.type === 'tv' ? t('Série sur Plex') : t('Déjà sur Plex')}</div> : null)}
+        {p && (p.present ? <div className="plexb ok">✅ {it.type === 'tv' ? t('Série sur {srv}') : t('Déjà sur {srv}')}</div> : null)}
         {on
           ? <button className="followed" onClick={() => unfollow(it)}>{t('✓ Suivi')}</button>
           : <button className="follow" onClick={() => follow(it)} title={t('Télécharger automatiquement dès que c\'est sur {site}', { site })}>{t('＋ Suivre')}</button>}
@@ -101,7 +101,7 @@ export default function Calendar({ onOpen }) {
         <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
           <div>
             <b>{t('🤖 Téléchargement automatique')}</b>
-            <div className="small">{t('Les titres suivis sont récupérés tout seuls dès qu\'ils sont chez {site} et pas encore sur Plex (flux des derniers ajouts lu toutes les 30 min).', { site })}</div>
+            <div className="small">{t('Les titres suivis sont récupérés tout seuls dès qu\'ils sont chez {site} et pas encore sur {srv} (flux des derniers ajouts lu toutes les 30 min).', { site })}</div>
           </div>
           <div className="row" style={{ gap: 8 }}>
             <button className={watch.enabled ? '' : 'ghost'} onClick={toggleAuto}>{watch.enabled ? t('● Activé') : t('○ En pause')}</button>

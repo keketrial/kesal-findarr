@@ -4,7 +4,7 @@
 
 **Search for a movie or a show, see what you already have on Plex, and send the best version to qBittorrent in one click.** Follow streaming releases: what comes out is grabbed automatically, in the version you asked for.
 
-One small web app (one container, one port) that talks to **TMDB**, to your **Torznab indexer** (Prowlarr, Jackett or a compatible tracker), to **Plex** (optional) and to **qBittorrent**. No third-party server, no telemetry, no update check.
+One small web app (one container, one port) that talks to **TMDB**, to your **Torznab indexer** (Prowlarr, Jackett or a compatible tracker), to **Plex** or **Jellyfin** (optional) and to **qBittorrent**. No third-party server, no telemetry, no update check.
 
 > It does not rename or sort anything: files land in qBittorrent's download folder. For sorting, see [kesal-rangeur](https://github.com/keketrial/kesal-rangeur).
 
@@ -51,7 +51,7 @@ docker compose up -d --build
 docker compose logs app     # shows the setup code
 ```
 
-Open **http://localhost:3085**, enter the setup code shown in the logs, choose your password, then fill in ⚙️ Settings: TMDB, indexer, qBittorrent, Plex.
+Open **http://localhost:3085**, enter the setup code shown in the logs, choose your password, then fill in ⚙️ Settings: TMDB, indexer, qBittorrent, Plex or Jellyfin.
 
 The image is also published with each release: `ghcr.io/keketrial/kesal-findarr:latest` (replace `build: .` with `image:` in `docker-compose.yml`).
 
@@ -68,11 +68,13 @@ Everything is in ⚙️ Settings; environment variables are only starting values
 | `QBIT_URL`, `QBIT_USER`, `QBIT_PASS` | qBittorrent (web UI) |
 | `QBIT_SAVEPATH`, `QBIT_CATEGORY` | Destination folder as seen by qBittorrent, category (`arr`) |
 | `PLEX_URL`, `PLEX_TOKEN` | Plex, optional |
+| `JELLYFIN_URL`, `JELLYFIN_KEY` | Jellyfin, optional (API key: Dashboard → API Keys) |
+| `MEDIA_SERVER` | `plex` or `jellyfin`; empty = whichever is filled in |
 | `DOWNLOAD_SPEED_MBPS`, `PROCESSING_TIME_SECONDS` | For the estimated time |
 | `TRUST_PROXY` | `1` behind a reverse proxy |
 | `AUTH=off` | Disables the password (only if an authenticating proxy is in front) |
 
-Plex or qBittorrent on the Docker host: use `http://host.docker.internal:PORT`. A `docker-compose.override.yml` file (git-ignored) lets you add your Docker networks or a DNS.
+Plex, Jellyfin or qBittorrent on the Docker host: use `http://host.docker.internal:PORT`. A `docker-compose.override.yml` file (git-ignored) lets you add your Docker networks or a DNS.
 
 ## Security
 
@@ -81,13 +83,13 @@ Plex or qBittorrent on the Docker host: use `http://host.docker.internal:PORT`. 
 
 ## Privacy
 
-The app only contacts: TMDB (your searches and title IDs), and the indexer, Plex and qBittorrent you configured. Your browser loads posters from `image.tmdb.org`. Nothing else: no install counter, no update check.
+The app only contacts: TMDB (your searches and title IDs), and the indexer, Plex or Jellyfin and qBittorrent you configured. Your browser loads posters from `image.tmdb.org`. Nothing else: no install counter, no update check.
 
 ## Limitations
 
 - The interface is available in French, English and Spanish (pick it in ⚙️ Settings; the browser language by default). Platform and release names stay as they are.
 - The release language tags the filters know (MULTI, VFF…) are those of French-language releases. "Any" turns the filter off.
-- Plex only (no Jellyfin or Emby yet); qBittorrent only.
+- Plex or Jellyfin, one at a time (no Emby); qBittorrent only. With Jellyfin, matching relies on the TMDB IDs of your items, so movies and shows must be identified there (Movies / Shows library types).
 - The indexer should support search by TMDB id (`tmdbid`) for good results; otherwise search falls back to the title.
 - Movie dates are TMDB's (theatrical release), not the date a title reaches a platform.
 - No music, no multiple user accounts.
