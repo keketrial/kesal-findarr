@@ -1,0 +1,110 @@
+# kesal-findarr
+
+🇫🇷 Français · [🇬🇧 English](README.en.md) · [🇪🇸 Español](README.es.md)
+
+**Cherchez un film ou une série, voyez ce que vous avez déjà sur Plex, et envoyez la meilleure version à qBittorrent en un clic.** Suivez les sorties des plateformes : ce qui paraît est récupéré tout seul, dans la version que vous avez choisie.
+
+Une seule petite application web (un conteneur, un port), qui parle à **TMDB**, à votre **indexeur Torznab** (Prowlarr, Jackett ou un tracker compatible), à **Plex** (facultatif) et à **qBittorrent**. Aucun serveur tiers, aucune télémétrie, aucune vérification de mise à jour.
+
+> Elle ne renomme ni ne range rien : les fichiers arrivent dans le dossier de téléchargement de qBittorrent. Pour le rangement, voir [kesal-rangeur](https://github.com/keketrial/kesal-rangeur).
+
+<p align="center">
+  <img src="docs/saisons.jpg" alt="Saisons" width="49%">
+  <img src="docs/mobile-saisons.jpg" alt="Mobile" width="22%">
+</p>
+<p align="center">
+  <img src="docs/calendrier.jpg" alt="Calendrier" width="49%">
+  <img src="docs/historique.jpg" alt="Historique" width="49%">
+</p>
+
+## Ce que ça fait
+
+**Chercher**
+- Films, séries et acteurs, avec suggestions pendant la frappe et tolérance aux fautes de frappe (« frenshie shor » trouve *Frenchie Shore*).
+- Distribution cliquable : la filmographie d'un acteur, avec ce que vous avez déjà sur Plex.
+- Ce qui est déjà sur Plex est repéré **épisode par épisode** : une saison à moitié présente ne propose que ce qui manque.
+
+**Récupérer**
+- La meilleure version est choisie pour vous : 1080p en priorité absolue (4K seulement s'il n'y a pas de 1080p), puis AV1 > H265 > H264, puis le plus de sources. Taille, sources, codec et délai estimé sont affichés.
+- **Une saison en un clic.** Pas de pack ? Les épisodes sont pris un par un, et l'application **signale ceux qui manquent**.
+- **Plusieurs saisons d'un coup** : toutes les saisons absentes de Plex sont cochées, un seul bouton les envoie.
+
+**Suivre les sorties**
+- Calendrier des sorties (nouveaux films, nouvelles séries, nouvelles saisons, prochains épisodes) de Netflix, Prime Video, Disney+, Apple TV+, Canal+ et Paramount+, d'après TMDB.
+- Un clic sur « ＋ Suivre » : le titre est téléchargé dès qu'il apparaît chez votre indexeur, s'il n'est pas déjà sur Plex.
+- Vous exigez la version voulue : langue (MULTI VFF, MULTI, français, peu importe) et codec (H265, H265 ou AV1, AV1, peu importe). Tant qu'elle n'existe pas, rien ne part.
+- Garde-fous : versions CAM/TS ignorées, 48 h d'attente avant d'accepter du 720p, 6 téléchargements au plus par passage, jamais deux fois le même titre.
+
+**Et aussi** : historique des envois (manuels et automatiques), mot de passe, indexeur / langue / pays réglables, interface en **français, anglais et espagnol**.
+
+Guide d'utilisation : [docs/guide.md](docs/guide.md)
+
+## Installation
+
+Il faut Docker, une clé API **TMDB** gratuite ([themoviedb.org → Réglages → API](https://www.themoviedb.org/settings/api)), un client **qBittorrent** avec son interface web, et un indexeur Torznab.
+
+```bash
+git clone https://github.com/keketrial/kesal-findarr.git
+cd kesal-findarr
+cp .env.example .env        # facultatif : tout se règle aussi dans l'interface
+docker compose up -d --build
+docker compose logs app     # affiche le code d'installation
+```
+
+Ouvrez **http://localhost:3085**, saisissez le code d'installation affiché dans les journaux, choisissez votre mot de passe, puis renseignez ⚙️ Réglages (TMDB, indexeur, qBittorrent, Plex).
+
+L'image est aussi publiée à chaque version : `ghcr.io/keketrial/kesal-findarr:latest` (remplacez `build: .` par `image:` dans `docker-compose.yml`).
+
+### Réglages
+
+Tout est dans ⚙️ Réglages ; les variables d'environnement ne servent que de valeurs de départ. Les réglages sont conservés dans `./data` (à sauvegarder, il contient vos clés).
+
+| Variable | Rôle |
+|---|---|
+| `APP_PASSWORD` | Mot de passe fixé (sinon : code d'installation au premier lancement) |
+| `INDEXER_NAME`, `INDEXER_URL`, `INDEXER_KEY` | Votre indexeur Torznab (ex. `http://prowlarr:9696/1/`) |
+| `TMDB_KEY`, `TMDB_LANGUAGE`, `TMDB_REGION` | Clé TMDB, langue des titres (`fr-FR`), pays des plateformes (`FR`) ; par défaut ils suivent la langue de l'interface |
+| `APP_LANG` | Langue des messages du serveur avant la première visite (`fr`, `en`, `es`) ; ensuite elle suit celle de l'interface |
+| `QBIT_URL`, `QBIT_USER`, `QBIT_PASS` | qBittorrent (interface web) |
+| `QBIT_SAVEPATH`, `QBIT_CATEGORY` | Dossier de destination vu par qBittorrent, catégorie (`arr`) |
+| `PLEX_URL`, `PLEX_TOKEN` | Plex, facultatif |
+| `DOWNLOAD_SPEED_MBPS`, `PROCESSING_TIME_SECONDS` | Pour le délai estimé |
+| `TRUST_PROXY` | `1` derrière un proxy inverse |
+| `AUTH=off` | Désactive le mot de passe (seulement si un proxy d'authentification est devant) |
+
+Plex ou qBittorrent sur la machine hôte : utilisez `http://host.docker.internal:PORT`. Un fichier `docker-compose.override.yml` (ignoré par git) permet d'ajouter vos réseaux Docker ou un DNS.
+
+## Sécurité
+
+- Un mot de passe protège toute l'interface et toute l'API ; cinq essais ratés bloquent l'adresse 15 minutes.
+- **N'exposez pas le port directement sur Internet.** Passez par un VPN (Tailscale, WireGuard) ou un proxy inverse en HTTPS. Voir [SECURITY.md](SECURITY.md).
+
+## Vie privée
+
+L'application contacte seulement : TMDB (vos recherches et les identifiants des titres), votre indexeur, Plex et qBittorrent que vous avez configurés. Votre navigateur charge les affiches depuis `image.tmdb.org`. Rien d'autre : pas de compteur d'installations, pas de vérification de mise à jour.
+
+## Limites
+
+- Interface en français, anglais et espagnol (choix dans ⚙️ Réglages ; par défaut, la langue du navigateur). Les noms de plateformes et de versions restent ceux des releases.
+- Les noms de version exigés (MULTI, VFF…) sont ceux des releases francophones. « Peu importe » désactive le filtre.
+- Plex uniquement (pas encore Jellyfin ni Emby) ; qBittorrent uniquement.
+- L'indexeur doit gérer la recherche par identifiant TMDB (`tmdbid`) pour de bons résultats ; sinon la recherche retombe sur le titre.
+- Les dates de sortie des films sont celles de TMDB (sortie en salle), pas la date d'arrivée sur la plateforme.
+- Pas de gestion de la musique, ni de comptes multiples.
+
+## Développement
+
+```bash
+cd backend && npm ci && npm test          # tests du serveur (Node 20)
+cd frontend && npm ci && npm start        # interface en développement (proxy vers localhost:3085)
+```
+
+## Mentions
+
+Ce produit utilise l'API TMDB mais n'est ni approuvé ni certifié par TMDB.
+
+Cet outil automatise des recherches et l'envoi de fichiers .torrent à *votre* client. Il ne fournit ni indexeur ni contenu. Vous êtes responsable de ce que vous téléchargez, qui doit respecter les lois de votre pays.
+
+## Licence
+
+[MIT](LICENSE)

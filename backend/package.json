@@ -1,0 +1,17 @@
+{
+  "name": "kesal-findarr",
+  "license": "MIT",
+  "version": "1.0.0",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "APP_LANG=fr ASK_PAUSE_MS=0 node --test --test-force-exit test/"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "axios": "^1.7.2",
+    "dotenv": "^16.4.5",
+    "form-data": "^4.0.0",
+    "fast-xml-parser": "^4.4.1"
+  }
+}

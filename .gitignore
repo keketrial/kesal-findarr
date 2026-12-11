@@ -1,0 +1,6 @@
+.env
+data/
+node_modules/
+frontend/build/
+docker-compose.override.yml
+*.log

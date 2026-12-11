@@ -1,0 +1,194 @@
+import React, { useState, useEffect, useCallback, useContext } from 'react';
+import axios from 'axios';
+import { t, locale } from './i18n';
+import { SiteContext } from './site';
+
+const PLATFORMS = [['all', t('Toutes')], ['netflix', 'Netflix'], ['prime', 'Prime Video'], ['disney', 'Disney+'], ['apple', 'Apple TV+'], ['canal', 'Canal+'], ['paramount', 'Paramount+']];
+
+const longDate = d => {
+  if (!d) return t('Date inconnue');
+  const dt = new Date(d + 'T12:00:00');
+  return dt.toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long', year: dt.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
+};
+const shortDate = d => (d ? d.split('-').reverse().join('/') : '');
+const keyOf = it => it.type + it.id;
+
+export default function Calendar({ onOpen }) {
+  const site = useContext(SiteContext);
+  const [platform, setPlatform] = useState('all');
+  const [mode, setMode] = useState('soon');      // soon = calendrier à venir | new = sorties récentes
+  const [type, setType] = useState('all');
+  const [items, setItems] = useState(null);
+  const [presence, setPresence] = useState({});
+  const [err, setErr] = useState(null);
+  const [watch, setWatch] = useState({ enabled: true, items: [], log: [] });
+  const [busy, setBusy] = useState(false);
+
+  const loadWatch = useCallback(() => axios.get('/api/watch').then(r => setWatch(r.data)).catch(() => {}), []);
+  useEffect(() => { loadWatch(); const id = setInterval(loadWatch, 20000); return () => clearInterval(id); }, [loadWatch]);
+
+  useEffect(() => {
+    let stale = false;
+    setItems(null); setErr(null); setPresence({});
+    axios.get('/api/tmdb/streaming', { params: { platform, when: mode, type } })
+      .then(r => {
+        if (stale) return;
+        const list = r.data.items || [];
+        setItems(list);
+        axios.post('/api/plex/presence', { items: list }).then(p => {
+          if (stale) return;
+          const m = {}; list.forEach((it, i) => { m[keyOf(it)] = p.data.present[i]; });
+          setPresence(m);
+        }).catch(() => {});
+      })
+      .catch(e => { if (!stale) setErr(e.response?.data?.error || e.message); });
+    return () => { stale = true; };
+  }, [platform, mode, type]);
+
+  const followed = new Set(watch.items.map(keyOf));
+
+  const follow = async it => {
+    try { setWatch((await axios.post('/api/watch', { id: it.id, type: it.type, title: it.title, originalTitle: it.originalTitle, year: it.year, date: it.date, poster: it.poster, season: it.season })).data); }
+    catch (e) { setErr(e.response?.data?.error || e.message); }
+  };
+  const unfollow = async it => {
+    if (!window.confirm(t('Ne plus suivre « {title} » ?', { title: it.title }))) return;
+    setWatch((await axios.delete(`/api/watch/${keyOf(it)}`)).data);
+  };
+  const toggleAuto = async () => setWatch((await axios.post('/api/watch/enabled', { enabled: !watch.enabled })).data);
+  const setPref = async (key, value) => {
+    try { setWatch((await axios.post('/api/watch/prefs', { [key]: value })).data); }
+    catch (e) { setErr(e.response?.data?.error || e.message); }
+  };
+  const runNow = async () => {
+    setBusy(true);
+    try { setWatch((await axios.post('/api/watch/run')).data); } catch (e) { setErr(e.response?.data?.error || e.message); }
+    setBusy(false);
+  };
+
+  // Calendrier : regroupé par jour.
+  const groups = [];
+  if (items && mode === 'soon') {
+    items.forEach(it => {
+      const last = groups[groups.length - 1];
+      if (last && last.date === it.date) last.items.push(it); else groups.push({ date: it.date, items: [it] });
+    });
+  }
+
+  const card = it => {
+    const p = presence[keyOf(it)];
+    const on = followed.has(keyOf(it));
+    return (
+      <div key={keyOf(it)} className="poster calcard">
+        <div role="button" tabIndex={0} onClick={() => onOpen(it)} onKeyDown={e => { if (e.key === 'Enter') onOpen(it); }} style={{ cursor: 'pointer' }}>
+          {it.poster ? <img src={it.poster} alt="" /> : <div className="noimg">?</div>}
+          <div className="ptitle">{it.title}</div>
+        </div>
+        <div className="psub"><span className={'badge ' + (it.type === 'tv' ? 'h265' : '')}>{it.type === 'tv' ? t('Série') : t('Film')}</span> {mode === 'new' ? shortDate(it.date) : ''}</div>
+        {it.tag && <div className="small eptag">{it.tag}</div>}
+        <div className="pfs">{(it.platforms || []).map(n => <span key={n} className={'pf pf-' + n.split(/[ +]/)[0].toLowerCase()}>{n}</span>)}</div>
+        {p && (p.present ? <div className="plexb ok">✅ {it.type === 'tv' ? t('Série sur Plex') : t('Déjà sur Plex')}</div> : null)}
+        {on
+          ? <button className="followed" onClick={() => unfollow(it)}>{t('✓ Suivi')}</button>
+          : <button className="follow" onClick={() => follow(it)} title={t('Télécharger automatiquement dès que c\'est sur {site}', { site })}>{t('＋ Suivre')}</button>}
+      </div>
+    );
+  };
+
+  return (
+    <div style={{ marginTop: 16 }}>
+      <div className="card">
+        <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+          <div>
+            <b>{t('🤖 Téléchargement automatique')}</b>
+            <div className="small">{t('Les titres suivis sont récupérés tout seuls dès qu\'ils sont chez {site} et pas encore sur Plex (flux des derniers ajouts lu toutes les 30 min).', { site })}</div>
+          </div>
+          <div className="row" style={{ gap: 8 }}>
+            <button className={watch.enabled ? '' : 'ghost'} onClick={toggleAuto}>{watch.enabled ? t('● Activé') : t('○ En pause')}</button>
+            <button className="ghost" onClick={runNow} disabled={busy || watch.running}>{busy || watch.running ? t('Vérification…') : t('Vérifier maintenant')}</button>
+          </div>
+        </div>
+        {watch.prefs && (
+          <div className="prefs">
+            <div>
+              <label htmlFor="pref-lang">{t('Langue exigée')}</label>
+              <select id="pref-lang" value={watch.prefs.lang} onChange={e => setPref('lang', e.target.value)}>
+                <option value="multivff">MULTI VFF</option>
+                <option value="multi">{t('MULTI (toute version française)')}</option>
+                <option value="vf">{t('En français (MULTI ou VF)')}</option>
+                <option value="any">{t('Peu importe')}</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="pref-codec">{t('Codec exigé')}</label>
+              <select id="pref-codec" value={watch.prefs.codec} onChange={e => setPref('codec', e.target.value)}>
+                <option value="h265">H265</option>
+                <option value="h265av1">{t('H265 ou AV1')}</option>
+                <option value="av1">AV1</option>
+                <option value="any">{t('Peu importe')}</option>
+              </select>
+            </div>
+            <div className="small" style={{ flexBasis: '100%' }}>{t('Un titre suivi attend la version choisie, aussi longtemps qu\'il faut. Le bouton « Récupérer » n\'est pas concerné.')}</div>
+          </div>
+        )}
+      </div>
+
+      <h2>{t('Ma liste suivie ({n})', { n: watch.items.length })}</h2>
+      {watch.items.length === 0 && <div className="small">{t('Rien de suivi pour l\'instant : cliquez sur « ＋ Suivre » sous une affiche ci-dessous.')}</div>}
+      {watch.items.map(it => (
+        <div key={keyOf(it)} className="card watchrow">
+          {it.poster && <img src={it.poster} alt="" />}
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div className="name"><span role="button" tabIndex={0} style={{ cursor: 'pointer' }} onClick={() => onOpen(it)} onKeyDown={e => { if (e.key === 'Enter') onOpen(it); }}>{it.title}</span>{' '}
+              <span className="small">{it.type === 'tv' ? t('Série · saison {n}', { n: it.sinceSeason || 1 }) : t('Film')}{it.date ? ` · ${shortDate(it.date)}` : ''}</span></div>
+            <div className="small" style={{ marginTop: 4 }}>{it.note}</div>
+          </div>
+          <button className="ghost" onClick={() => unfollow(it)} title={t('Ne plus suivre')}>✕</button>
+        </div>
+      ))}
+      {watch.log.length > 0 && (
+        <details style={{ marginTop: 8 }}>
+          <summary className="small" style={{ cursor: 'pointer' }}>{t('Journal des téléchargements automatiques')}</summary>
+          {watch.log.slice(0, 12).map((l, i) => <div key={i} className="small">{new Date(l.t).toLocaleString(locale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} — {l.text}</div>)}
+        </details>
+      )}
+
+      <h2>{mode === 'soon' ? t('Calendrier des sorties') : t('Sorties récentes')}</h2>
+      <div className="row" style={{ flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+        {[['soon', t('📅 À venir')], ['new', t('🆕 Récentes')]].map(([k, l]) => <button key={k} className={'chipbtn' + (mode === k ? ' on' : '')} onClick={() => setMode(k)}>{l}</button>)}
+        <span style={{ width: 10 }} />
+        {[['all', t('Tout')], ['movie', t('Films')], ['tv', t('Séries')]].map(([k, l]) => <button key={k} className={'chipbtn' + (type === k ? ' on' : '')} onClick={() => setType(k)}>{l}</button>)}
+      </div>
+      <div className="row" style={{ flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
+        {PLATFORMS.map(([k, l]) => <button key={k} className={'chipbtn' + (platform === k ? ' on' : '')} onClick={() => setPlatform(k)}>{l}</button>)}
+      </div>
+
+      {err && <div className="banner err">{err}</div>}
+      {!items && !err && <div className="banner">{t('⏳ Chargement…')}</div>}
+      {items && items.length === 0 && <div className="small">{t('Rien d\'annoncé pour cette sélection.')}</div>}
+
+      {mode === 'soon' && groups.map(g => (
+        <div key={g.date}>
+          <div className="caldate">{longDate(g.date)}</div>
+          <div className="posters">{g.items.map(card)}</div>
+        </div>
+      ))}
+      {mode === 'new' && items && platform !== 'all' && <div className="posters">{items.map(card)}</div>}
+      {/* « Toutes » : un bloc par plateforme, sinon la première de la liste cache les autres. */}
+      {mode === 'new' && items && platform === 'all' && PLATFORMS.slice(1).map(([key, name]) => {
+        const list = items.filter(it => (it.platforms || []).includes(name));
+        if (!list.length) return null;
+        return (
+          <div key={key}>
+            <div className="pfhead">
+              <div className="caldate">{name}</div>
+              {list.length > 6 && <button className="chipbtn" onClick={() => setPlatform(key)}>{t('Voir les {n} ›', { n: list.length })}</button>}
+            </div>
+            <div className="posters">{list.slice(0, 6).map(card)}</div>
+          </div>
+        );
+      })}
+      <div className="small" style={{ marginTop: 14 }}>{t('Disponibilités et annonces fournies par TMDB. Les dates des films sont celles de sortie ; le téléchargement ne démarre que lorsque {site} propose le titre.', { site })}</div>
+    </div>
+  );
+}

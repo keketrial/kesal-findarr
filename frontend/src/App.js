@@ -1,0 +1,689 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import axios from 'axios';
+import Calendar from './Calendar';
+import Seasons from './Seasons';
+import History from './History';
+import { SiteContext } from './site';
+import { t, LANGS, getLang, setLang } from './i18n';
+import './App.css';
+
+const EMPTY = { tmdbKey: '', indexerName: '', indexerUrl: '', indexerKey: '', tmdbLanguage: '', tmdbRegion: '', qbitUrl: '', qbitUser: '', qbitPass: '', qbitSavepath: '', plexUrl: '', plexToken: '', speed: '', processingTime: '' };
+
+function Field({ label, value, onChange, type = 'text', placeholder }) {
+  return (
+    <div>
+      <label>{label}</label>
+      <input type={type} value={value} placeholder={placeholder} onChange={e => onChange(e.target.value)} autoComplete="off" />
+    </div>
+  );
+}
+
+const DEPT = { Acting: t('Acteur / actrice'), Directing: t('Réalisation'), Writing: t('Scénario'), Production: t('Production'), Sound: t('Musique / son') };
+const kindName = type => (type === 'tv' ? t('Série') : t('Film'));
+
+function PersonView({ person, presence, PlexLink, onOpen, onBack }) {
+  const [filter, setFilter] = useState('all');   // all | plex | missing
+  const [kind, setKind] = useState('all');       // all | movie | tv
+  if (person === 'loading') return <div className="banner">{t('⏳ Chargement de la filmographie…')}</div>;
+  const loaded = Object.keys(presence).length > 0;
+  const list = person.credits
+    .filter(c => kind === 'all' || c.type === kind)
+    .filter(c => filter === 'all' || !loaded || (filter === 'plex') === !!presence[c.type + c.id]?.present);
+  const onPlexCount = person.credits.filter(c => presence[c.type + c.id]?.present).length;
+  return (
+    <div style={{ marginTop: 16 }}>
+      <div className="card sel">
+        {person.photo && <img src={person.photo} alt="" />}
+        <div style={{ flex: 1 }}>
+          <div><b>{person.name}</b> <span className="small">{DEPT[person.department] || person.department}{person.birthday ? t(' · né(e) le {date}', { date: person.birthday.split('-').reverse().join('/') }) : ''}</span></div>
+          {person.bio && <div className="small" style={{ marginTop: 6 }}>{person.bio}{person.bio.length >= 400 ? '…' : ''}</div>}
+          <div style={{ marginTop: 8 }}>
+            {loaded ? <b className="ok">{t('✅ {n} sur Plex', { n: onPlexCount })}</b> : <span className="small">{t('Vérification de Plex…')}</span>}
+            <span className="small">{t(' · {n} films et séries', { n: person.credits.length })}</span>
+          </div>
+        </div>
+        <button className="ghost" onClick={onBack}>{t('← Retour')}</button>
+      </div>
+
+      <div className="row" style={{ marginTop: 14, flexWrap: 'wrap', gap: 8 }}>
+        {[['all', t('Tout')], ['movie', t('Films')], ['tv', t('Séries')]].map(([k, l]) =>
+          <button key={k} className={'chipbtn' + (kind === k ? ' on' : '')} onClick={() => setKind(k)}>{l}</button>)}
+        <span style={{ width: 12 }} />
+        {[['all', t('Tous')], ['plex', t('Sur Plex')], ['missing', t('Pas sur Plex')]].map(([k, l]) =>
+          <button key={k} className={'chipbtn' + (filter === k ? ' on' : '')} onClick={() => setFilter(k)} disabled={!loaded}>{l}</button>)}
+      </div>
+
+      <h2>{t('Filmographie ({n})', { n: list.length })}</h2>
+      <div className="posters">
+        {list.map(c => {
+          const p = presence[c.type + c.id];
+          return (
+            <div key={c.type + c.id} role="button" tabIndex={0} className="poster" onClick={() => onOpen(c)} onKeyDown={e => { if (e.key === 'Enter') onOpen(c); }} title={c.overview}>
+              {c.poster ? <img src={c.poster} alt="" /> : <div className="noimg">?</div>}
+              <div className="ptitle">{c.title}</div>
+              <div className="psub"><span className={'badge ' + (c.type === 'tv' ? 'h265' : '')}>{kindName(c.type)}</span> {c.year}</div>
+              {c.roles[0] && <div className="small arole">{c.roles[0]}</div>}
+              {p && (p.present
+                ? <div className="plexb ok"><PlexLink ratingKey={p.ratingKey}>{t('✅ Sur Plex')}</PlexLink></div>
+                : <div className="plexb bad">{t('Pas sur Plex')}</div>)}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function App() {
+  const [form, setForm] = useState(EMPTY);
+  const [status, setStatus] = useState(null); // réglages côté serveur
+  const [showSettings, setShowSettings] = useState(false);
+  const [title, setTitle] = useState('');
+  const [year, setYear] = useState('');
+  const [results, setResults] = useState(null); // résultats TMDB
+  const [selected, setSelected] = useState(null);
+  const [overview, setOverview] = useState(null); // 'loading' | { seasons, seriesOnPlex }
+  const [season, setSeason] = useState(null);
+  const [episode, setEpisode] = useState('');
+  const [plex, setPlex] = useState(null); // { available, present, detail }
+  const [summary, setSummary] = useState(null); // résumé de la saison côté indexeur
+  const [bundle, setBundle] = useState(null);   // saison sans pack : tous les épisodes en un clic
+  const [bulk, setBulk] = useState(null);       // envoi groupé en cours (id de sa première release)
+  const [onPlex, setOnPlex] = useState({}); // « type+id » → état Plex
+  const [plexInfo, setPlexInfo] = useState(null); // { machineId, port }
+  const [releases, setReleases] = useState([]);
+  const [torrents, setTorrents] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [msg, setMsg] = useState(null); // {type, text}
+  const [sent, setSent] = useState({}); // id de release → 'busy' | 'added' | 'duplicate' | texte d'erreur
+  const site = status?.indexerName || t('Indexeur');
+  const [tab, setTab] = useState('search');    // search | cal
+  const [sugs, setSugs] = useState([]);          // suggestions pendant la frappe
+  const [sugOpen, setSugOpen] = useState(false);
+  const [sugIdx, setSugIdx] = useState(-1);
+  const [cast, setCast] = useState([]);            // distribution du titre ouvert
+  const [person, setPerson] = useState(null);      // 'loading' | fiche d'un acteur
+  const [personPlex, setPersonPlex] = useState({}); // « type+id » → { present, ratingKey }
+  const [fromPerson, setFromPerson] = useState(null); // acteur d'où l'on vient (bouton retour)
+  const [recents, setRecents] = useState(() => { try { return JSON.parse(localStorage.getItem('recents') || '[]'); } catch (e) { return []; } });
+
+  // Dernières recherches (8 max, dédoublonnées), conservées dans ce navigateur.
+  const remember = q => {
+    const next = [q, ...recents.filter(x => x.toLowerCase() !== q.toLowerCase())].slice(0, 8);
+    setRecents(next); localStorage.setItem('recents', JSON.stringify(next));
+  };
+  const forget = () => { setRecents([]); localStorage.removeItem('recents'); };
+
+  const set = k => v => setForm(f => ({ ...f, [k]: v }));
+
+  const loadConfig = useCallback(async () => {
+    try {
+      const { data } = await axios.get('/api/config');
+      setStatus(data);
+      setForm(f => ({
+        ...f, indexerName: data.indexerName, indexerUrl: data.indexerUrl, tmdbLanguage: data.tmdbLanguage, tmdbRegion: data.tmdbRegion, qbitUrl: data.qbitUrl, qbitUser: data.qbitUser,
+        qbitSavepath: data.qbitSavepath, plexUrl: data.plexUrl,
+        speed: String(data.speed ?? ''), processingTime: String(data.processingTime ?? '')
+      }));
+      if (data.lang !== getLang()) axios.post('/api/lang', { lang: getLang() }).catch(() => {});
+      if (!data.indexerKeySet || !data.tmdbKeySet) setShowSettings(true);
+    } catch (e) { /* backend pas prêt */ }
+  }, []);
+
+  useEffect(() => { loadConfig(); }, [loadConfig]);
+  useEffect(() => { axios.get('/api/plex/info').then(r => setPlexInfo(r.data)).catch(() => {}); }, []);
+
+  // Lien vers la fiche Plex :
+  //  - iPhone / iPad : lien natif plex:// (ouvre l'appli Plex, un lien web n'y fait rien d'utile) ;
+  //  - sinon app.plex.tv (vous y êtes en général déjà connecté, quelle que soit l'adresse de cette page) ;
+  //  - « local » = l'interface web du serveur Plex lui-même.
+  const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const plexUrl = (ratingKey, mode) => {
+    if (!plexInfo || !ratingKey) return null;
+    const key = encodeURIComponent('/library/metadata/' + ratingKey);
+    if (mode === 'local') return `http://${window.location.hostname}:${plexInfo.port}/web/index.html#!/server/${plexInfo.machineId}/details?key=${key}`;
+    if (mode === 'ios') return `plex://preplay/?metadataKey=${key}&server=${plexInfo.machineId}`;
+    return `https://app.plex.tv/desktop/#!/server/${plexInfo.machineId}/details?key=${key}`;
+  };
+  // Pas de target=_blank pour plex:// (iOS l'ignore) ; les autres liens s'ouvrent dans un nouvel onglet.
+  const plexAttrs = isIOS ? {} : { target: '_blank', rel: 'noreferrer' };
+  const mainMode = isIOS ? 'ios' : undefined;
+  // useCallback : le composant garde la même identité d'un rendu à l'autre (sinon le lien est recréé toutes les 5 s
+  // par le suivi qBittorrent et un clic en cours peut être perdu).
+  const PlexLink = useCallback(({ ratingKey, children }) => {
+    const href = plexUrl(ratingKey, mainMode);
+    return href
+      ? <a className="plexlink" href={href} {...plexAttrs} onClick={e => e.stopPropagation()}>{children} ↗</a>
+      : <>{children}</>;
+  }, [plexInfo]);
+
+  const saveConfig = async () => {
+    try {
+      await axios.post('/api/config', {
+        tmdb: { key: form.tmdbKey, language: form.tmdbLanguage, region: form.tmdbRegion },
+        indexer: { name: form.indexerName, url: form.indexerUrl, key: form.indexerKey },
+        qbittorrent: { url: form.qbitUrl, user: form.qbitUser, pass: form.qbitPass, savepath: form.qbitSavepath },
+        plex: { url: form.plexUrl, token: form.plexToken },
+        downloadSpeedMbps: form.speed === '' ? '' : parseFloat(form.speed),
+        processingTimeSeconds: form.processingTime === '' ? '' : parseFloat(form.processingTime)
+      });
+      setForm(f => ({ ...f, tmdbKey: '', indexerKey: '', qbitPass: '', plexToken: '' }));
+      await loadConfig();
+      setShowSettings(false);
+      setMsg({ type: 'ok', text: t('Configuration enregistrée.') });
+    } catch (e) {
+      setMsg({ type: 'err', text: t('Erreur : {msg}', { msg: e.response?.data?.error || e.message }) });
+    }
+  };
+
+  const resetSelection = () => { setCast([]); setSelected(null); setOverview(null); setSeason(null); setEpisode(''); setPlex(null); setReleases([]); setSummary(null); setBundle(null); };
+
+  // Affiche des résultats TMDB avec leur présence sur Plex. L'indexeur n'est interrogé qu'au clic sur un titre.
+  const showItems = res => {
+    setResults(res); setOnPlex({});
+    axios.post('/api/plex/batch', { items: res }).then(b => {
+      const m = {}; res.forEach((it, i) => { m[it.type + it.id] = b.data.present[i]; });
+      setOnPlex(m);
+    }).catch(() => {});
+  };
+
+  const handleSearch = async (e, override) => {
+    if (e) e.preventDefault();
+    const q = (override ?? title).trim();
+    if (!q) return;
+    if (override !== undefined) setTitle(override);
+    setSugOpen(false); setPerson(null); setFromPerson(null);
+    setLoading(true); setResults(null); resetSelection(); setMsg(null);
+    try {
+      const r = await axios.get('/api/tmdb/search', { params: { q, year: override !== undefined ? '' : year } });
+      const res = r.data.results || [];
+      if (res.length) remember(r.data.corrected ? res[0].title : q);
+      showItems(res);
+      if (!(r.data.results || []).length) setMsg({ type: 'warn', text: t('Aucun film ni série trouvé. Essayez avec moins de mots ou une autre orthographe.') });
+      else if (r.data.corrected) setMsg({ type: 'warn', text: t('Aucun titre exactement « {q} » : voici les plus proches (faute de frappe corrigée).', { q }) });
+    } catch (err) {
+      setMsg({ type: 'err', text: t('Erreur recherche : {msg}', { msg: err.response?.data?.error || err.message }) });
+    }
+    setLoading(false);
+  };
+
+  // Plex d'abord, puis l'indexeur si le contenu n'y est pas déjà.
+  const findReleases = async (item, seasonObj, ep) => {
+    setLoading(true); setPlex(null); setReleases([]); setSummary(null); setBundle(null); setMsg(null);
+    const params = {
+      tmdbId: item.id, title: item.title, originalTitle: item.originalTitle, year: item.year, type: item.type,
+      season: seasonObj?.number, episode: ep || undefined, episodes: seasonObj?.aired ?? seasonObj?.episodes
+    };
+    try {
+      const p = await axios.get('/api/plex/check', { params });
+      setPlex(p.data);
+      if (!p.data.available) {
+        const r = await axios.get('/api/search', { params });
+        setReleases(r.data.releases || []);
+        setSummary(r.data.summary || null);
+        setBundle(r.data.bundle || null);
+        if (!(r.data.releases || []).length) setMsg({ type: 'warn', text: t('Aucune release trouvée sur {site}.', { site }) });
+      }
+    } catch (err) {
+      setMsg({ type: 'err', text: t('Erreur : {msg}', { msg: err.response?.data?.error || err.message }) });
+    }
+    setLoading(false);
+  };
+
+  const pick = async item => {
+    resetSelection(); setSelected(item); setMsg(null);
+    axios.get('/api/tmdb/credits', { params: { type: item.type, id: item.id } }).then(r => setCast(r.data.cast || [])).catch(() => {});
+    if (item.type === 'movie') return findReleases(item);
+    setOverview('loading');
+    try {
+      const { data } = await axios.get('/api/series/overview', { params: { tmdbId: item.id, title: item.title, originalTitle: item.originalTitle } });
+      setOverview(data);
+    } catch (err) {
+      setOverview(null);
+      setMsg({ type: 'err', text: t('Erreur : {msg}', { msg: err.response?.data?.error || err.message }) });
+    }
+  };
+
+  // Suggestions : on attend 250 ms après la dernière touche, et on ignore les réponses périmées.
+  useEffect(() => {
+    const q = title.trim();
+    if (q.length < 2 || !sugOpen) { if (q.length < 2) setSugs([]); return; }
+    let stale = false;
+    const timer = setTimeout(() => {
+      axios.get('/api/tmdb/suggest', { params: { q } })
+        .then(r => { if (!stale) { setSugs(r.data.suggestions || []); setSugIdx(-1); } })
+        .catch(() => {});
+    }, 250);
+    return () => { stale = true; clearTimeout(timer); };
+  }, [title, sugOpen]);
+
+  const openFromSuggestion = sg => {
+    setSugOpen(false); setPerson(null); setFromPerson(null); setMsg(null);
+    if (sg.kind === 'person') { setTitle(sg.name); return openPerson(sg.id); }
+    setTitle(sg.title); remember(sg.title);
+    showItems([sg]);
+    pick(sg);
+  };
+
+  const onTitleKey = e => {
+    if (!sugOpen || !sugs.length) return;
+    if (e.key === 'ArrowDown') { e.preventDefault(); setSugIdx(i => (i + 1) % sugs.length); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setSugIdx(i => (i <= 0 ? sugs.length - 1 : i - 1)); }
+    else if (e.key === 'Escape') setSugOpen(false);
+    else if (e.key === 'Enter' && sugIdx >= 0) { e.preventDefault(); openFromSuggestion(sugs[sugIdx]); }
+  };
+
+  // Fiche d'un acteur : tous ses films/séries, et lesquels sont déjà sur Plex.
+  const openPerson = async id => {
+    setPerson('loading'); setPersonPlex({}); setMsg(null);
+    try {
+      const { data } = await axios.get(`/api/tmdb/person/${id}`);
+      setPerson(data);
+      const items = data.credits.map(c => ({ id: c.id, type: c.type, title: c.title, originalTitle: c.originalTitle, year: c.year }));
+      const pr = await axios.post('/api/plex/presence', { items });
+      const m = {}; data.credits.forEach((c, i) => { m[c.type + c.id] = pr.data.present[i]; });
+      setPersonPlex(m);
+    } catch (err) {
+      setPerson(null);
+      setMsg({ type: 'err', text: t('Erreur : {msg}', { msg: err.response?.data?.error || err.message }) });
+    }
+  };
+
+  const openFromPerson = c => {
+    const p = personPlex[c.type + c.id];
+    setFromPerson(person);
+    setPerson(null);
+    const item = { id: c.id, type: c.type, title: c.title, originalTitle: c.originalTitle, year: c.year, poster: c.poster, overview: c.overview || '' };
+    setResults([item]);
+    setOnPlex(p ? { [c.type + c.id]: { state: p.present ? 'complete' : 'absent', ratingKey: p.ratingKey } } : {});
+    pick(item);
+  };
+
+  // Ouvre la fiche d'un titre du calendrier ou de la liste suivie, dans l'onglet Recherche.
+  const openFromCalendar = async it => {
+    setTab('search'); setPerson(null); setFromPerson(null); setMsg(null);
+    const item = { id: it.id, type: it.type, title: it.title, originalTitle: it.originalTitle || it.title, year: it.year, poster: it.poster, overview: it.overview || '' };
+    setResults(null);
+    try {
+      const pr = await axios.post('/api/plex/presence', { items: [item] });
+      const p = pr.data.present[0];
+      setOnPlex({ [item.type + item.id]: { state: p.present ? 'complete' : 'absent', ratingKey: p.ratingKey } });
+    } catch (e) { setOnPlex({}); }
+    pick(item);
+  };
+
+  const openSeason = s => { setSeason(s); setEpisode(''); findReleases(selected, s, ''); };
+  const backToSeasons = () => { setSeason(null); setEpisode(''); setPlex(null); setReleases([]); setSummary(null); setBundle(null); setMsg(null); };
+
+  const handleDownload = async (r) => {
+    const mark = v => setSent(s => ({ ...s, [r.id]: v }));
+    mark('busy');
+    try {
+      const { data } = await axios.post('/api/download', { releaseId: r.id });
+      mark(data.duplicate ? 'duplicate' : 'added');
+    } catch (err) {
+      mark(err.response?.data?.error || err.message);
+    }
+  };
+
+  const isSent = r => sent[r.id] === 'added' || sent[r.id] === 'duplicate';
+  // Un épisode après l'autre : chacun affiche son propre résultat, et un échec n'arrête pas les suivants.
+  const grabAll = async items => {
+    setBulk(items[0].id);
+    for (const r of items.filter(x => !isSent(x))) {
+      await handleDownload(r);
+      await new Promise(done => setTimeout(done, 1500)); // sans cette pause, les indexeurs refusent les demandes en rafale
+    }
+    setBulk(null);
+  };
+  const epList = nums => nums.map(n => 'E' + n).join(', ');
+
+  const bundleCard = () => {
+    const { items, missing, upcoming } = bundle;
+    const done = items.filter(isSent).length;
+    const failed = items.filter(r => sent[r.id] && sent[r.id] !== 'busy' && !isSent(r));
+    const running = bulk === items[0].id;
+    const incomplete = missing.length > 0 || upcoming > 0 || (summary?.onPlex || []).length > 0;
+    const n = bundle.episodes;
+    return (
+      <div className="card bundle">
+        <div className="cta-row">
+          <div style={{ flex: '1 1 220px', minWidth: 0 }}>
+            <div className="star">{t('📦 PAS DE PACK : ÉPISODE PAR ÉPISODE')}</div>
+            <div className="name">{incomplete ? t(n > 1 ? '{n} épisodes à récupérer' : '{n} épisode à récupérer', { n }) : t('Saison complète : {n} épisodes', { n })}</div>
+            <div className="small" style={{ marginTop: 4 }}>{t('{size} Go au total · dispo sur Plex dans ~{eta}', { size: bundle.sizeGB, eta: bundle.estimatedLabel })}</div>
+          </div>
+          <div className="grab">
+            <button onClick={() => grabAll(items)} disabled={!!bulk || done === items.length}>
+              {running ? t('⏳ Envoi {a}/{b}…', { a: done + 1, b: items.length })
+                : done === items.length ? t('✅ Tout envoyé')
+                : failed.length ? t('🔁 Réessayer ({n})', { n: items.length - done })
+                : t(n > 1 ? '📥 Récupérer les {n} épisodes' : '📥 Récupérer l\'épisode', { n })}
+            </button>
+            {!running && failed.length > 0 && <div className="small graberr">{t('{n} envoi(s) en échec : {msg}', { n: failed.length, msg: sent[failed[0].id] })}</div>}
+          </div>
+        </div>
+        {missing.length > 0 && <div className="banner err">{t(missing.length > 1 ? '⚠️ Saison incomplète : {list} introuvables sur {site}.' : '⚠️ Saison incomplète : {list} introuvable sur {site}.', { list: epList(missing), site })}</div>}
+        {upcoming > 0 && <div className="banner warn">{t(upcoming > 1 ? '{n} épisodes pas encore diffusés.' : '{n} épisode pas encore diffusé.', { n: upcoming })}</div>}
+        <details style={{ marginTop: 8 }}>
+          <summary className="small" style={{ cursor: 'pointer' }}>{t('Voir les fichiers choisis')}</summary>
+          {items.map(r => (
+            <div key={r.id} className="small bline">
+              <b>{epList(r.episodes)}</b> {r.quality} · {r.codec}{r.lang ? ` · ${r.lang}` : ''} · {t('{size} Go', { size: r.sizeGB })}
+              {isSent(r) ? ' ✅' : sent[r.id] === 'busy' ? ' ⏳' : sent[r.id] ? ' ❌' : ''}
+              <div className="arole">{r.title}</div>
+            </div>
+          ))}
+        </details>
+        {items.some(r => r.quality !== '1080p' || r.lang === 'VOSTFR') && (
+          <div className="small" style={{ marginTop: 6 }}>
+            {items.some(r => r.quality !== '1080p') && <div>{t('Pas en 1080p : {list}.', { list: items.filter(r => r.quality !== '1080p').map(r => `${epList(r.episodes)} (${r.quality})`).join(', ') })}</div>}
+            {items.some(r => r.lang === 'VOSTFR') && <div>{t('En VOSTFR seulement : {list}.', { list: epList(items.filter(r => r.lang === 'VOSTFR').flatMap(r => r.episodes)) })}</div>}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  // Le résultat s'affiche sur le bouton lui-même : un message en haut de page passe inaperçu.
+  const grabButton = r => {
+    const s = sent[r.id];
+    const done = s === 'added' || s === 'duplicate';
+    return (
+      <div className="grab">
+        <button onClick={() => handleDownload(r)} disabled={s === 'busy' || done}>
+          {s === 'busy' ? t('⏳ Envoi…') : s === 'added' ? t('✅ Envoyé') : s === 'duplicate' ? t('✅ Déjà dans qBittorrent') : t('📥 Récupérer')}
+        </button>
+        {s === 'added' && <div className="small">{t('Sur Plex dans ~{eta}', { eta: r.estimatedLabel })}</div>}
+        {s && s !== 'busy' && !done && <div className="small graberr">{t('Erreur : {msg}', { msg: s })}</div>}
+      </div>
+    );
+  };
+
+  useEffect(() => {
+    const tick = async () => {
+      try { setTorrents((await axios.get('/api/qbit/status')).data.torrents || []); } catch (e) { /* silencieux */ }
+    };
+    tick();
+    const id = setInterval(tick, 5000);
+    return () => clearInterval(id);
+  }, []);
+
+  const dot = ok => <span className={'chip ' + (ok ? 'ok' : 'bad')}>{ok ? '●' : '○'}</span>;
+
+  return (
+    <SiteContext.Provider value={site}>
+    <div className="wrap">
+      <header>
+        <h1>{t('🎬 Films et séries')}</h1>
+        <div className="row">
+          {status && <>
+            <span className="small">TMDB {dot(status.tmdbKeySet)}</span>
+            <span className="small">{site} {dot(status.indexerKeySet)}</span>
+            <span className="small">Plex {dot(status.plexTokenSet)}</span>
+            <span className="small">qBit {dot(status.qbitPassSet)}</span>
+          </>}
+          <button className="ghost" onClick={() => setShowSettings(s => !s)}>{t('⚙️ Réglages')}</button>
+          <button className="ghost" title={t('Se déconnecter')} onClick={async () => { await axios.post('/api/auth/logout'); window.location.reload(); }}>⎋</button>
+        </div>
+      </header>
+
+      <div className="tabs">
+        <button className={'tab' + (tab === 'search' ? ' on' : '')} onClick={() => setTab('search')}>{t('🔎 Recherche')}</button>
+        <button className={'tab' + (tab === 'cal' ? ' on' : '')} onClick={() => setTab('cal')}>{t('📅 Calendrier')}</button>
+        <button className={'tab' + (tab === 'hist' ? ' on' : '')} onClick={() => setTab('hist')}>{t('🕘 Historique')}</button>
+      </div>
+
+      {showSettings && (
+        <div className="card" style={{ marginBottom: 20 }}>
+          {status && !status.indexerKeySet && (
+            <div className="banner warn" style={{ marginTop: 0, marginBottom: 14 }}>
+              {t('Renseignez ci-dessous l\'adresse et la clé API de votre indexeur Torznab (Prowlarr, Jackett ou un tracker compatible), puis enregistrez.')}
+            </div>
+          )}
+          <div className="grid" style={{ marginTop: 0 }}>
+            <Field label={t('Clé API TMDB') + (status?.tmdbKeySet ? t(' (déjà enregistrée)') : '')} type="password" value={form.tmdbKey} onChange={set('tmdbKey')} placeholder={status?.tmdbKeySet ? t('•••••• (laisser vide pour garder)') : t('themoviedb.org → Réglages → API')} />
+            <Field label={t('Nom de l\'indexeur (affiché dans l\'interface)')} value={form.indexerName} onChange={set('indexerName')} placeholder={t('Indexeur')} />
+            <Field label={t('URL de l\'indexeur (Torznab)')} value={form.indexerUrl} onChange={set('indexerUrl')} placeholder="http://prowlarr:9696/1/" />
+            <Field label={t('Clé API de l\'indexeur') + (status?.indexerKeySet ? t(' (déjà enregistrée)') : '')} type="password" value={form.indexerKey} onChange={set('indexerKey')} placeholder={status?.indexerKeySet ? t('•••••• (laisser vide pour garder)') : t('Collez la clé ici')} />
+            <Field label={t('Langue des titres (TMDB)')} value={form.tmdbLanguage} onChange={set('tmdbLanguage')} placeholder={t('automatique (suit la langue de l\'interface)')} />
+            <Field label={t('Pays des plateformes de streaming')} value={form.tmdbRegion} onChange={set('tmdbRegion')} placeholder={t('automatique (suit la langue de l\'interface)')} />
+            <Field label={t('URL qBittorrent')} value={form.qbitUrl} onChange={set('qbitUrl')} />
+            <Field label={t('Utilisateur qBittorrent')} value={form.qbitUser} onChange={set('qbitUser')} />
+            <Field label={t('Mot de passe qBittorrent') + (status?.qbitPassSet ? t(' (déjà enregistré)') : '')} type="password" value={form.qbitPass} onChange={set('qbitPass')} placeholder={status?.qbitPassSet ? t('•••••• (laisser vide pour garder)') : ''} />
+            <Field label={t('Dossier surveillé (vu par qBittorrent)')} value={form.qbitSavepath} onChange={set('qbitSavepath')} />
+            <Field label={t('URL Plex')} value={form.plexUrl} onChange={set('plexUrl')} />
+            <Field label={t('Token Plex') + (status?.plexTokenSet ? t(' (déjà enregistré)') : '')} type="password" value={form.plexToken} onChange={set('plexToken')} placeholder={status?.plexTokenSet ? t('•••••• (laisser vide pour garder)') : ''} />
+            <Field label={t('Vitesse de connexion (Mbps)')} type="number" value={form.speed} onChange={set('speed')} />
+            <Field label={t('Temps de traitement de l\'appli (s)')} type="number" value={form.processingTime} onChange={set('processingTime')} />
+            <div>
+              <label htmlFor="ui-lang">{t('Langue de l\'interface')}</label>
+              <select id="ui-lang" value={getLang()} onChange={e => { setLang(e.target.value); window.location.reload(); }}>
+                {LANGS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+              </select>
+            </div>
+          </div>
+          <div className="row" style={{ marginTop: 14 }}>
+            <button onClick={saveConfig}>{t('💾 Enregistrer')}</button>
+            <span className="small">{t('Conservé après redémarrage (dossier ./data).')}</span>
+          </div>
+          <details style={{ marginTop: 16 }}>
+            <summary className="small" style={{ cursor: 'pointer' }}>{t('Changer le mot de passe')}</summary>
+            <div className="grid" style={{ marginTop: 10 }}>
+              <Field label={t('Mot de passe actuel')} type="password" value={form.pwCurrent || ''} onChange={set('pwCurrent')} />
+              <Field label={t('Nouveau mot de passe (8 caractères minimum)')} type="password" value={form.pwNew || ''} onChange={set('pwNew')} />
+            </div>
+            <button style={{ marginTop: 10 }} disabled={!form.pwCurrent || !form.pwNew} onClick={async () => {
+              try {
+                await axios.post('/api/password', { current: form.pwCurrent, password: form.pwNew });
+                setForm(f => ({ ...f, pwCurrent: '', pwNew: '' }));
+                setMsg({ type: 'ok', text: t('Mot de passe changé. Les autres appareils devront se reconnecter.') });
+              } catch (e) { setMsg({ type: 'err', text: t('Erreur : {msg}', { msg: e.response?.data?.error || e.message }) }); }
+            }}>{t('Changer le mot de passe')}</button>
+          </details>
+        </div>
+      )}
+
+      {tab === 'cal' && <Calendar onOpen={openFromCalendar} />}
+      {tab === 'hist' && <History />}
+
+      <div style={{ display: tab === 'search' ? 'block' : 'none' }}>
+      <form className="search card" onSubmit={handleSearch}>
+        <div className="suggest-wrap">
+          <input placeholder={t('Film, série ou acteur (ex : South Park)')} value={title} autoFocus
+            onChange={e => { setTitle(e.target.value); setSugOpen(true); }}
+            onFocus={() => setSugOpen(true)}
+            onBlur={() => setTimeout(() => setSugOpen(false), 150)}
+            onKeyDown={onTitleKey} />
+          {sugOpen && sugs.length > 0 && title.trim().length >= 2 && (
+            <div className="suggest">
+              {sugs.map((sg, i) => (
+                <div key={sg.kind + (sg.type || '') + sg.id} className={'sug' + (i === sugIdx ? ' on' : '')}
+                  onMouseDown={e => { e.preventDefault(); openFromSuggestion(sg); }} onMouseEnter={() => setSugIdx(i)}>
+                  {(sg.kind === 'person' ? sg.photo : sg.poster) ? <img src={sg.kind === 'person' ? sg.photo : sg.poster} alt="" /> : <div className="noimg" />}
+                  <div className="sugtxt">
+                    <div className="sugtitle">{sg.kind === 'person' ? sg.name : sg.title}</div>
+                    <div className="small">
+                      {sg.kind === 'person'
+                        ? `${t('👤 Acteur')}${sg.known ? ' · ' + sg.known : ''}`
+                        : `${kindName(sg.type)}${sg.year ? ' · ' + sg.year : ''}`}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+        <input placeholder={t('Année')} value={year} onChange={e => setYear(e.target.value)} inputMode="numeric" />
+        <button type="submit" disabled={loading}>{loading ? t('Recherche…') : t('Chercher')}</button>
+      </form>
+
+      {recents.length > 0 && !selected && !person && (
+        <div className="recents">
+          <span className="small">{t('Récent :')}</span>
+          {recents.map(r => <button type="button" key={r} className="recent-chip" onClick={() => handleSearch(null, r)}>{r}</button>)}
+          <button type="button" className="recent-chip clear" onClick={forget} title={t('Effacer l\'historique')}>✕</button>
+        </div>
+      )}
+
+      {msg && <div className={'banner ' + msg.type}>{msg.text}</div>}
+
+      {person && (
+        <PersonView person={person} presence={personPlex} PlexLink={PlexLink} onOpen={openFromPerson} onBack={() => setPerson(null)} />
+      )}
+
+      <div style={{ display: person ? 'none' : 'block' }}>
+      {results && results.length > 0 && !selected && (
+        <>
+          <h2>{t('Résultats')}</h2>
+          <div className="posters">
+            {results.map(it => (
+              <div key={it.type + it.id} role="button" tabIndex={0} className="poster" onClick={() => pick(it)} onKeyDown={e => { if (e.key === 'Enter') pick(it); }} title={it.overview}>
+                {it.poster ? <img src={it.poster} alt="" /> : <div className="noimg">?</div>}
+                <div className="ptitle">{it.title}</div>
+                <div className="psub"><span className={'badge ' + (it.type === 'tv' ? 'h265' : '')}>{kindName(it.type)}</span> {it.year}</div>
+                {(() => {
+                  const p = onPlex[it.type + it.id];
+                  if (!p) return null;
+                  if (p.state === 'complete') return <div className="plexb ok"><PlexLink ratingKey={p.ratingKey}>{it.type === 'tv' ? t('✅ Complète sur Plex') : t('✅ Sur Plex')}</PlexLink></div>;
+                  if (p.state === 'partial') return <div className="plexb mid"><PlexLink ratingKey={p.ratingKey}>{t('⚠️ Incomplète sur Plex ({have}/{total} ép.)', { have: p.have, total: p.total })}</PlexLink></div>;
+                  return <div className="plexb bad">{t('Pas sur Plex')}</div>;
+                })()}
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+
+      {selected && (
+        <div className="card sel">
+          {selected.poster && <img src={selected.poster} alt="" />}
+          <div style={{ flex: 1 }}>
+            <div><b>{selected.title}</b> <span className="small">({selected.year}) — {kindName(selected.type)}</span></div>
+            <div className="small" style={{ marginTop: 6 }}>{selected.overview.slice(0, 220)}{selected.overview.length > 220 ? '…' : ''}</div>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-end' }}>
+            {fromPerson
+              ? <button className="ghost" onClick={() => { resetSelection(); setPerson(fromPerson); }}>← {fromPerson.name}</button>
+              : <button className="ghost" onClick={resetSelection}>{t('← Autre résultat')}</button>}
+            {plexUrl(onPlex[selected.type + selected.id]?.ratingKey, mainMode) && (
+              <>
+                <a className="plexbtn" href={plexUrl(onPlex[selected.type + selected.id].ratingKey, mainMode)} {...plexAttrs}>{t('▶ Ouvrir dans Plex')}</a>
+                {isIOS && <a className="small" href={plexUrl(onPlex[selected.type + selected.id].ratingKey)} target="_blank" rel="noreferrer">{t('ou dans le navigateur ↗')}</a>}
+                <a className="small" href={plexUrl(onPlex[selected.type + selected.id].ratingKey, 'local')} target="_blank" rel="noreferrer">{t('ou sur le serveur local ↗')}</a>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {selected && cast.length > 0 && (
+        <div className="cast">
+          <div className="small" style={{ marginBottom: 6 }}>{t('Distribution — cliquez sur un acteur pour voir sa filmographie')}</div>
+          <div className="castrow">
+            {cast.map(c => (
+              <button key={c.id} className="actor" onClick={() => { setFromPerson(null); openPerson(c.id); }} title={c.character}>
+                {c.photo ? <img src={c.photo} alt="" /> : <div className="noimg" />}
+                <div className="aname">{c.name}</div>
+                {c.character && <div className="small arole">{c.character}</div>}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {selected?.type === 'tv' && overview === 'loading' && <div className="banner">{t('⏳ Analyse des saisons sur {site} et Plex…', { site })}</div>}
+
+      {selected?.type === 'tv' && overview && overview !== 'loading' && !season && (
+        <Seasons key={selected.id} seasons={overview.seasons} sent={sent} busy={bulk !== null} grabAll={grabAll} onOpen={openSeason} />
+      )}
+
+      {selected?.type === 'tv' && season && (
+        <div className="row" style={{ marginTop: 16, flexWrap: 'wrap' }}>
+          <button className="ghost" onClick={backToSeasons}>{t('← Toutes les saisons')}</button>
+          {/* Passer d'une saison à l'autre sans revenir en arrière. */}
+          {overview?.seasons?.map(s => (
+            <button key={s.number} className={'chipbtn' + (s.number === season.number ? ' on' : '')}
+              disabled={loading || s.status === 'upcoming' || s.status === 'none'} onClick={() => { if (s.number !== season.number) openSeason(s); }}>S{s.number}</button>
+          ))}
+          <details style={{ marginLeft: 'auto' }}>
+            <summary className="small" style={{ cursor: 'pointer' }}>{t('Un seul épisode ?')}</summary>
+            <div className="row" style={{ marginTop: 8 }}>
+              <input style={{ width: 120 }} placeholder={t('N° d\'épisode')} value={episode} onChange={e => setEpisode(e.target.value.replace(/\D/g, ''))} inputMode="numeric" />
+              <button disabled={loading || !episode} onClick={() => findReleases(selected, season, episode)}>{t('Chercher')}</button>
+            </div>
+          </details>
+        </div>
+      )}
+
+      {plex && plex.detail && <div className={'banner ' + (plex.available ? 'ok' : plex.present === false ? 'err' : 'warn')}>{plex.available ? '✅ ' : plex.present === false ? '❌ ' : 'ℹ️ '}{plex.detail}</div>}
+
+      {summary && summary.onPlex && summary.onPlex.length > 0 && releases.length > 0 && (
+        <div className="small" style={{ margin: '6px 2px' }}>
+          {t('Déjà sur Plex, donc masqués : {list}.', { list: summary.onPlex.map(n => 'E' + n).join(', ') })}
+        </div>
+      )}
+
+      {plex && !plex.available && bundle && bundleCard()}
+
+      {plex && !plex.available && !bundle && releases.length > 0 && (
+        <div className="card cta">
+          <div style={{ flex: 1 }}>
+            <div className="star">{t('★ MEILLEURE VERSION')}</div>
+            <div className="name">{releases[0].title}</div>
+            <div className="small" style={{ marginTop: 4 }}>{t('{quality} · {codec} · {size} Go · {seeders} sources · dispo sur Plex dans ~{eta}', { quality: releases[0].quality, codec: releases[0].codec, size: releases[0].sizeGB, seeders: releases[0].seeders, eta: releases[0].estimatedLabel })}</div>
+          </div>
+          {grabButton(releases[0])}
+        </div>
+      )}
+
+      {releases.length > (bundle ? 0 : 1) && (
+        <>
+          <h2>{bundle ? t('Épisodes à l\'unité') : t('Autres versions')}</h2>
+          {releases.slice(plex && !plex.available && !bundle ? 1 : 0).map((r, i) => (
+            <div key={r.id} className="card release">
+              <div>
+                <div className="name">{r.title}</div>
+                <div className="meta">
+                  <span className="badge">{r.quality}</span>
+                  <span className={'badge ' + r.codec.toLowerCase()}>{r.codec}</span>
+                  {r.lang && <span className="badge">{r.lang}</span>}
+                  {r.kind === 'pack' && <span className="badge h265">{summary && summary.total > summary.aired ? t('Pack saison ({aired}/{total} diffusés)', { aired: summary.aired, total: summary.total }) : t('Saison complète')}</span>}
+                  {r.kind === 'partial' && <span className="badge">{t('Plusieurs épisodes')}</span>}
+                  {r.kind === 'episode' && <span className="badge">{t('Épisode')}</span>}
+                  <span className="badge">{t('{size} Go', { size: r.sizeGB })}</span>
+                  <span className="badge">{t('🌱 {n} sources', { n: r.seeders })}</span>
+                  <span className="badge">{t('⏱ ~{eta}', { eta: r.estimatedLabel })}</span>
+                </div>
+              </div>
+              {grabButton(r)}
+            </div>
+          ))}
+        </>
+      )}
+
+      </div>
+      </div>
+
+      {torrents.length > 0 && (
+        <>
+          <h2>{t('En cours de récupération')}</h2>
+          {torrents.map(tr => (
+            <div key={tr.hash} className="card" style={{ marginBottom: 10 }}>
+              <div className="name">{tr.name}</div>
+              <div className="bar"><div style={{ width: `${(tr.progress * 100).toFixed(1)}%` }} /></div>
+              <div className="small">{t('{pct} % — {speed} Mo/s', { pct: (tr.progress * 100).toFixed(1), speed: (tr.dlspeed / 1024 / 1024).toFixed(2) })}</div>
+            </div>
+          ))}
+        </>
+      )}
+      <footer className="small tmdbnote">
+        {t('Ce produit utilise l\'API TMDB mais n\'est ni approuvé ni certifié par TMDB.')}{' '}
+        <a href="https://www.themoviedb.org" target="_blank" rel="noreferrer">themoviedb.org</a>
+      </footer>
+    </div>
+    </SiteContext.Provider>
+  );
+}
+
+export default App;
