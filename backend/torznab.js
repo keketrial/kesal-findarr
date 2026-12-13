@@ -207,4 +207,17 @@ async function getReleaseFile(baseUrl, token, id) {
 // Nom et taille d'une release vue récemment (pour l'historique).
 const releaseInfo = id => { const r = links.get(String(id)); return r ? { name: r.name, size: r.size } : { name: String(id), size: 0 }; };
 
-module.exports = { configure, releaseInfo, searchReleases, listSeries, latest, getReleaseFile };
+// Test de connexion : la fiche « caps » de l'indexeur (sans recherche), qui exige quand même une clé valide.
+async function ping(baseUrl, token) {
+  needConfig(baseUrl, token);
+  try { await query(baseUrl, token, { t: 'caps' }); }
+  catch (e) {
+    if (authError(e) || (e.torznabCode >= 100 && e.torznabCode < 200)) throw new Error(t('Clé API {site} invalide ou expirée', { site: NAME }));
+    const u = unreachable(baseUrl, e);
+    if (u) throw u;
+    if (e.response && e.response.status === 404) throw new Error(t('{site} : adresse incorrecte (page introuvable). Elle doit se terminer comme celle de Prowlarr : http://prowlarr:9696/1/', { site: NAME }));
+    throw new Error(t('Erreur {site} : {msg}', { site: NAME, msg: e.message }));
+  }
+}
+
+module.exports = { ping, configure, releaseInfo, searchReleases, listSeries, latest, getReleaseFile };

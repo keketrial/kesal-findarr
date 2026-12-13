@@ -18,6 +18,7 @@ const app = express();
 if (process.env.TRUST_PROXY) app.set('trust proxy', /^\d+$/.test(process.env.TRUST_PROXY) ? Number(process.env.TRUST_PROXY) : process.env.TRUST_PROXY === 'true' ? true : process.env.TRUST_PROXY);
 app.disable('x-powered-by');
 app.use(express.json({ limit: '1mb' }));
+app.use((req, res, next) => { res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'no-referrer'); next(); });
 
 const auth = createAuth();
 auth.routes(app);
@@ -43,6 +44,7 @@ let config = {
 // Fusionne en ignorant les champs vides / NaN (le formulaire ne doit pas écraser le .env par du vide).
 function mergeDefined(target, patch) {
   for (const [k, v] of Object.entries(patch || {})) {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
     if (v && typeof v === 'object' && !Array.isArray(v)) {
       target[k] = mergeDefined({ ...(target[k] || {}) }, v);
     } else if (v !== '' && v !== null && v !== undefined && !(typeof v === 'number' && Number.isNaN(v))) {
@@ -105,12 +107,38 @@ app.post('/api/lang', (req, res) => {
 
 app.post('/api/config', (req, res) => {
   config = mergeDefined(config, req.body);
+  health = null;
   applySettings();
   try {
     fs.mkdirSync(require('path').dirname(CONFIG_FILE), { recursive: true });
     fs.writeFileSync(CONFIG_FILE, JSON.stringify(config), { mode: 0o600 });
   } catch (e) { return res.status(500).json({ error: t('Écriture de la configuration impossible : {msg}', { msg: e.message }) }); }
   res.json({ status: 'ok' });
+});
+
+// --- Test des connexions (⚙️ Réglages et pastilles de l'en-tête) ---
+// Pour chaque service : ok = true (répond), false (erreur, avec la raison) ou null (pas renseigné).
+let health = null;
+async function checkConnections() {
+  const one = async (configured, fn) => {
+    if (!configured) return { ok: null, msg: t('Non renseigné') };
+    try { return { ok: true, msg: await fn() }; } catch (e) { return { ok: false, msg: e.message }; }
+  };
+  const srv = activeServer();
+  const [tm, ix, qb, md] = await Promise.all([
+    one(!!config.tmdb.key, async () => { await tmdb.ping(config.tmdb.key); return t('Clé TMDB valide'); }),
+    one(!!(config.indexer.url && config.indexer.key), async () => { await torznab.ping(config.indexer.url, config.indexer.key); return t('{site} répond.', { site: config.indexer.name || t('Indexeur') }); }),
+    one(!!config.qbittorrent.url, async () => t('qBittorrent {version} connecté', { version: await qbit.ping(config.qbittorrent.url, config.qbittorrent.user, config.qbittorrent.pass) })),
+    one(!!srv, async () => t('{srv} connecté : {detail}', {
+      detail: srv === 'plex' ? await plexRaw.ping(config.plex.url, config.plex.token) : await jellyfinRaw.ping(config.jellyfin.url, config.jellyfin.key)
+    }))
+  ]);
+  return { tmdb: tm, indexer: ix, qbit: qb, media: md, server: srv };
+}
+// Gardé 60 s : l'en-tête interroge à chaque ouverture de la page ; ?fresh=1 (bouton « Tester ») force une vraie vérification.
+app.get('/api/health', async (req, res) => {
+  if (!health || req.query.fresh || Date.now() - health.t > 60000) health = { t: Date.now(), v: await checkConnections() };
+  res.json(health.v);
 });
 
 // Valeurs non secrètes + indicateurs « renseigné ou non » pour les secrets.
@@ -577,7 +605,7 @@ if (require.main === module) {
   app.listen(PORT, () => {
     console.log(t('Démarré sur le port {port}', { port: PORT }));
     if (auth.disabled) console.log(t('⚠️  AUTH=off : l\'interface n\'est protégée par aucun mot de passe.'));
-    else if (!auth.isSetUp()) console.log(t('🔐 Premier lancement : ouvrez l\'interface et saisissez ce code d\'installation pour créer votre mot de passe : {code}', { code: auth.setupCode }));
+    else if (!auth.isSetUp()) console.log(t('🔐 Premier lancement : ouvrez l\'interface pour choisir votre mot de passe. Depuis un autre réseau que le vôtre (Internet, proxy), saisissez ce code d\'installation : {code}', { code: auth.setupCode }));
   });
 }
 module.exports = app;

@@ -37,7 +37,7 @@ export default function Gate({ children }) {
     }
     setBusy(true);
     try {
-      await axios.post(st.setup ? '/api/auth/setup' : '/api/auth/login', st.setup ? { code, password: pw } : { password: pw });
+      await axios.post(st.setup ? '/api/auth/setup' : '/api/auth/login', st.setup ? { code: st.needCode ? code : undefined, password: pw } : { password: pw });
       await load();
     } catch (x) { setErr(x.response?.data?.error || x.message); }
     setBusy(false);
@@ -50,11 +50,13 @@ export default function Gate({ children }) {
         {st.setup ? (
           <>
             <b>{t('Premier lancement : créez votre mot de passe')}</b>
-            <div className="small" style={{ margin: '6px 0 12px' }}>{t('Le code d\'installation est affiché dans les journaux du conteneur :')} <code>docker compose logs app</code></div>
-            <label htmlFor="code">{t('Code d\'installation')}</label>
-            <input id="code" value={code} onChange={e => setCode(e.target.value)} autoComplete="off" autoFocus />
+            {st.needCode ? <>
+              <div className="small" style={{ margin: '6px 0 12px' }}>{t('Le code d\'installation est affiché dans les journaux du conteneur :')} <code>docker compose logs app</code></div>
+              <label htmlFor="code">{t('Code d\'installation')}</label>
+              <input id="code" value={code} onChange={e => setCode(e.target.value)} autoComplete="off" autoFocus />
+            </> : <div className="small" style={{ margin: '6px 0 12px' }}>{t('Bienvenue ! Choisissez le mot de passe qui protégera l\'application.')}</div>}
             <label htmlFor="pw">{t('Mot de passe ({n} caractères minimum)', { n: MIN })}</label>
-            <input id="pw" type="password" value={pw} onChange={e => setPw(e.target.value)} autoComplete="new-password" />
+            <input id="pw" type="password" value={pw} onChange={e => setPw(e.target.value)} autoComplete="new-password" autoFocus={!st.needCode} />
             <label htmlFor="pw2">{t('Confirmer le mot de passe')}</label>
             <input id="pw2" type="password" value={pw2} onChange={e => setPw2(e.target.value)} autoComplete="new-password" />
           </>

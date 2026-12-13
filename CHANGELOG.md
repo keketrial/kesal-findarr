@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0
+
+- Première connexion simplifiée : depuis le réseau local, on choisit directement son mot de passe, sans code d'installation. Depuis Internet ou derrière un proxy, le code reste exigé.
+- Test des connexions (TMDB, indexeur, qBittorrent, Plex ou Jellyfin) : au moment d'enregistrer, avec un bouton « Tester les connexions », et dans les pastilles de l'en-tête (verte = répond, rouge = erreur avec la raison au survol).
+- Réglages regroupés par service, avec la catégorie qBittorrent modifiable et le dossier de téléchargement mieux nommé.
+- Messages d'erreur plus clairs quand qBittorrent, Plex ou Jellyfin sont injoignables ; en-têtes de sécurité de base.
+
 ## 1.1.0
 
 - Jellyfin en plus de Plex : choix du serveur de médias dans les réglages (ou `MEDIA_SERVER`), présence repérée épisode par épisode, lien « Ouvrir dans Jellyfin ». Les textes affichent le nom du serveur choisi.

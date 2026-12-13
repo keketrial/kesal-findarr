@@ -8,7 +8,7 @@ import { t, LANGS, getLang, setLang, setVars } from './i18n';
 import './App.css';
 
 const SERVER_NAMES = { plex: 'Plex', jellyfin: 'Jellyfin' };
-const EMPTY = { tmdbKey: '', indexerName: '', indexerUrl: '', indexerKey: '', tmdbLanguage: '', tmdbRegion: '', qbitUrl: '', qbitUser: '', qbitPass: '', qbitSavepath: '', plexUrl: '', plexToken: '', jellyfinUrl: '', jellyfinKey: '', mediaServer: 'plex', speed: '', processingTime: '' };
+const EMPTY = { tmdbKey: '', indexerName: '', indexerUrl: '', indexerKey: '', tmdbLanguage: '', tmdbRegion: '', qbitUrl: '', qbitUser: '', qbitPass: '', qbitSavepath: '', qbitCategory: '', plexUrl: '', plexToken: '', jellyfinUrl: '', jellyfinKey: '', mediaServer: 'plex', speed: '', processingTime: '' };
 
 function Field({ label, value, onChange, type = 'text', placeholder }) {
   return (
@@ -16,6 +16,17 @@ function Field({ label, value, onChange, type = 'text', placeholder }) {
       <label>{label}</label>
       <input type={type} value={value} placeholder={placeholder} onChange={e => onChange(e.target.value)} autoComplete="off" />
     </div>
+  );
+}
+
+// Un bloc de réglages avec le résultat du dernier test de connexion.
+function Group({ title, hint, h, children }) {
+  return (
+    <section className="group">
+      <div className="ghead"><h3>{title}</h3>{h && h.ok !== null && <span className={'conn ' + (h.ok ? 'ok' : 'bad')}>{h.ok ? '✅' : '❌'} {h.msg}</span>}</div>
+      {hint && <div className="small">{hint}</div>}
+      <div className="grid">{children}</div>
+    </section>
   );
 }
 
@@ -78,6 +89,7 @@ function PersonView({ person, presence, PlexLink, onOpen, onBack }) {
 function App() {
   const [form, setForm] = useState(EMPTY);
   const [status, setStatus] = useState(null); // réglages côté serveur
+  const [health, setHealth] = useState(null); // test des connexions : { tmdb, indexer, qbit, media } → { ok, msg }
   const [showSettings, setShowSettings] = useState(false);
   const [title, setTitle] = useState('');
   const [year, setYear] = useState('');
@@ -124,7 +136,7 @@ function App() {
       setStatus(data);
       setForm(f => ({
         ...f, indexerName: data.indexerName, indexerUrl: data.indexerUrl, tmdbLanguage: data.tmdbLanguage, tmdbRegion: data.tmdbRegion, qbitUrl: data.qbitUrl, qbitUser: data.qbitUser,
-        qbitSavepath: data.qbitSavepath, plexUrl: data.plexUrl, jellyfinUrl: data.jellyfinUrl,
+        qbitSavepath: data.qbitSavepath, qbitCategory: data.qbitCategory, plexUrl: data.plexUrl, jellyfinUrl: data.jellyfinUrl,
         mediaServer: data.mediaServer || data.server || 'plex',
         speed: String(data.speed ?? ''), processingTime: String(data.processingTime ?? '')
       }));
@@ -133,7 +145,10 @@ function App() {
     } catch (e) { /* backend pas prêt */ }
   }, []);
 
-  useEffect(() => { loadConfig(); }, [loadConfig]);
+  const loadHealth = useCallback(async fresh => {
+    try { const { data } = await axios.get('/api/health', { params: fresh ? { fresh: 1 } : {} }); setHealth(data); return data; } catch (e) { return null; }
+  }, []);
+  useEffect(() => { loadConfig(); loadHealth(); }, [loadConfig, loadHealth]);
   const loadMedia = useCallback(() => axios.get('/api/media/info').then(r => setPlexInfo(r.data)).catch(() => {}), []);
   useEffect(() => { loadMedia(); }, [loadMedia]);
 
@@ -168,7 +183,7 @@ function App() {
       await axios.post('/api/config', {
         tmdb: { key: form.tmdbKey, language: form.tmdbLanguage, region: form.tmdbRegion },
         indexer: { name: form.indexerName, url: form.indexerUrl, key: form.indexerKey },
-        qbittorrent: { url: form.qbitUrl, user: form.qbitUser, pass: form.qbitPass, savepath: form.qbitSavepath },
+        qbittorrent: { url: form.qbitUrl, user: form.qbitUser, pass: form.qbitPass, savepath: form.qbitSavepath, category: form.qbitCategory },
         mediaServer: form.mediaServer,
         plex: { url: form.plexUrl, token: form.plexToken },
         jellyfin: { url: form.jellyfinUrl, key: form.jellyfinKey },
@@ -178,8 +193,11 @@ function App() {
       setForm(f => ({ ...f, tmdbKey: '', indexerKey: '', qbitPass: '', plexToken: '', jellyfinKey: '' }));
       await loadConfig();
       loadMedia();
-      setShowSettings(false);
-      setMsg({ type: 'ok', text: t('Configuration enregistrée.') });
+      // On vérifie tout de suite que ça marche : le panneau reste ouvert tant qu'une connexion pose problème.
+      const h = await loadHealth(true);
+      const broken = h && ['tmdb', 'indexer', 'qbit', 'media'].some(k => h[k].ok === false);
+      if (broken) setMsg({ type: 'warn', text: t('Configuration enregistrée, mais une connexion pose problème : voir ci-dessous.') });
+      else { setShowSettings(false); setMsg({ type: 'ok', text: t('Configuration enregistrée.') }); }
     } catch (e) {
       setMsg({ type: 'err', text: t('Erreur : {msg}', { msg: e.response?.data?.error || e.message }) });
     }
@@ -418,7 +436,11 @@ function App() {
     return () => clearInterval(id);
   }, []);
 
-  const dot = ok => <span className={'chip ' + (ok ? 'ok' : 'bad')}>{ok ? '●' : '○'}</span>;
+  // Pastille : verte si la connexion répond, rouge si elle échoue (survol = raison), grise si rien n'est renseigné.
+  const dot = (ok, h) => {
+    const state = h ? h.ok : (ok ? true : null);
+    return <span className={'chip ' + (state === true ? 'ok' : state === false ? 'bad' : '')} title={h ? h.msg : ''}>{state === true ? '●' : '○'}</span>;
+  };
 
   return (
     <SiteContext.Provider value={site}>
@@ -427,10 +449,10 @@ function App() {
         <h1>{t('🎬 Films et séries')}</h1>
         <div className="row">
           {status && <>
-            <span className="small">TMDB {dot(status.tmdbKeySet)}</span>
-            <span className="small">{site} {dot(status.indexerKeySet)}</span>
-            <span className="small">{SERVER_NAMES[status.server || status.mediaServer] || 'Plex'} {dot(!!status.server)}</span>
-            <span className="small">qBit {dot(status.qbitPassSet)}</span>
+            <span className="small">TMDB {dot(status.tmdbKeySet, health?.tmdb)}</span>
+            <span className="small">{site} {dot(status.indexerKeySet, health?.indexer)}</span>
+            <span className="small">{SERVER_NAMES[status.server || status.mediaServer] || 'Plex'} {dot(!!status.server, health?.media)}</span>
+            <span className="small">qBit {dot(status.qbitPassSet, health?.qbit)}</span>
           </>}
           <button className="ghost" onClick={() => setShowSettings(s => !s)}>{t('⚙️ Réglages')}</button>
           <button className="ghost" title={t('Se déconnecter')} onClick={async () => { await axios.post('/api/auth/logout'); window.location.reload(); }}>⎋</button>
@@ -447,20 +469,27 @@ function App() {
         <div className="card" style={{ marginBottom: 20 }}>
           {status && !status.indexerKeySet && (
             <div className="banner warn" style={{ marginTop: 0, marginBottom: 14 }}>
-              {t('Renseignez ci-dessous l\'adresse et la clé API de votre indexeur Torznab (Prowlarr, Jackett ou un tracker compatible), puis enregistrez.')}
+              {t('Pour commencer, renseignez ci-dessous : la clé TMDB, l\'adresse et la clé API de votre indexeur Torznab (Prowlarr, Jackett ou un tracker compatible), puis qBittorrent. Plex ou Jellyfin est facultatif. Cliquez sur Enregistrer : chaque connexion est testée.')}
             </div>
           )}
-          <div className="grid" style={{ marginTop: 0 }}>
+          <Group title={t('TMDB (recherche)')} hint={t('Pour chercher les films et séries. La clé est gratuite.')} h={health?.tmdb}>
             <Field label={t('Clé API TMDB') + (status?.tmdbKeySet ? t(' (déjà enregistrée)') : '')} type="password" value={form.tmdbKey} onChange={set('tmdbKey')} placeholder={status?.tmdbKeySet ? t('•••••• (laisser vide pour garder)') : t('themoviedb.org → Réglages → API')} />
+            <Field label={t('Langue des titres (TMDB)')} value={form.tmdbLanguage} onChange={set('tmdbLanguage')} placeholder={t('automatique (suit la langue de l\'interface)')} />
+            <Field label={t('Pays des plateformes de streaming')} value={form.tmdbRegion} onChange={set('tmdbRegion')} placeholder={t('automatique (suit la langue de l\'interface)')} />
+          </Group>
+          <Group title={t('Indexeur (Torznab)')} h={health?.indexer}>
             <Field label={t('Nom de l\'indexeur (affiché dans l\'interface)')} value={form.indexerName} onChange={set('indexerName')} placeholder={t('Indexeur')} />
             <Field label={t('URL de l\'indexeur (Torznab)')} value={form.indexerUrl} onChange={set('indexerUrl')} placeholder="http://prowlarr:9696/1/" />
             <Field label={t('Clé API de l\'indexeur') + (status?.indexerKeySet ? t(' (déjà enregistrée)') : '')} type="password" value={form.indexerKey} onChange={set('indexerKey')} placeholder={status?.indexerKeySet ? t('•••••• (laisser vide pour garder)') : t('Collez la clé ici')} />
-            <Field label={t('Langue des titres (TMDB)')} value={form.tmdbLanguage} onChange={set('tmdbLanguage')} placeholder={t('automatique (suit la langue de l\'interface)')} />
-            <Field label={t('Pays des plateformes de streaming')} value={form.tmdbRegion} onChange={set('tmdbRegion')} placeholder={t('automatique (suit la langue de l\'interface)')} />
-            <Field label={t('URL qBittorrent')} value={form.qbitUrl} onChange={set('qbitUrl')} />
+          </Group>
+          <Group title="qBittorrent" hint={t('Le dossier est celui que qBittorrent voit ; la catégorie sert à retrouver vos téléchargements.')} h={health?.qbit}>
+            <Field label={t('URL qBittorrent')} value={form.qbitUrl} onChange={set('qbitUrl')} placeholder="http://host.docker.internal:8080" />
             <Field label={t('Utilisateur qBittorrent')} value={form.qbitUser} onChange={set('qbitUser')} />
             <Field label={t('Mot de passe qBittorrent') + (status?.qbitPassSet ? t(' (déjà enregistré)') : '')} type="password" value={form.qbitPass} onChange={set('qbitPass')} placeholder={status?.qbitPassSet ? t('•••••• (laisser vide pour garder)') : ''} />
-            <Field label={t('Dossier surveillé (vu par qBittorrent)')} value={form.qbitSavepath} onChange={set('qbitSavepath')} />
+            <Field label={t('Dossier de téléchargement (chemin vu par qBittorrent)')} value={form.qbitSavepath} onChange={set('qbitSavepath')} placeholder="/downloads" />
+            <Field label={t('Catégorie qBittorrent')} value={form.qbitCategory} onChange={set('qbitCategory')} placeholder="arr" />
+          </Group>
+          <Group title={t('Serveur de médias')} hint={t('Facultatif : sert à savoir ce que vous avez déjà.')} h={health?.media}>
             <div>
               <label htmlFor="media-server">{t('Serveur de médias')}</label>
               <select id="media-server" value={form.mediaServer} onChange={e => set('mediaServer')(e.target.value)}>
@@ -472,20 +501,25 @@ function App() {
               <Field label={t('URL Jellyfin')} value={form.jellyfinUrl} onChange={set('jellyfinUrl')} placeholder="http://host.docker.internal:8096" />
               <Field label={t('Clé API Jellyfin') + (status?.jellyfinKeySet ? t(' (déjà enregistrée)') : '')} type="password" value={form.jellyfinKey} onChange={set('jellyfinKey')} placeholder={status?.jellyfinKeySet ? t('•••••• (laisser vide pour garder)') : t('Tableau de bord → Clés API')} />
             </> : <>
-              <Field label={t('URL Plex')} value={form.plexUrl} onChange={set('plexUrl')} />
+              <Field label={t('URL Plex')} value={form.plexUrl} onChange={set('plexUrl')} placeholder="http://host.docker.internal:32400" />
               <Field label={t('Token Plex') + (status?.plexTokenSet ? t(' (déjà enregistré)') : '')} type="password" value={form.plexToken} onChange={set('plexToken')} placeholder={status?.plexTokenSet ? t('•••••• (laisser vide pour garder)') : ''} />
             </>}
+          </Group>
+          <Group title={t('Estimation du délai')} hint={t('Servent uniquement à afficher « dispo dans ~X ».')}>
             <Field label={t('Vitesse de connexion (Mbps)')} type="number" value={form.speed} onChange={set('speed')} />
             <Field label={t('Temps de traitement de l\'appli (s)')} type="number" value={form.processingTime} onChange={set('processingTime')} />
+          </Group>
+          <Group title={t('Interface')}>
             <div>
               <label htmlFor="ui-lang">{t('Langue de l\'interface')}</label>
               <select id="ui-lang" value={getLang()} onChange={e => { setLang(e.target.value); window.location.reload(); }}>
                 {LANGS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
               </select>
             </div>
-          </div>
+          </Group>
           <div className="row" style={{ marginTop: 14 }}>
             <button onClick={saveConfig}>{t('💾 Enregistrer')}</button>
+            <button className="ghost" onClick={() => loadHealth(true)} title={t('Vérifie les réglages déjà enregistrés')}>{t('🔌 Tester les connexions')}</button>
             <span className="small">{t('Conservé après redémarrage (dossier ./data).')}</span>
           </div>
           <details style={{ marginTop: 16 }}>

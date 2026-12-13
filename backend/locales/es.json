@@ -74,6 +74,21 @@
  "Écriture de la configuration impossible : {msg}": "No se puede escribir la configuración: {msg}",
  "Démarré sur le port {port}": "Iniciado en el puerto {port}",
  "⚠️  AUTH=off : l'interface n'est protégée par aucun mot de passe.": "⚠️  AUTH=off: la interfaz no está protegida por ninguna contraseña.",
- "🔐 Premier lancement : ouvrez l'interface et saisissez ce code d'installation pour créer votre mot de passe : {code}": "🔐 Primer inicio: abre la interfaz e introduce este código de instalación para crear tu contraseña: {code}",
- "Indexeur": "Indexador"
+ "Indexeur": "Indexador",
+ "Jellyfin refuse cette clé API (⚙️ Réglages).": "Jellyfin rechaza esta clave API (⚙️ Ajustes).",
+ "Jellyfin injoignable ({url}) : vérifiez l'adresse.": "Jellyfin no responde ({url}): comprueba la dirección.",
+ "Erreur Jellyfin : {msg}": "Error de Jellyfin: {msg}",
+ "{n} bibliothèques": "{n} bibliotecas",
+ "{n} bibliothèque": "{n} biblioteca",
+ "Plex refuse ce token (⚙️ Réglages).": "Plex rechaza este token (⚙️ Ajustes).",
+ "Plex injoignable ({url}) : vérifiez l'adresse.": "Plex no responde ({url}): comprueba la dirección.",
+ "Erreur Plex : {msg}": "Error de Plex: {msg}",
+ "Non renseigné": "Sin configurar",
+ "Clé TMDB valide": "Clave TMDB válida",
+ "{site} répond.": "{site} responde.",
+ "qBittorrent {version} connecté": "qBittorrent {version} conectado",
+ "{srv} connecté : {detail}": "{srv} conectado: {detail}",
+ "🔐 Premier lancement : ouvrez l'interface pour choisir votre mot de passe. Depuis un autre réseau que le vôtre (Internet, proxy), saisissez ce code d'installation : {code}": "🔐 Primer inicio: abre la interfaz para elegir tu contraseña. Desde fuera de tu red (Internet, proxy), introduce este código de instalación: {code}",
+ "{site} : adresse incorrecte (page introuvable). Elle doit se terminer comme celle de Prowlarr : http://prowlarr:9696/1/": "{site}: dirección incorrecta (página no encontrada). Debe parecerse a la de Prowlarr: http://prowlarr:9696/1/",
+ "qBittorrent injoignable ({url}) : vérifiez l'adresse et que son interface web est activée.": "qBittorrent no responde ({url}): comprueba la dirección y que su interfaz web esté activada."
 }

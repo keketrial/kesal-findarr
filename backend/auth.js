@@ -1,8 +1,9 @@
 const { t } = require('./i18n');
 // Mot de passe unique pour l'interface. Trois façons de l'obtenir :
 //  - APP_PASSWORD (variable d'environnement) ;
-//  - sinon, au premier lancement, un code d'installation affiché dans les journaux du conteneur : seul celui qui
-//    peut lire les journaux peut créer le mot de passe (le premier venu sur le réseau ne devient pas propriétaire) ;
+//  - sinon, au premier lancement, on propose simplement de choisir son mot de passe. Depuis le réseau local (adresse
+//    privée, sans proxy devant), aucun code n'est demandé. Depuis Internet ou derrière un proxy, un code d'installation
+//    affiché dans les journaux du conteneur est exigé : le premier venu ne devient pas propriétaire de l'application ;
 //  - AUTH=off pour désactiver (si un proxy d'authentification est déjà devant l'application).
 const crypto = require('crypto');
 const fs = require('fs');
@@ -13,6 +14,19 @@ const MAX_FAILS = 5;
 const LOCK_MS = 15 * 60 * 1000;
 const MIN_LENGTH = 8;
 const OPEN = new Set(['/api/auth/status', '/api/auth/setup', '/api/auth/login', '/api/auth/logout']);
+
+// Adresse du réseau local : boucle locale, réseaux privés (10/8, 172.16/12, 192.168/16), lien local, IPv6 privé.
+function isPrivateIp(ip) {
+  const a = String(ip || '').replace(/^::ffff:/i, '').toLowerCase();
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(a)) {
+    const [x, y] = a.split('.').map(Number);
+    return x === 127 || x === 10 || (x === 172 && y >= 16 && y <= 31) || (x === 192 && y === 168) || (x === 169 && y === 254);
+  }
+  return a === '::1' || /^f[cd][0-9a-f]{2}:/.test(a) || /^fe[89ab][0-9a-f]:/.test(a);
+}
+// Une requête qui passe par un proxy ou un tunnel (Cloudflare, nginx, Traefik…) peut venir d'Internet même si elle arrive d'une adresse privée.
+const PROXY_HEADERS = ['x-forwarded-for', 'x-forwarded-host', 'x-real-ip', 'forwarded', 'cf-connecting-ip', 'cf-ray', 'true-client-ip'];
+const isLocal = req => isPrivateIp(req.socket && req.socket.remoteAddress) && isPrivateIp(req.ip) && !PROXY_HEADERS.some(h => req.headers[h]);
 
 const sha = s => crypto.createHash('sha256').update(String(s)).digest();
 const same = (a, b) => crypto.timingSafeEqual(sha(a), sha(b)); // compare des empreintes : longueur et durée constantes
@@ -73,13 +87,13 @@ function createAuth({ file = process.env.AUTH_FILE || '/data/auth.json', envPass
     },
 
     routes(app) {
-      app.get('/api/auth/status', (req, res) => res.json({ disabled, setup: !disabled && !setUp(), authed: this.authed(req), fixedPassword: !!envPassword }));
+      app.get('/api/auth/status', (req, res) => res.json({ disabled, setup: !disabled && !setUp(), needCode: !isLocal(req), authed: this.authed(req), fixedPassword: !!envPassword }));
 
       app.post('/api/auth/setup', (req, res) => {
         if (disabled || setUp()) return res.status(409).json({ error: t('Le mot de passe est déjà défini.') });
         if (locked(req.ip)) return tooMany(res);
         const { code, password } = req.body || {};
-        if (!same(String(code || '').trim().toUpperCase(), setupCode)) { failed(req.ip); return res.status(403).json({ error: t('Code d\'installation incorrect (voir les journaux du conteneur).') }); }
+        if (!isLocal(req) && !same(String(code || '').trim().toUpperCase(), setupCode)) { failed(req.ip); return res.status(403).json({ error: t('Code d\'installation incorrect (voir les journaux du conteneur).') }); }
         if (typeof password !== 'string' || password.length < MIN_LENGTH) return res.status(400).json({ error: t('Mot de passe trop court ({n} caractères minimum).', { n: MIN_LENGTH }) });
         state.salt = crypto.randomBytes(16).toString('hex');
         state.hash = hash(password, state.salt);
@@ -123,4 +137,4 @@ function createAuth({ file = process.env.AUTH_FILE || '/data/auth.json', envPass
   };
 }
 
-module.exports = { createAuth, MIN_LENGTH };
+module.exports = { createAuth, MIN_LENGTH, isPrivateIp };

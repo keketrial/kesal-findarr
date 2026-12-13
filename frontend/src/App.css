@@ -145,3 +145,11 @@ header .row { flex-wrap: wrap; gap: 8px; }
 header h1 { font-size: 22px; margin: 0; }
 .tmdbnote { margin: 40px 0 10px; text-align: center; opacity: .7; }
 .tmdbnote a { color: inherit; }
+
+/* réglages : blocs par service, avec le résultat du test de connexion */
+.group { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.group:first-of-type { margin-top: 0; padding-top: 0; border-top: 0; }
+.ghead { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.ghead h3 { margin: 0; font-size: 15px; }
+.conn { font-size: 12px; }
+.conn.ok { color: var(--ok); } .conn.bad { color: var(--bad); }

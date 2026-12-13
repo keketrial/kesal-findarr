@@ -48,10 +48,9 @@ git clone https://github.com/keketrial/kesal-findarr.git
 cd kesal-findarr
 cp .env.example .env        # opcional: todo se puede ajustar también en la interfaz
 docker compose up -d --build
-docker compose logs app     # muestra el código de instalación
 ```
 
-Abre **http://localhost:3085**, introduce el código de instalación que aparece en los registros, elige tu contraseña y rellena ⚙️ Ajustes (TMDB, indexador, qBittorrent, Plex o Jellyfin).
+Abre **http://localhost:3085**, elige tu contraseña y rellena ⚙️ Ajustes (TMDB, indexador, qBittorrent, Plex o Jellyfin): cada conexión se prueba al guardar. Desde fuera de tu red (Internet, proxy) se pide además un código de instalación que muestra `docker compose logs app`.
 
 La imagen también se publica con cada versión: `ghcr.io/keketrial/kesal-findarr:latest` (sustituye `build: .` por `image:` en `docker-compose.yml`).
 
@@ -61,7 +60,7 @@ Todo está en ⚙️ Ajustes; las variables de entorno solo dan valores iniciale
 
 | Variable | Función |
 |---|---|
-| `APP_PASSWORD` | Contraseña fija (si no: código de instalación en el primer arranque) |
+| `APP_PASSWORD` | Contraseña fija (si no: la eliges la primera vez que abres la aplicación) |
 | `INDEXER_NAME`, `INDEXER_URL`, `INDEXER_KEY` | Tu indexador Torznab (p. ej. `http://prowlarr:9696/1/`) |
 | `TMDB_KEY`, `TMDB_LANGUAGE`, `TMDB_REGION` | Clave de TMDB, idioma de los títulos (`es-ES`, `en-US`…), país de las plataformas (`ES`, `US`…); por defecto siguen el idioma de la interfaz |
 | `APP_LANG` | Idioma de los mensajes del servidor antes de la primera visita (`fr`, `en`, `es`); después sigue el de la interfaz |

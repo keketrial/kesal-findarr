@@ -260,4 +260,7 @@ async function streaming(key, platform, when, type) {
   }));
 }
 
-module.exports = { _test: { fold, lev, similarity }, configure, streaming, search, suggest, credits, person, tvDetails, seasonInfo };
+// Test de la clé : appel le plus léger de l'API.
+async function ping(key) { await client(key)('/configuration'); }
+
+module.exports = { _test: { fold, lev, similarity }, ping, configure, streaming, search, suggest, credits, person, tvDetails, seasonInfo };

@@ -28,6 +28,7 @@ async function login(baseUrl, username, password) {
     return false;
   } catch (e) {
     if (e.response && e.response.status === 401) throw new Error(t('qBittorrent refuse l\'identifiant ou le mot de passe (⚙️ Réglages).'));
+    if (['ECONNREFUSED', 'ENOTFOUND', 'ETIMEDOUT', 'ECONNABORTED', 'EHOSTUNREACH'].includes(e.code)) throw new Error(t('qBittorrent injoignable ({url}) : vérifiez l\'adresse et que son interface web est activée.', { url: baseUrl }));
     throw new Error(t('Erreur login qBittorrent : {msg}', { msg: e.message }));
   }
 }
@@ -144,4 +145,13 @@ async function getActiveItems(baseUrl, username, password, category = DEFAULT_CA
   }
 }
 
-module.exports = { addItem, getActiveItems, infoHash };
+// Test de connexion : identifiants valides, puis version de qBittorrent.
+async function ping(baseUrl, username, password) {
+  if (!baseUrl) throw new Error(t('qBittorrent n\'est pas configuré : renseignez son adresse dans ⚙️ Réglages.'));
+  sidCookie = null; // on repart d'une session neuve : c'est bien les identifiants saisis qui sont testés
+  await ensureLogin(baseUrl, username, password);
+  const r = await axios.get(`${baseUrl}/api/v2/app/version`, { headers: { 'Cookie': sidCookie, 'Referer': baseUrl }, timeout: 10000 });
+  return String(r.data || '').trim();
+}
+
+module.exports = { ping, addItem, getActiveItems, infoHash };

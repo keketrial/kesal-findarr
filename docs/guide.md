@@ -4,8 +4,8 @@
 
 ## 1. Premier lancement
 
-1. `docker compose up -d --build`, puis `docker compose logs app` : un **code d'installation** s'affiche.
-2. Ouvrez `http://localhost:3085`, saisissez le code, choisissez un mot de passe (8 caractères minimum).
+1. `docker compose up -d --build`.
+2. Ouvrez `http://localhost:3085` et choisissez un mot de passe (8 caractères minimum). Depuis un autre réseau que le vôtre (Internet, proxy), un **code d'installation** est demandé en plus : il s'affiche avec `docker compose logs app`.
 3. Dans ⚙️ Réglages, renseignez :
    - **TMDB** : la clé API gratuite (themoviedb.org → Réglages → API) ;
    - **Indexeur** : son nom, son adresse Torznab et sa clé (Prowlarr : `http://prowlarr:9696/1/`, la clé est dans ses réglages) ;
@@ -44,7 +44,7 @@ L'onglet **🕘 Historique** liste tous les envois, manuels et automatiques.
 | « Erreur login qBittorrent » | Adresse ou identifiants faux ; depuis Docker, `localhost` désigne le conteneur, pas votre machine (utilisez `host.docker.internal` ou le nom du conteneur). |
 | « Déjà dans qBittorrent » | Normal : le torrent y est déjà, rien n'est ajouté en double. |
 | Un titre suivi ne part pas | Sa ligne dans « Ma liste suivie » dit pourquoi (pas encore sorti, version exigée absente…). |
-| Mot de passe oublié | Arrêtez l'application, supprimez `data/auth.json`, relancez : un nouveau code d'installation s'affiche. |
+| Mot de passe oublié | Arrêtez l'application, supprimez `data/auth.json`, relancez : vous choisissez un nouveau mot de passe à l'ouverture. |
 
 ## 5. Sauvegarde
 

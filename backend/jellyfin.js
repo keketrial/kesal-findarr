@@ -69,4 +69,16 @@ async function presence(baseUrl, key, items) {
   return presenceIn(movies, shows, items);
 }
 
-module.exports = { presence, check, seasonsOnServer };
+// Test de connexion : /System/Info exige une clé valide et donne le nom et la version du serveur.
+async function ping(baseUrl, key) {
+  try {
+    const r = await mk(baseUrl, key)('/System/Info');
+    return `${r.data.ServerName || 'Jellyfin'} ${r.data.Version || ''}`.trim();
+  } catch (e) {
+    if (e.response && (e.response.status === 401 || e.response.status === 403)) throw new Error(t('Jellyfin refuse cette clé API (⚙️ Réglages).'));
+    if (['ECONNREFUSED', 'ENOTFOUND', 'ETIMEDOUT', 'ECONNABORTED', 'EHOSTUNREACH'].includes(e.code)) throw new Error(t('Jellyfin injoignable ({url}) : vérifiez l\'adresse.', { url: baseUrl }));
+    throw new Error(t('Erreur Jellyfin : {msg}', { msg: e.message }));
+  }
+}
+
+module.exports = { ping, presence, check, seasonsOnServer };

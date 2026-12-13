@@ -74,6 +74,21 @@
  "Écriture de la configuration impossible : {msg}": "Cannot write the settings: {msg}",
  "Démarré sur le port {port}": "Started on port {port}",
  "⚠️  AUTH=off : l'interface n'est protégée par aucun mot de passe.": "⚠️  AUTH=off: the interface is not protected by any password.",
- "🔐 Premier lancement : ouvrez l'interface et saisissez ce code d'installation pour créer votre mot de passe : {code}": "🔐 First launch: open the interface and enter this setup code to create your password: {code}",
- "Indexeur": "Indexer"
+ "Indexeur": "Indexer",
+ "Jellyfin refuse cette clé API (⚙️ Réglages).": "Jellyfin refuses this API key (⚙️ Settings).",
+ "Jellyfin injoignable ({url}) : vérifiez l'adresse.": "Jellyfin unreachable ({url}): check the address.",
+ "Erreur Jellyfin : {msg}": "Jellyfin error: {msg}",
+ "{n} bibliothèques": "{n} libraries",
+ "{n} bibliothèque": "{n} library",
+ "Plex refuse ce token (⚙️ Réglages).": "Plex refuses this token (⚙️ Settings).",
+ "Plex injoignable ({url}) : vérifiez l'adresse.": "Plex unreachable ({url}): check the address.",
+ "Erreur Plex : {msg}": "Plex error: {msg}",
+ "Non renseigné": "Not set",
+ "Clé TMDB valide": "TMDB key is valid",
+ "{site} répond.": "{site} is responding.",
+ "qBittorrent {version} connecté": "qBittorrent {version} connected",
+ "{srv} connecté : {detail}": "{srv} connected: {detail}",
+ "🔐 Premier lancement : ouvrez l'interface pour choisir votre mot de passe. Depuis un autre réseau que le vôtre (Internet, proxy), saisissez ce code d'installation : {code}": "🔐 First launch: open the interface to choose your password. From outside your own network (Internet, proxy), enter this setup code: {code}",
+ "{site} : adresse incorrecte (page introuvable). Elle doit se terminer comme celle de Prowlarr : http://prowlarr:9696/1/": "{site}: wrong address (page not found). It should look like Prowlarr's: http://prowlarr:9696/1/",
+ "qBittorrent injoignable ({url}) : vérifiez l'adresse et que son interface web est activée.": "qBittorrent unreachable ({url}): check the address and that its web interface is enabled."
 }

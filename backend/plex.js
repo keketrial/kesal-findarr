@@ -83,4 +83,17 @@ async function presence(baseUrl, token, items) {
   return presenceIn(movies, shows, items);
 }
 
-module.exports = { presence, check, seasonsOnPlex, identity };
+// Test de connexion : le token est vérifié en lisant les bibliothèques (l'adresse /identity ne le demande pas).
+async function ping(baseUrl, token) {
+  try {
+    const r = await mk(baseUrl, token)('/library/sections');
+    const n = (r.data.MediaContainer.Directory || []).length;
+    return t(n > 1 ? '{n} bibliothèques' : '{n} bibliothèque', { n });
+  } catch (e) {
+    if (e.response && e.response.status === 401) throw new Error(t('Plex refuse ce token (⚙️ Réglages).'));
+    if (['ECONNREFUSED', 'ENOTFOUND', 'ETIMEDOUT', 'ECONNABORTED', 'EHOSTUNREACH'].includes(e.code)) throw new Error(t('Plex injoignable ({url}) : vérifiez l\'adresse.', { url: baseUrl }));
+    throw new Error(t('Erreur Plex : {msg}', { msg: e.message }));
+  }
+}
+
+module.exports = { ping, presence, check, seasonsOnPlex, identity };
