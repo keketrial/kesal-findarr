@@ -5,6 +5,7 @@
 - Première connexion simplifiée : depuis le réseau local, on choisit directement son mot de passe, sans code d'installation. Depuis Internet ou derrière un proxy, le code reste exigé.
 - Test des connexions (TMDB, indexeur, qBittorrent, Plex ou Jellyfin) : au moment d'enregistrer, avec un bouton « Tester les connexions », et dans les pastilles de l'en-tête (verte = répond, rouge = erreur avec la raison au survol).
 - Réglages regroupés par service, avec la catégorie qBittorrent modifiable et le dossier de téléchargement mieux nommé.
+- Bouton « ☆ Ajouter à ma watchlist Plex » sur la fiche d'un titre (Plex seulement) : il indique si le titre y est déjà, et permet de l'ajouter ou de le retirer. Il faut le token du compte Plex.
 - Messages d'erreur plus clairs quand qBittorrent, Plex ou Jellyfin sont injoignables ; en-têtes de sécurité de base.
 
 ## 1.1.0

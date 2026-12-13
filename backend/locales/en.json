@@ -90,5 +90,9 @@
  "{srv} connecté : {detail}": "{srv} connected: {detail}",
  "🔐 Premier lancement : ouvrez l'interface pour choisir votre mot de passe. Depuis un autre réseau que le vôtre (Internet, proxy), saisissez ce code d'installation : {code}": "🔐 First launch: open the interface to choose your password. From outside your own network (Internet, proxy), enter this setup code: {code}",
  "{site} : adresse incorrecte (page introuvable). Elle doit se terminer comme celle de Prowlarr : http://prowlarr:9696/1/": "{site}: wrong address (page not found). It should look like Prowlarr's: http://prowlarr:9696/1/",
- "qBittorrent injoignable ({url}) : vérifiez l'adresse et que son interface web est activée.": "qBittorrent unreachable ({url}): check the address and that its web interface is enabled."
+ "qBittorrent injoignable ({url}) : vérifiez l'adresse et que son interface web est activée.": "qBittorrent unreachable ({url}): check the address and that its web interface is enabled.",
+ "La watchlist Plex n'est pas accessible avec ce token (il faut celui de votre compte Plex).": "The Plex watchlist is not accessible with this token (you need your Plex account token).",
+ "Erreur watchlist Plex : {msg}": "Plex watchlist error: {msg}",
+ "Titre introuvable dans le catalogue Plex.": "Title not found in the Plex catalog.",
+ "La watchlist n'existe qu'avec Plex.": "The watchlist only exists with Plex."
 }

@@ -89,6 +89,7 @@ function PersonView({ person, presence, PlexLink, onOpen, onBack }) {
 function App() {
   const [form, setForm] = useState(EMPTY);
   const [status, setStatus] = useState(null); // réglages côté serveur
+  const [wl, setWl] = useState(null);       // watchlist Plex du titre ouvert : { found, inList, busy, error }
   const [health, setHealth] = useState(null); // test des connexions : { tmdb, indexer, qbit, media } → { ok, msg }
   const [showSettings, setShowSettings] = useState(false);
   const [title, setTitle] = useState('');
@@ -201,6 +202,26 @@ function App() {
     } catch (e) {
       setMsg({ type: 'err', text: t('Erreur : {msg}', { msg: e.response?.data?.error || e.message }) });
     }
+  };
+
+  // Watchlist Plex : état du titre ouvert, puis ajout / retrait en un clic (Plex seulement).
+  const wlParams = it => ({ type: it.type, tmdbId: it.id, title: it.title, year: it.year });
+  useEffect(() => {
+    setWl(null);
+    if (!selected || plexInfo?.server !== 'plex') return;
+    let stale = false;
+    axios.get('/api/watchlist', { params: wlParams(selected) })
+      .then(r => { if (!stale && r.data.available) setWl({ found: r.data.found, inList: r.data.inList }); })
+      .catch(() => {});
+    return () => { stale = true; };
+  }, [selected, plexInfo]);
+  const toggleWatchlist = async () => {
+    const on = !wl.inList;
+    setWl(w => ({ ...w, busy: true, error: null }));
+    try {
+      const { data } = await axios.post('/api/watchlist', { ...wlParams(selected), on });
+      setWl({ found: true, inList: data.inList });
+    } catch (e) { setWl(w => ({ ...w, busy: false, error: e.response?.data?.error || e.message })); }
   };
 
   const resetSelection = () => { setCast([]); setSelected(null); setOverview(null); setSeason(null); setEpisode(''); setPlex(null); setReleases([]); setSummary(null); setBundle(null); };
@@ -628,6 +649,13 @@ function App() {
                 {plexInfo?.server === 'plex' && <a className="small" href={plexUrl(onPlex[selected.type + selected.id].ratingKey, 'local')} target="_blank" rel="noreferrer">{t('ou sur le serveur local ↗')}</a>}
               </>
             )}
+            {wl && (wl.found
+              ? <button className={wl.inList ? 'ghost' : ''} disabled={wl.busy} onClick={toggleWatchlist}
+                  title={wl.inList ? t('Cliquer pour la retirer de la watchlist') : ''}>
+                  {wl.busy ? t('⏳ Watchlist…') : wl.inList ? t('★ Dans ma watchlist Plex') : t('☆ Ajouter à ma watchlist Plex')}
+                </button>
+              : <span className="small">{t('Introuvable dans le catalogue Plex')}</span>)}
+            {wl?.error && <span className="small graberr">{wl.error}</span>}
           </div>
         </div>
       )}

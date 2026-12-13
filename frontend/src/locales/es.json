@@ -214,5 +214,10 @@
  "Vérifie les réglages déjà enregistrés": "Comprueba los ajustes ya guardados",
  "🔌 Tester les connexions": "🔌 Probar conexiones",
  "Bienvenue ! Choisissez le mot de passe qui protégera l'application.": "¡Bienvenido! Elige la contraseña que protegerá la aplicación.",
- "Pour commencer, renseignez ci-dessous : la clé TMDB, l'adresse et la clé API de votre indexeur Torznab (Prowlarr, Jackett ou un tracker compatible), puis qBittorrent. Plex ou Jellyfin est facultatif. Cliquez sur Enregistrer : chaque connexion est testée.": "Para empezar, rellena abajo: la clave TMDB, la dirección y la clave API de tu indexador Torznab (Prowlarr, Jackett o un tracker compatible), y luego qBittorrent. Plex o Jellyfin es opcional. Pulsa Guardar: se prueba cada conexión."
+ "Pour commencer, renseignez ci-dessous : la clé TMDB, l'adresse et la clé API de votre indexeur Torznab (Prowlarr, Jackett ou un tracker compatible), puis qBittorrent. Plex ou Jellyfin est facultatif. Cliquez sur Enregistrer : chaque connexion est testée.": "Para empezar, rellena abajo: la clave TMDB, la dirección y la clave API de tu indexador Torznab (Prowlarr, Jackett o un tracker compatible), y luego qBittorrent. Plex o Jellyfin es opcional. Pulsa Guardar: se prueba cada conexión.",
+ "Cliquer pour la retirer de la watchlist": "Haz clic para quitarla de la watchlist",
+ "⏳ Watchlist…": "⏳ Watchlist…",
+ "★ Dans ma watchlist Plex": "★ En mi watchlist de Plex",
+ "☆ Ajouter à ma watchlist Plex": "☆ Añadir a mi watchlist de Plex",
+ "Introuvable dans le catalogue Plex": "No encontrado en el catálogo de Plex"
 }

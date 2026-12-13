@@ -262,6 +262,22 @@ app.get('/api/media/info', async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// Watchlist Plex : disponible seulement avec Plex (Jellyfin n'a pas d'équivalent).
+const watchlist = require('./watchlist');
+const wlItem = o => ({ type: o.type === 'tv' ? 'tv' : 'movie', tmdbId: o.tmdbId ? String(o.tmdbId) : '', title: o.title, year: o.year });
+app.get('/api/watchlist', async (req, res) => {
+  if (activeServer() !== 'plex') return res.json({ available: false });
+  try { res.json({ available: true, ...(await watchlist.state(config.plex.token, wlItem(req.query))) }); }
+  catch (e) { res.status(502).json({ error: e.message }); }
+});
+app.post('/api/watchlist', async (req, res) => {
+  if (activeServer() !== 'plex') return res.status(400).json({ error: t('La watchlist n\'existe qu\'avec Plex.') });
+  const it = wlItem(req.body || {});
+  if (!it.tmdbId && !it.title) return res.status(400).json({ error: t('Titre requis') });
+  try { res.json(await watchlist.set(config.plex.token, it, !!(req.body || {}).on)); }
+  catch (e) { res.status(502).json({ error: e.message }); }
+});
+
 app.get('/api/media/check', async (req, res) => {
   const { title, originalTitle, year, type, season, episode, episodes, tmdbId } = req.query;
   if (!title) return res.status(400).json({ error: t('Titre requis') });
