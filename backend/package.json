@@ -1,7 +1,7 @@
 {
   "name": "kesal-findarr",
   "license": "MIT",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",

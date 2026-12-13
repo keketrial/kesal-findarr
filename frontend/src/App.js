@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import axios from 'axios';
 import Calendar from './Calendar';
 import Seasons from './Seasons';
@@ -29,6 +29,13 @@ function Group({ title, hint, h, children }) {
     </section>
   );
 }
+
+// Écrans de l'appli et leur adresse (#...) : on peut recharger la page ou la mettre en favori.
+const HASH = { search: '#search', cal: '#calendar', hist: '#history', settings: '#settings' };
+const viewFromHash = h => ({ '#calendar': 'cal', '#history': 'hist', '#settings': 'settings' }[h] || 'search');
+const BLANK = { view: 'search', title: '', year: '', results: null, onPlex: {}, selected: null, overview: null, season: null, episode: '', plex: null, summary: null, bundle: null, releases: [], cast: [], person: null, personPlex: {}, fromPerson: null };
+// Ce qu'on garde de chaque écran pour le retrouver tel quel au retour (un chargement interrompu n'est pas gardé).
+const snapshotOf = live => ({ ...live, person: live.person === 'loading' ? null : live.person, overview: live.overview === 'loading' ? null : live.overview });
 
 const DEPT = { Acting: t('Acteur / actrice'), Directing: t('Réalisation'), Writing: t('Scénario'), Production: t('Production'), Sound: t('Musique / son') };
 const kindName = type => (type === 'tv' ? t('Série') : t('Film'));
@@ -91,7 +98,9 @@ function App() {
   const [status, setStatus] = useState(null); // réglages côté serveur
   const [wl, setWl] = useState(null);       // watchlist Plex du titre ouvert : { found, inList, busy, error }
   const [health, setHealth] = useState(null); // test des connexions : { tmdb, indexer, qbit, media } → { ok, msg }
-  const [showSettings, setShowSettings] = useState(false);
+  const [view, setView] = useState(() => viewFromHash(window.location.hash)); // search | cal | hist | settings
+  const [smsg, setSmsg] = useState(null);       // message de la page Réglages
+  const [notice, setNotice] = useState(null);   // confirmation affichée sous l'en-tête, quel que soit l'écran
   const [title, setTitle] = useState('');
   const [year, setYear] = useState('');
   const [results, setResults] = useState(null); // résultats TMDB
@@ -111,7 +120,6 @@ function App() {
   const [msg, setMsg] = useState(null); // {type, text}
   const [sent, setSent] = useState({}); // id de release → 'busy' | 'added' | 'duplicate' | texte d'erreur
   const site = status?.indexerName || t('Indexeur');
-  const [tab, setTab] = useState('search');    // search | cal
   const [sugs, setSugs] = useState([]);          // suggestions pendant la frappe
   const [sugOpen, setSugOpen] = useState(false);
   const [sugIdx, setSugIdx] = useState(-1);
@@ -128,6 +136,65 @@ function App() {
   };
   const forget = () => { setRecents([]); localStorage.removeItem('recents'); };
 
+  // ── Navigation ──────────────────────────────────────────────────────────
+  // Chaque écran visité (onglet, réglages, fiche d'un titre, saison, acteur) est une entrée de l'historique du navigateur :
+  // « Retour » (bouton, balayage, souris) revient à l'écran d'avant au lieu de quitter l'appli. L'état de chaque écran est
+  // gardé en mémoire pour le retrouver tel quel, sans rien recharger.
+  const live = useRef({});
+  live.current = { view, title, year, results, onPlex, selected, overview, season, episode, plex, summary, bundle, releases, cast, person, personPlex, fromPerson };
+  const nav = useRef(null);
+  if (!nav.current) {
+    const sid = Date.now().toString(36);
+    nav.current = { sid, seq: 0, id: sid + ':0', depth: (window.history.state && window.history.state.depth) || 0, snaps: {} };
+  }
+  // Une réponse réseau qui arrive après un changement d'écran est ignorée (sel : fiche du titre, rel : releases, res : résultats, per : acteur).
+  const gen = useRef({ sel: 0, rel: 0, res: 0, per: 0 });
+  const fresh = k => { const g = ++gen.current[k]; return () => g === gen.current[k]; };
+  const lastQ = useRef('');
+
+  const go = useCallback((to, replace) => {
+    const n = nav.current;
+    if (replace) window.history.replaceState({ app: n.id, depth: n.depth }, '', HASH[to]);
+    else {
+      n.snaps[n.id] = snapshotOf(live.current);
+      n.id = n.sid + ':' + (++n.seq); n.depth += 1;
+      window.history.pushState({ app: n.id, depth: n.depth }, '', HASH[to]);
+      window.scrollTo(0, 0);
+    }
+    setView(to);
+  }, []);
+  // Remonte d'un écran ; s'il n'y a rien avant dans l'appli (page ouverte directement), on fait l'action de secours.
+  const goBack = fallback => { if (nav.current.depth > 0) window.history.back(); else fallback(); };
+
+  const restore = useCallback(s => {
+    Object.keys(gen.current).forEach(k => { gen.current[k]++; });
+    setView(s.view); setTitle(s.title); setYear(s.year); setResults(s.results); setOnPlex(s.onPlex); setSelected(s.selected); setOverview(s.overview);
+    setSeason(s.season); setEpisode(s.episode); setPlex(s.plex); setSummary(s.summary); setBundle(s.bundle); setReleases(s.releases); setCast(s.cast);
+    setPerson(s.person); setPersonPlex(s.personPlex); setFromPerson(s.fromPerson);
+    setLoading(false); setMsg(null); setSugOpen(false);
+  }, []);
+
+  useEffect(() => {
+    const n = nav.current;
+    window.history.replaceState({ app: n.id, depth: n.depth }, '', HASH[viewFromHash(window.location.hash)]);
+    const onPop = e => {
+      n.snaps[n.id] = snapshotOf(live.current);
+      if (e.state && e.state.app) { n.id = e.state.app; n.depth = e.state.depth || 0; }
+      else { n.id = n.sid + ':' + (++n.seq); n.depth = 1; window.history.replaceState({ app: n.id, depth: n.depth }, ''); } // adresse modifiée à la main
+      restore(n.snaps[n.id] || { ...BLANK, view: viewFromHash(window.location.hash) });
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, [restore]);
+
+  const openTab = v => { if (v !== live.current.view) go(v); };
+  const leaveSettings = () => goBack(() => go('search', true));
+  useEffect(() => {
+    if (!notice) return;
+    const id = setTimeout(() => setNotice(null), 6000);
+    return () => clearTimeout(id);
+  }, [notice]);
+
   const set = k => v => setForm(f => ({ ...f, [k]: v }));
 
   const loadConfig = useCallback(async () => {
@@ -142,14 +209,18 @@ function App() {
         speed: String(data.speed ?? ''), processingTime: String(data.processingTime ?? '')
       }));
       if (data.lang !== getLang()) axios.post('/api/lang', { lang: getLang() }).catch(() => {});
-      if (!data.indexerKeySet || !data.tmdbKeySet) setShowSettings(true);
-    } catch (e) { /* backend pas prêt */ }
+      return data;
+    } catch (e) { return null; /* backend pas prêt */ }
   }, []);
 
   const loadHealth = useCallback(async fresh => {
     try { const { data } = await axios.get('/api/health', { params: fresh ? { fresh: 1 } : {} }); setHealth(data); return data; } catch (e) { return null; }
   }, []);
-  useEffect(() => { loadConfig(); loadHealth(); }, [loadConfig, loadHealth]);
+  // Au tout premier lancement (rien de renseigné), on arrive directement sur les réglages.
+  useEffect(() => {
+    loadConfig().then(d => { if (d && (!d.indexerKeySet || !d.tmdbKeySet)) go('settings', true); });
+    loadHealth();
+  }, [loadConfig, loadHealth, go]);
   const loadMedia = useCallback(() => axios.get('/api/media/info').then(r => setPlexInfo(r.data)).catch(() => {}), []);
   useEffect(() => { loadMedia(); }, [loadMedia]);
 
@@ -197,10 +268,10 @@ function App() {
       // On vérifie tout de suite que ça marche : le panneau reste ouvert tant qu'une connexion pose problème.
       const h = await loadHealth(true);
       const broken = h && ['tmdb', 'indexer', 'qbit', 'media'].some(k => h[k].ok === false);
-      if (broken) setMsg({ type: 'warn', text: t('Configuration enregistrée, mais une connexion pose problème : voir ci-dessous.') });
-      else { setShowSettings(false); setMsg({ type: 'ok', text: t('Configuration enregistrée.') }); }
+      if (broken) setSmsg({ type: 'warn', text: t('Configuration enregistrée, mais une connexion pose problème : voir ci-dessous.') });
+      else { setSmsg(null); setNotice({ type: 'ok', text: t('Configuration enregistrée.') }); leaveSettings(); }
     } catch (e) {
-      setMsg({ type: 'err', text: t('Erreur : {msg}', { msg: e.response?.data?.error || e.message }) });
+      setSmsg({ type: 'err', text: t('Erreur : {msg}', { msg: e.response?.data?.error || e.message }) });
     }
   };
 
@@ -224,12 +295,14 @@ function App() {
     } catch (e) { setWl(w => ({ ...w, busy: false, error: e.response?.data?.error || e.message })); }
   };
 
-  const resetSelection = () => { setCast([]); setSelected(null); setOverview(null); setSeason(null); setEpisode(''); setPlex(null); setReleases([]); setSummary(null); setBundle(null); };
+  const resetSelection = () => { gen.current.sel++; gen.current.rel++; setCast([]); setSelected(null); setOverview(null); setSeason(null); setEpisode(''); setPlex(null); setReleases([]); setSummary(null); setBundle(null); };
 
   // Affiche des résultats TMDB avec leur présence sur Plex. L'indexeur n'est interrogé qu'au clic sur un titre.
   const showItems = res => {
     setResults(res); setOnPlex({});
+    const ok = fresh('res');
     axios.post('/api/media/batch', { items: res }).then(b => {
+      if (!ok()) return;
       const m = {}; res.forEach((it, i) => { m[it.type + it.id] = b.data.present[i]; });
       setOnPlex(m);
     }).catch(() => {});
@@ -240,6 +313,9 @@ function App() {
     const q = (override ?? title).trim();
     if (!q) return;
     if (override !== undefined) setTitle(override);
+    const key = q.toLowerCase() + '|' + (override !== undefined ? '' : year);
+    if (!(lastQ.current === key && live.current.results && !live.current.selected && !live.current.person)) go('search');
+    lastQ.current = key;
     setSugOpen(false); setPerson(null); setFromPerson(null);
     setLoading(true); setResults(null); resetSelection(); setMsg(null);
     try {
@@ -258,35 +334,44 @@ function App() {
   // Plex d'abord, puis l'indexeur si le contenu n'y est pas déjà.
   const findReleases = async (item, seasonObj, ep) => {
     setLoading(true); setPlex(null); setReleases([]); setSummary(null); setBundle(null); setMsg(null);
+    const ok = fresh('rel');
     const params = {
       tmdbId: item.id, title: item.title, originalTitle: item.originalTitle, year: item.year, type: item.type,
       season: seasonObj?.number, episode: ep || undefined, episodes: seasonObj?.aired ?? seasonObj?.episodes
     };
     try {
       const p = await axios.get('/api/media/check', { params });
+      if (!ok()) return;
       setPlex(p.data);
       if (!p.data.available) {
         const r = await axios.get('/api/search', { params });
+        if (!ok()) return;
         setReleases(r.data.releases || []);
         setSummary(r.data.summary || null);
         setBundle(r.data.bundle || null);
         if (!(r.data.releases || []).length) setMsg({ type: 'warn', text: t('Aucune release trouvée sur {site}.', { site }) });
       }
     } catch (err) {
+      if (!ok()) return;
       setMsg({ type: 'err', text: t('Erreur : {msg}', { msg: err.response?.data?.error || err.message }) });
     }
     setLoading(false);
   };
 
-  const pick = async item => {
+  // push = false quand l'appelant a déjà ouvert une entrée d'historique pour cet écran.
+  const pick = async (item, push = true) => {
+    if (push) go('search');
     resetSelection(); setSelected(item); setMsg(null);
-    axios.get('/api/tmdb/credits', { params: { type: item.type, id: item.id } }).then(r => setCast(r.data.cast || [])).catch(() => {});
+    const ok = fresh('sel');
+    axios.get('/api/tmdb/credits', { params: { type: item.type, id: item.id } }).then(r => { if (ok()) setCast(r.data.cast || []); }).catch(() => {});
     if (item.type === 'movie') return findReleases(item);
     setOverview('loading');
     try {
       const { data } = await axios.get('/api/series/overview', { params: { tmdbId: item.id, title: item.title, originalTitle: item.originalTitle } });
+      if (!ok()) return;
       setOverview(data);
     } catch (err) {
+      if (!ok()) return;
       setOverview(null);
       setMsg({ type: 'err', text: t('Erreur : {msg}', { msg: err.response?.data?.error || err.message }) });
     }
@@ -307,10 +392,11 @@ function App() {
 
   const openFromSuggestion = sg => {
     setSugOpen(false); setPerson(null); setFromPerson(null); setMsg(null);
-    if (sg.kind === 'person') { setTitle(sg.name); return openPerson(sg.id); }
+    go('search');
+    if (sg.kind === 'person') { setTitle(sg.name); return openPerson(sg.id, false); }
     setTitle(sg.title); remember(sg.title);
     showItems([sg]);
-    pick(sg);
+    pick(sg, false);
   };
 
   const onTitleKey = e => {
@@ -322,16 +408,21 @@ function App() {
   };
 
   // Fiche d'un acteur : tous ses films/séries, et lesquels sont déjà sur Plex.
-  const openPerson = async id => {
+  const openPerson = async (id, push = true) => {
+    if (push) go('search');
+    const ok = fresh('per');
     setPerson('loading'); setPersonPlex({}); setMsg(null);
     try {
       const { data } = await axios.get(`/api/tmdb/person/${id}`);
+      if (!ok()) return;
       setPerson(data);
       const items = data.credits.map(c => ({ id: c.id, type: c.type, title: c.title, originalTitle: c.originalTitle, year: c.year }));
       const pr = await axios.post('/api/media/presence', { items });
+      if (!ok()) return;
       const m = {}; data.credits.forEach((c, i) => { m[c.type + c.id] = pr.data.present[i]; });
       setPersonPlex(m);
     } catch (err) {
+      if (!ok()) return;
       setPerson(null);
       setMsg({ type: 'err', text: t('Erreur : {msg}', { msg: err.response?.data?.error || err.message }) });
     }
@@ -339,28 +430,31 @@ function App() {
 
   const openFromPerson = c => {
     const p = personPlex[c.type + c.id];
+    go('search');
     setFromPerson(person);
     setPerson(null);
     const item = { id: c.id, type: c.type, title: c.title, originalTitle: c.originalTitle, year: c.year, poster: c.poster, overview: c.overview || '' };
     setResults([item]);
     setOnPlex(p ? { [c.type + c.id]: { state: p.present ? 'complete' : 'absent', ratingKey: p.ratingKey } } : {});
-    pick(item);
+    pick(item, false);
   };
 
   // Ouvre la fiche d'un titre du calendrier ou de la liste suivie, dans l'onglet Recherche.
   const openFromCalendar = async it => {
-    setTab('search'); setPerson(null); setFromPerson(null); setMsg(null);
+    go('search'); setPerson(null); setFromPerson(null); setMsg(null);
     const item = { id: it.id, type: it.type, title: it.title, originalTitle: it.originalTitle || it.title, year: it.year, poster: it.poster, overview: it.overview || '' };
     setResults(null);
+    const ok = fresh('res');
     try {
       const pr = await axios.post('/api/media/presence', { items: [item] });
       const p = pr.data.present[0];
-      setOnPlex({ [item.type + item.id]: { state: p.present ? 'complete' : 'absent', ratingKey: p.ratingKey } });
-    } catch (e) { setOnPlex({}); }
-    pick(item);
+      if (ok()) setOnPlex({ [item.type + item.id]: { state: p.present ? 'complete' : 'absent', ratingKey: p.ratingKey } });
+    } catch (e) { if (ok()) setOnPlex({}); }
+    if (ok()) pick(item, false);
   };
 
-  const openSeason = s => { setSeason(s); setEpisode(''); findReleases(selected, s, ''); };
+  // Passer d'une saison à l'autre remplace l'entrée d'historique (un seul « Retour » ramène à la liste des saisons).
+  const openSeason = s => { go('search', season !== null); setSeason(s); setEpisode(''); findReleases(selected, s, ''); };
   const backToSeasons = () => { setSeason(null); setEpisode(''); setPlex(null); setReleases([]); setSummary(null); setBundle(null); setMsg(null); };
 
   const handleDownload = async (r) => {
@@ -475,21 +569,23 @@ function App() {
             <span className="small">{SERVER_NAMES[status.server || status.mediaServer] || 'Plex'} {dot(!!status.server, health?.media)}</span>
             <span className="small">qBit {dot(status.qbitPassSet, health?.qbit)}</span>
           </>}
-          <button className="ghost" onClick={() => setShowSettings(s => !s)}>{t('⚙️ Réglages')}</button>
+          <button className={'ghost' + (view === 'settings' ? ' on' : '')} aria-current={view === 'settings' ? 'page' : undefined}
+            onClick={() => (view === 'settings' ? leaveSettings() : go('settings'))}>{t('⚙️ Réglages')}</button>
           <button className="ghost" title={t('Se déconnecter')} onClick={async () => { await axios.post('/api/auth/logout'); window.location.reload(); }}>⎋</button>
         </div>
       </header>
 
-      <div className="tabs">
-        <button className={'tab' + (tab === 'search' ? ' on' : '')} onClick={() => setTab('search')}>{t('🔎 Recherche')}</button>
-        <button className={'tab' + (tab === 'cal' ? ' on' : '')} onClick={() => setTab('cal')}>{t('📅 Calendrier')}</button>
-        <button className={'tab' + (tab === 'hist' ? ' on' : '')} onClick={() => setTab('hist')}>{t('🕘 Historique')}</button>
-      </div>
+      {notice && <div className={'banner ' + notice.type} role="status" onClick={() => setNotice(null)}>{notice.text}</div>}
 
-      {showSettings && (
-        <div className="card" style={{ marginBottom: 20 }}>
+      {view === 'settings' && (
+        <div className="settings">
+          <div className="pagehead">
+            <button className="ghost" onClick={leaveSettings}>{t('← Retour')}</button>
+            <h2>{t('⚙️ Réglages')}</h2>
+          </div>
+          {smsg && <div className={'banner ' + smsg.type} style={{ marginTop: 0 }}>{smsg.text}</div>}
           {status && !status.indexerKeySet && (
-            <div className="banner warn" style={{ marginTop: 0, marginBottom: 14 }}>
+            <div className="banner warn" style={{ marginTop: 0 }}>
               {t('Pour commencer, renseignez ci-dessous : la clé TMDB, l\'adresse et la clé API de votre indexeur Torznab (Prowlarr, Jackett ou un tracker compatible), puis qBittorrent. Plex ou Jellyfin est facultatif. Cliquez sur Enregistrer : chaque connexion est testée.')}
             </div>
           )}
@@ -538,32 +634,41 @@ function App() {
               </select>
             </div>
           </Group>
-          <div className="row" style={{ marginTop: 14 }}>
+          <section className="group">
+            <details>
+              <summary style={{ cursor: 'pointer' }}><b>{t('Changer le mot de passe')}</b></summary>
+              <div className="grid" style={{ marginTop: 10 }}>
+                <Field label={t('Mot de passe actuel')} type="password" value={form.pwCurrent || ''} onChange={set('pwCurrent')} />
+                <Field label={t('Nouveau mot de passe (8 caractères minimum)')} type="password" value={form.pwNew || ''} onChange={set('pwNew')} />
+              </div>
+              <button style={{ marginTop: 10 }} disabled={!form.pwCurrent || !form.pwNew} onClick={async () => {
+                try {
+                  await axios.post('/api/password', { current: form.pwCurrent, password: form.pwNew });
+                  setForm(f => ({ ...f, pwCurrent: '', pwNew: '' }));
+                  setSmsg({ type: 'ok', text: t('Mot de passe changé. Les autres appareils devront se reconnecter.') });
+                } catch (e) { setSmsg({ type: 'err', text: t('Erreur : {msg}', { msg: e.response?.data?.error || e.message }) }); }
+              }}>{t('Changer le mot de passe')}</button>
+            </details>
+          </section>
+          <div className="savebar row">
             <button onClick={saveConfig}>{t('💾 Enregistrer')}</button>
             <button className="ghost" onClick={() => loadHealth(true)} title={t('Vérifie les réglages déjà enregistrés')}>{t('🔌 Tester les connexions')}</button>
             <span className="small">{t('Conservé après redémarrage (dossier ./data).')}</span>
           </div>
-          <details style={{ marginTop: 16 }}>
-            <summary className="small" style={{ cursor: 'pointer' }}>{t('Changer le mot de passe')}</summary>
-            <div className="grid" style={{ marginTop: 10 }}>
-              <Field label={t('Mot de passe actuel')} type="password" value={form.pwCurrent || ''} onChange={set('pwCurrent')} />
-              <Field label={t('Nouveau mot de passe (8 caractères minimum)')} type="password" value={form.pwNew || ''} onChange={set('pwNew')} />
-            </div>
-            <button style={{ marginTop: 10 }} disabled={!form.pwCurrent || !form.pwNew} onClick={async () => {
-              try {
-                await axios.post('/api/password', { current: form.pwCurrent, password: form.pwNew });
-                setForm(f => ({ ...f, pwCurrent: '', pwNew: '' }));
-                setMsg({ type: 'ok', text: t('Mot de passe changé. Les autres appareils devront se reconnecter.') });
-              } catch (e) { setMsg({ type: 'err', text: t('Erreur : {msg}', { msg: e.response?.data?.error || e.message }) }); }
-            }}>{t('Changer le mot de passe')}</button>
-          </details>
         </div>
       )}
 
-      {tab === 'cal' && <Calendar onOpen={openFromCalendar} />}
-      {tab === 'hist' && <History />}
+      <div style={{ display: view === 'settings' ? 'none' : 'block' }}>
+      <div className="tabs">
+        <button className={'tab' + (view === 'search' ? ' on' : '')} onClick={() => openTab('search')}>{t('🔎 Recherche')}</button>
+        <button className={'tab' + (view === 'cal' ? ' on' : '')} onClick={() => openTab('cal')}>{t('📅 Calendrier')}</button>
+        <button className={'tab' + (view === 'hist' ? ' on' : '')} onClick={() => openTab('hist')}>{t('🕘 Historique')}</button>
+      </div>
 
-      <div style={{ display: tab === 'search' ? 'block' : 'none' }}>
+      {view === 'cal' && <Calendar onOpen={openFromCalendar} />}
+      {view === 'hist' && <History />}
+
+      <div style={{ display: view === 'search' ? 'block' : 'none' }}>
       <form className="search card" onSubmit={handleSearch}>
         <div className="suggest-wrap">
           <input placeholder={t('Film, série ou acteur (ex : South Park)')} value={title} autoFocus
@@ -605,7 +710,7 @@ function App() {
       {msg && <div className={'banner ' + msg.type}>{msg.text}</div>}
 
       {person && (
-        <PersonView person={person} presence={personPlex} PlexLink={PlexLink} onOpen={openFromPerson} onBack={() => setPerson(null)} />
+        <PersonView person={person} presence={personPlex} PlexLink={PlexLink} onOpen={openFromPerson} onBack={() => goBack(() => setPerson(null))} />
       )}
 
       <div style={{ display: person ? 'none' : 'block' }}>
@@ -640,8 +745,8 @@ function App() {
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-end' }}>
             {fromPerson
-              ? <button className="ghost" onClick={() => { resetSelection(); setPerson(fromPerson); }}>← {fromPerson.name}</button>
-              : <button className="ghost" onClick={resetSelection}>{t('← Autre résultat')}</button>}
+              ? <button className="ghost" onClick={() => goBack(() => { resetSelection(); setPerson(fromPerson); })}>← {fromPerson.name}</button>
+              : <button className="ghost" onClick={() => goBack(resetSelection)}>{t('← Autre résultat')}</button>}
             {plexUrl(onPlex[selected.type + selected.id]?.ratingKey, mainMode) && (
               <>
                 <a className="plexbtn" href={plexUrl(onPlex[selected.type + selected.id].ratingKey, mainMode)} {...plexAttrs}>{t('▶ Ouvrir dans {srv}')}</a>
@@ -683,7 +788,7 @@ function App() {
 
       {selected?.type === 'tv' && season && (
         <div className="row" style={{ marginTop: 16, flexWrap: 'wrap' }}>
-          <button className="ghost" onClick={backToSeasons}>{t('← Toutes les saisons')}</button>
+          <button className="ghost" onClick={() => goBack(backToSeasons)}>{t('← Toutes les saisons')}</button>
           {/* Passer d'une saison à l'autre sans revenir en arrière. */}
           {overview?.seasons?.map(s => (
             <button key={s.number} className={'chipbtn' + (s.number === season.number ? ' on' : '')}
@@ -760,6 +865,8 @@ function App() {
           ))}
         </>
       )}
+      </div>
+
       <footer className="small tmdbnote">
         {t('Ce produit utilise l\'API TMDB mais n\'est ni approuvé ni certifié par TMDB.')}{' '}
         <a href="https://www.themoviedb.org" target="_blank" rel="noreferrer">themoviedb.org</a>

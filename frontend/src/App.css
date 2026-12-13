@@ -146,10 +146,14 @@ header h1 { font-size: 22px; margin: 0; }
 .tmdbnote { margin: 40px 0 10px; text-align: center; opacity: .7; }
 .tmdbnote a { color: inherit; }
 
-/* réglages : blocs par service, avec le résultat du test de connexion */
-.group { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
-.group:first-of-type { margin-top: 0; padding-top: 0; border-top: 0; }
+/* réglages : une page à part, un bloc par service avec le résultat du test de connexion */
+.pagehead { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; }
+.pagehead h2 { margin: 0; font-size: 20px; color: var(--text); text-transform: none; letter-spacing: 0; }
+button.ghost.on { border-color: var(--accent); }
+.settings { max-width: 900px; }
+.settings .group { margin-top: 14px; padding: 16px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
 .ghead { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
 .ghead h3 { margin: 0; font-size: 15px; }
 .conn { font-size: 12px; }
 .conn.ok { color: var(--ok); } .conn.bad { color: var(--bad); }
+.savebar { position: sticky; bottom: 0; z-index: 5; flex-wrap: wrap; margin-top: 18px; padding: 12px 0; background: var(--bg); border-top: 1px solid var(--line); }

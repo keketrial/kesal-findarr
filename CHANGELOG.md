@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.1
+
+- Navigation refaite : chaque écran (onglet, réglages, fiche d'un titre, saison, acteur) a sa place dans l'historique du navigateur. Le bouton Retour (ou le balayage sur mobile) revient à l'écran précédent, tel qu'on l'a laissé, au lieu de quitter l'appli ; Avancer fonctionne aussi. Les boutons « ← Retour », « ← Autre résultat » et « ← Toutes les saisons » font la même chose.
+- Les réglages sont une page à part (sans les onglets Recherche, Calendrier et Historique), avec un bloc par service et une barre « Enregistrer » toujours visible. Après l'enregistrement, on revient à l'écran d'avant.
+- Chaque écran a une adresse (#search, #calendar, #history, #settings) : recharger la page ou la mettre en favori ramène au même écran.
+- Une réponse du serveur qui arrive après qu'on a changé d'écran n'affiche plus rien par erreur.
+
 ## 1.2.0
 
 - Première connexion simplifiée : depuis le réseau local, on choisit directement son mot de passe, sans code d'installation. Depuis Internet ou derrière un proxy, le code reste exigé.
