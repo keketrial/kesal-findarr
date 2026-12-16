@@ -231,5 +231,6 @@
  "🆕 Nouvelle saison : saison {s} ({n} épisodes)": "🆕 New season: season {s} ({n} episodes)",
  "🆕 Nouvel épisode : saison {s}, épisode {e}": "🆕 New episode: season {s}, episode {e}",
  "📥 Envoyé à qBittorrent": "📥 Sent to qBittorrent",
- "🔎 Pas encore récupéré": "🔎 Not downloaded yet"
+ "🔎 Pas encore récupéré": "🔎 Not downloaded yet",
+ "✅ Terminé": "✅ Done"
 }

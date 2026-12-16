@@ -901,7 +901,7 @@ function App() {
             <div key={tr.hash} className="card" style={{ marginBottom: 10 }}>
               <div className="name">{tr.name}</div>
               <div className="bar"><div style={{ width: `${(tr.progress * 100).toFixed(1)}%` }} /></div>
-              <div className="small">{t('{pct} % — {speed} Mo/s', { pct: (tr.progress * 100).toFixed(1), speed: (tr.dlspeed / 1024 / 1024).toFixed(2) })}</div>
+              <div className="small">{tr.completed ? t('✅ Terminé') : t('{pct} % — {speed} Mo/s', { pct: (tr.progress * 100).toFixed(1), speed: (tr.dlspeed / 1024 / 1024).toFixed(2) })}</div>
             </div>
           ))}
         </>

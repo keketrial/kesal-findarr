@@ -123,6 +123,9 @@ async function addItem(baseUrl, username, password, buffer, filename, savepath, 
   }
 }
 
+// Un téléchargement terminé reste affiché un moment (pour voir qu'il est fini), puis disparaît de la liste.
+const FINISHED_VISIBLE_MS = (Number(process.env.FINISHED_VISIBLE_MIN) || 15) * 60 * 1000;
+
 async function getActiveItems(baseUrl, username, password, category = DEFAULT_CATEGORY) {
   try {
     const resp = await authed(baseUrl, username, password, () =>
@@ -132,14 +135,18 @@ async function getActiveItems(baseUrl, username, password, category = DEFAULT_CA
         timeout: 10000
       })
     );
-    return (resp.data || []).map(t => ({
-      name: t.name,
-      hash: t.hash,
-      progress: t.progress,
-      dlspeed: t.dlspeed,
-      size: t.size,
-      eta: t.eta
-    }));
+    const now = Date.now();
+    return (resp.data || [])
+      .filter(t => t.progress < 1 || (t.completion_on > 0 && now - t.completion_on * 1000 < FINISHED_VISIBLE_MS))
+      .map(t => ({
+        name: t.name,
+        hash: t.hash,
+        progress: t.progress,
+        completed: t.progress >= 1,
+        dlspeed: t.dlspeed,
+        size: t.size,
+        eta: t.eta
+      }));
   } catch (e) {
     throw new Error(t('Erreur état qBittorrent : {msg}', { msg: e.message }));
   }
