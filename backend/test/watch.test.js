@@ -103,3 +103,15 @@ test('réglages : la langue et le codec exigés se changent, une valeur inconnue
   w.setPrefs({ codec: 'any' });
   assert.deepStrictEqual((await pass()).taken, ['F.FRENCH.1080p.x264']);
 });
+
+test('wake : une série terminée est réveillée une seule fois par épisode', async () => {
+  const { w, world, pass } = setup({ aired: 8, upcoming: false });
+  world.onPlex = [1, 2, 3, 4, 5, 6, 7, 8];
+  await w.add({ id: 1, type: 'tv', title: 'Série', season: 1 });
+  await pass();
+  assert.ok(w.list().items[0].done);                         // à jour : plus surveillée
+  assert.strictEqual(w.wake('tv1', 'S2E1'), true);
+  assert.strictEqual(w.list().items[0].done, false);
+  assert.strictEqual(w.wake('tv1', 'S2E1'), false);          // déjà fait pour cet épisode
+  assert.strictEqual(w.wake('tv99', 'S2E1'), false);         // inconnue
+});

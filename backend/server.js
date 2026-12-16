@@ -580,6 +580,19 @@ app.post('/api/download', async (req, res) => {
 const { createWatcher } = require('./watch');
 const watcher = createWatcher({ getConfig: () => config, indexer: torznab, history, media, qbit, tmdb, bestOf, has, RE_1080, RE_4K });
 watcher.start();
+// Alertes de l'accueil : nouveautés parmi les titres suivis.
+const { createAlerts } = require('./alerts');
+const alerts = createAlerts({ watcher, tmdb, media, getConfig: () => config });
+app.get('/api/alerts', async (req, res) => {
+  try { res.json({ items: await alerts.list() }); } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post('/api/alerts/dismiss', async (req, res) => {
+  const { key, all } = req.body || {};
+  if (all) await alerts.dismissAll();
+  else if (typeof key === 'string' && key) alerts.dismiss(key);
+  else return res.status(400).json({ error: 'key' });
+  try { res.json({ items: await alerts.list() }); } catch (e) { res.status(500).json({ error: e.message }); }
+});
 
 app.get('/api/history', (req, res) => res.json({ items: history.list() }));
 
@@ -587,9 +600,9 @@ app.get('/api/watch', (req, res) => res.json(watcher.list()));
 app.post('/api/watch', async (req, res) => {
   const it = req.body || {};
   if (!it.id || !['movie', 'tv'].includes(it.type) || !it.title) return res.status(400).json({ error: t('id, type et title requis') });
-  try { await watcher.add(it); res.json(watcher.list()); } catch (e) { res.status(500).json({ error: e.message }); }
+  try { await watcher.add(it); alerts.invalidate(); res.json(watcher.list()); } catch (e) { res.status(500).json({ error: e.message }); }
 });
-app.delete('/api/watch/:key', (req, res) => { watcher.remove(req.params.key); res.json(watcher.list()); });
+app.delete('/api/watch/:key', (req, res) => { watcher.remove(req.params.key); alerts.invalidate(); res.json(watcher.list()); });
 app.post('/api/watch/prefs', (req, res) => { watcher.setPrefs(req.body); res.json(watcher.list()); });
 app.post('/api/watch/enabled', (req, res) => { watcher.setEnabled(req.body.enabled); res.json(watcher.list()); });
 app.post('/api/watch/run', async (req, res) => {

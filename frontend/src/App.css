@@ -157,3 +157,11 @@ button.ghost.on { border-color: var(--accent); }
 .conn { font-size: 12px; }
 .conn.ok { color: var(--ok); } .conn.bad { color: var(--bad); }
 .savebar { position: sticky; bottom: 0; z-index: 5; flex-wrap: wrap; margin-top: 18px; padding: 12px 0; background: var(--bg); border-top: 1px solid var(--line); }
+
+/* accueil : nouveautés des titres suivis */
+.alerts { margin-top: 22px; }
+.arow { display: flex; align-items: center; gap: 12px; margin-top: 10px; padding: 10px 12px; }
+.amain { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; cursor: pointer; }
+.amain img, .amain .noimg { width: 46px; aspect-ratio: 2/3; object-fit: cover; border-radius: 6px; flex: none; }
+.atxt { min-width: 0; overflow-wrap: anywhere; }
+.astate.plex { color: var(--ok); } .astate.sent { color: var(--accent); } .astate.wait { color: var(--warn); }

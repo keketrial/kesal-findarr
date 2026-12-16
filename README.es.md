@@ -32,6 +32,7 @@ Una pequeña aplicación web (un contenedor, un puerto) que habla con **TMDB**, 
 **Seguir los estrenos**
 - Calendario de estrenos (películas nuevas, series nuevas, temporadas nuevas, próximos episodios) de Netflix, Prime Video, Disney+, Apple TV+, Canal+ y Paramount+, según TMDB.
 - Un clic en «＋ Seguir»: el título se descarga en cuanto aparece en tu indexador, si no está ya en Plex.
+- **Alertas en la página de inicio**: un episodio nuevo, una temporada nueva o el estreno de una película seguida aparece bajo el buscador durante 14 días (o hasta pulsar ✕), con su estado: ya en Plex, enviado a qBittorrent o aún sin descargar.
 - Tú exiges la versión que quieres: idioma (MULTI VFF, MULTI, francés, cualquiera) y códec (H265, H265 o AV1, AV1, cualquiera). Mientras no exista, no se envía nada.
 - Salvaguardas: versiones CAM/TS ignoradas, 48 h de espera antes de aceptar 720p, 6 descargas como máximo por pasada, nunca el mismo título dos veces.
 

@@ -27,6 +27,7 @@ Los puntos de arriba se ponen en verde cuando cada servicio está configurado. E
 1. Pestaña **📅 Calendario**: elige próximos o recientes, una plataforma, películas o series.
 2. **＋ Seguir** bajo un póster. Una serie se sigue desde la temporada mostrada.
 3. Elige la **versión exigida** (idioma, códec): no se envía nada mientras no exista.
+4. En la página de inicio (pestaña Búsqueda), un aviso **🔔 Novedades** anuncia un episodio nuevo, una temporada nueva o una película estrenada entre tus títulos seguidos. Permanece 14 días; ✕ lo oculta. Un clic abre la ficha del título.
 
 Cada 30 minutos, la aplicación lee las últimas novedades del indexador (una sola petición) y solo busca un título si aparece ahí. Un título que ya está en Plex no se vuelve a descargar, ni uno ya enviado.
 

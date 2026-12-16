@@ -32,6 +32,7 @@ Une seule petite application web (un conteneur, un port), qui parle à **TMDB**,
 **Suivre les sorties**
 - Calendrier des sorties (nouveaux films, nouvelles séries, nouvelles saisons, prochains épisodes) de Netflix, Prime Video, Disney+, Apple TV+, Canal+ et Paramount+, d'après TMDB.
 - Un clic sur « ＋ Suivre » : le titre est téléchargé dès qu'il apparaît chez votre indexeur, s'il n'est pas déjà sur Plex.
+- **Alertes sur la page d'accueil** : un nouvel épisode, une nouvelle saison ou la sortie d'un film suivi s'affiche sous la recherche pendant 14 jours (ou jusqu'au ✕), avec son état : déjà sur Plex, envoyé à qBittorrent ou pas encore récupéré.
 - Vous exigez la version voulue : langue (MULTI VFF, MULTI, français, peu importe) et codec (H265, H265 ou AV1, AV1, peu importe). Tant qu'elle n'existe pas, rien ne part.
 - Garde-fous : versions CAM/TS ignorées, 48 h d'attente avant d'accepter du 720p, 6 téléchargements au plus par passage, jamais deux fois le même titre.
 

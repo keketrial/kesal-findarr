@@ -219,5 +219,17 @@
  "⏳ Watchlist…": "⏳ Watchlist…",
  "★ Dans ma watchlist Plex": "★ On my Plex watchlist",
  "☆ Ajouter à ma watchlist Plex": "☆ Add to my Plex watchlist",
- "Introuvable dans le catalogue Plex": "Not found in the Plex catalog"
+ "Introuvable dans le catalogue Plex": "Not found in the Plex catalog",
+ "🔔 Nouveautés de vos titres suivis": "🔔 News on the titles you follow",
+ "Tout masquer": "Hide all",
+ "Masquer": "Hide",
+ "Sorti aujourd'hui": "Out today",
+ "Sorti hier": "Out yesterday",
+ "Sorti il y a {n} jours": "Out {n} days ago",
+ "🎬 Le film est sorti": "🎬 The movie is out",
+ "🆕 Nouvelle saison : saison {s}": "🆕 New season: season {s}",
+ "🆕 Nouvelle saison : saison {s} ({n} épisodes)": "🆕 New season: season {s} ({n} episodes)",
+ "🆕 Nouvel épisode : saison {s}, épisode {e}": "🆕 New episode: season {s}, episode {e}",
+ "📥 Envoyé à qBittorrent": "📥 Sent to qBittorrent",
+ "🔎 Pas encore récupéré": "🔎 Not downloaded yet"
 }

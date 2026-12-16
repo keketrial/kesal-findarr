@@ -1,7 +1,9 @@
 # Changelog
 
-## 1.2.1
+## 1.3.0
 
+- **Alertes sur la page d'accueil** : un bandeau « 🔔 Nouveautés de vos titres suivis » annonce un nouvel épisode, une nouvelle saison ou la sortie d'un film suivi (14 jours, ou jusqu'au ✕ ; « Tout masquer »). Chaque alerte dit si le titre est déjà sur Plex, envoyé à qBittorrent ou pas encore récupéré ; un clic ouvre la fiche.
+- Une série suivie qui était « à jour » est de nouveau surveillée quand un nouvel épisode ou une nouvelle saison sort (avant, elle n'était plus vérifiée).
 - Navigation refaite : chaque écran (onglet, réglages, fiche d'un titre, saison, acteur) a sa place dans l'historique du navigateur. Le bouton Retour (ou le balayage sur mobile) revient à l'écran précédent, tel qu'on l'a laissé, au lieu de quitter l'appli ; Avancer fonctionne aussi. Les boutons « ← Retour », « ← Autre résultat » et « ← Toutes les saisons » font la même chose.
 - Les réglages sont une page à part (sans les onglets Recherche, Calendrier et Historique), avec un bloc par service et une barre « Enregistrer » toujours visible. Après l'enregistrement, on revient à l'écran d'avant.
 - Chaque écran a une adresse (#search, #calendar, #history, #settings) : recharger la page ou la mettre en favori ramène au même écran.

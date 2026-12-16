@@ -27,6 +27,7 @@ The dots at the top turn green once each service is set. The **interface languag
 1. **📅 Calendar** tab: pick upcoming or recent, a platform, movies or shows.
 2. **＋ Follow** under a poster. A show is followed from the season displayed.
 3. Choose the **required version** (language, codec): nothing is sent until it exists.
+4. On the home page (Search tab), a **🔔 News** banner announces a new episode, a new season or a released movie among the titles you follow. It stays for 14 days; ✕ hides it. Click it to open the title.
 
 Every 30 minutes the app reads the indexer's latest additions (a single request) and only searches a title if it shows up there. A title already on Plex is never taken again, nor one already sent.
 

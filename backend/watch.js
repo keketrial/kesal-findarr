@@ -128,7 +128,7 @@ function createWatcher({ getConfig, indexer, history, media, qbit, tmdb, bestOf,
     }
     if (budget < 1) { it.hit = true; it.note = t('⏳ File d\'attente (plafond de téléchargements atteint)'); return 0; }
     await grab(best, it.title);
-    it.done = true; it.note = t('📥 Téléchargé : {name}', { name: best.name });
+    it.done = true; it.sent = true; it.note = t('📥 Téléchargé : {name}', { name: best.name });
     return 1;
   }
 
@@ -275,7 +275,15 @@ function createWatcher({ getConfig, indexer, history, media, qbit, tmdb, bestOf,
       log(`➕ Suivi : ${entry.title}${entry.sinceSeason ? ` (saison ${entry.sinceSeason})` : ''}`);
       save();
     },
-    remove(key) { state.items = state.items.filter(i => keyOf(i) !== key); save(); }
+    remove(key) { state.items = state.items.filter(i => keyOf(i) !== key); save(); },
+    // Une série « à jour » n'est plus vérifiée. Quand un nouvel épisode sort pour de bon (tag = « S2E1 »), on la
+    // réveille une seule fois : le prochain passage le cherche. Faux si elle n'était pas terminée ou déjà réveillée pour ce tag.
+    wake(key, tag) {
+      const it = state.items.find(i => keyOf(i) === key);
+      if (!it || !it.done || it.wokeFor === tag) return false;
+      it.done = false; it.hit = true; it.wokeFor = tag; save();
+      return true;
+    }
   };
 }
 

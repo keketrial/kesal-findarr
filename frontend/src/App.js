@@ -40,6 +40,37 @@ const snapshotOf = live => ({ ...live, person: live.person === 'loading' ? null 
 const DEPT = { Acting: t('Acteur / actrice'), Directing: t('Réalisation'), Writing: t('Scénario'), Production: t('Production'), Sound: t('Musique / son') };
 const kindName = type => (type === 'tv' ? t('Série') : t('Film'));
 
+// Nouveautés parmi les titres suivis : nouvel épisode, nouvelle saison, film sorti. Un clic ouvre la fiche, ✕ masque.
+const daysSince = d => Math.max(0, Math.round((Date.parse(new Date().toISOString().slice(0, 10)) - Date.parse(d)) / 86400000));
+function Alerts({ items, onOpen, onDismiss, onDismissAll }) {
+  const ago = d => { const n = daysSince(d); return n === 0 ? t('Sorti aujourd\'hui') : n === 1 ? t('Sorti hier') : t('Sorti il y a {n} jours', { n }); };
+  const label = a => a.kind === 'movie' ? t('🎬 Le film est sorti')
+    : a.kind === 'season' ? (a.count > 1 ? t('🆕 Nouvelle saison : saison {s} ({n} épisodes)', { s: a.season, n: a.count }) : t('🆕 Nouvelle saison : saison {s}', { s: a.season }))
+    : t('🆕 Nouvel épisode : saison {s}, épisode {e}', { s: a.season, e: a.episode });
+  const state = a => a.state === 'plex' ? t('✅ Déjà sur {srv}') : a.state === 'sent' ? t('📥 Envoyé à qBittorrent') : t('🔎 Pas encore récupéré');
+  return (
+    <div className="alerts">
+      <div className="pfhead">
+        <h2 style={{ margin: 0 }}>{t('🔔 Nouveautés de vos titres suivis')}</h2>
+        {items.length > 1 && <button className="ghost" onClick={onDismissAll}>{t('Tout masquer')}</button>}
+      </div>
+      {items.map(a => (
+        <div key={a.key} className="card arow">
+          <div role="button" tabIndex={0} className="amain" onClick={() => onOpen(a)} onKeyDown={e => { if (e.key === 'Enter') onOpen(a); }}>
+            {a.poster ? <img src={a.poster} alt="" /> : <div className="noimg" />}
+            <div className="atxt">
+              <div><b>{a.title}</b></div>
+              <div>{label(a)}</div>
+              <div className="small">{ago(a.date)} · <span className={'astate ' + a.state}>{state(a)}</span></div>
+            </div>
+          </div>
+          <button className="ghost" title={t('Masquer')} aria-label={t('Masquer')} onClick={() => onDismiss(a.key)}>✕</button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function PersonView({ person, presence, PlexLink, onOpen, onBack }) {
   const [filter, setFilter] = useState('all');   // all | plex | missing
   const [kind, setKind] = useState('all');       // all | movie | tv
@@ -100,6 +131,7 @@ function App() {
   const [health, setHealth] = useState(null); // test des connexions : { tmdb, indexer, qbit, media } → { ok, msg }
   const [view, setView] = useState(() => viewFromHash(window.location.hash)); // search | cal | hist | settings
   const [smsg, setSmsg] = useState(null);       // message de la page Réglages
+  const [alerts, setAlerts] = useState([]);   // nouveautés des titres suivis
   const [notice, setNotice] = useState(null);   // confirmation affichée sous l'en-tête, quel que soit l'écran
   const [title, setTitle] = useState('');
   const [year, setYear] = useState('');
@@ -187,6 +219,11 @@ function App() {
     return () => window.removeEventListener('popstate', onPop);
   }, [restore]);
 
+  const loadAlerts = useCallback(() => { axios.get('/api/alerts').then(r => setAlerts(r.data.items || [])).catch(() => {}); }, []);
+  useEffect(() => { if (view === 'search') loadAlerts(); }, [view, loadAlerts]);
+  useEffect(() => { const id = setInterval(loadAlerts, 10 * 60 * 1000); return () => clearInterval(id); }, [loadAlerts]);
+  const dismissAlert = key => { setAlerts(a => a.filter(x => x.key !== key)); axios.post('/api/alerts/dismiss', { key }).catch(() => {}); };
+  const dismissAllAlerts = () => { setAlerts([]); axios.post('/api/alerts/dismiss', { all: true }).catch(() => {}); };
   const openTab = v => { if (v !== live.current.view) go(v); };
   const leaveSettings = () => goBack(() => go('search', true));
   useEffect(() => {
@@ -705,6 +742,10 @@ function App() {
           {recents.map(r => <button type="button" key={r} className="recent-chip" onClick={() => handleSearch(null, r)}>{r}</button>)}
           <button type="button" className="recent-chip clear" onClick={forget} title={t('Effacer l\'historique')}>✕</button>
         </div>
+      )}
+
+      {alerts.length > 0 && !results && !selected && !person && (
+        <Alerts items={alerts} onOpen={openFromCalendar} onDismiss={dismissAlert} onDismissAll={dismissAllAlerts} />
       )}
 
       {msg && <div className={'banner ' + msg.type}>{msg.text}</div>}

@@ -32,6 +32,7 @@ One small web app (one container, one port) that talks to **TMDB**, to your **To
 **Follow releases**
 - Release calendar (new movies, new shows, new seasons, upcoming episodes) for Netflix, Prime Video, Disney+, Apple TV+, Canal+ and Paramount+, from TMDB.
 - Click "＋ Follow": the title is downloaded as soon as it shows up at your indexer, if it is not already on Plex.
+- **Alerts on the home page**: a new episode, a new season or the release of a followed movie appears under the search box for 14 days (or until you hit ✕), with its status: already on Plex, sent to qBittorrent or not downloaded yet.
 - You require the version you want: language (MULTI VFF, MULTI, French, any) and codec (H265, H265 or AV1, AV1, any). Nothing is sent until it exists.
 - Safeguards: CAM/TS releases ignored, 48 h wait before accepting 720p, at most 6 downloads per pass, never the same title twice.
 

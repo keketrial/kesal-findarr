@@ -219,5 +219,17 @@
  "⏳ Watchlist…": "⏳ Watchlist…",
  "★ Dans ma watchlist Plex": "★ En mi watchlist de Plex",
  "☆ Ajouter à ma watchlist Plex": "☆ Añadir a mi watchlist de Plex",
- "Introuvable dans le catalogue Plex": "No encontrado en el catálogo de Plex"
+ "Introuvable dans le catalogue Plex": "No encontrado en el catálogo de Plex",
+ "🔔 Nouveautés de vos titres suivis": "🔔 Novedades de tus títulos seguidos",
+ "Tout masquer": "Ocultar todo",
+ "Masquer": "Ocultar",
+ "Sorti aujourd'hui": "Estrenado hoy",
+ "Sorti hier": "Estrenado ayer",
+ "Sorti il y a {n} jours": "Estrenado hace {n} días",
+ "🎬 Le film est sorti": "🎬 La película ya se estrenó",
+ "🆕 Nouvelle saison : saison {s}": "🆕 Nueva temporada: temporada {s}",
+ "🆕 Nouvelle saison : saison {s} ({n} épisodes)": "🆕 Nueva temporada: temporada {s} ({n} episodios)",
+ "🆕 Nouvel épisode : saison {s}, épisode {e}": "🆕 Nuevo episodio: temporada {s}, episodio {e}",
+ "📥 Envoyé à qBittorrent": "📥 Enviado a qBittorrent",
+ "🔎 Pas encore récupéré": "🔎 Aún sin descargar"
 }

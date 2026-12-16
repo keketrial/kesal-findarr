@@ -97,13 +97,16 @@ async function tvDetails(key, id) {
   const get = client(key);
   const { data } = await get(`/tv/${encodeURIComponent(id)}`);
   const next = data.next_episode_to_air;
+  const last = data.last_episode_to_air;
   const today = new Date().toISOString().slice(0, 10);
   return {
     id: data.id,
+    // Dernier épisode diffusé (pour les alertes « nouvel épisode / nouvelle saison »).
+    last: last && last.air_date && last.season_number > 0 ? { season: last.season_number, episode: last.episode_number, date: last.air_date } : null,
     seasons: (data.seasons || [])
       .filter(s => s.season_number > 0)
       .map(s => ({
-        number: s.season_number, name: s.name, episodes: s.episode_count, year: yearOf(s.air_date),
+        number: s.season_number, name: s.name, episodes: s.episode_count, year: yearOf(s.air_date), airDate: s.air_date || '',
         upcoming: !s.air_date || s.air_date > today,
         // Saison en cours : seuls les épisodes avant le prochain sont déjà sortis.
         aired: next && next.season_number === s.season_number ? Math.max(0, next.episode_number - 1) : s.episode_count
