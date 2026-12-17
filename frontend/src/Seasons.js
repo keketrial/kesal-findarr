@@ -7,7 +7,7 @@ const done = (sent, r) => sent[r.id] === 'added' || sent[r.id] === 'duplicate';
 const eps = nums => nums.map(n => 'E' + n).join(', ');
 
 // Toutes les saisons sur un seul écran : on coche, on récupère, sans entrer dans chacune.
-export default function Seasons({ seasons, sent, busy, grabAll, onOpen }) {
+export default function Seasons({ seasons, sent, busy, grabAll, onOpen, readOnly }) {
   const site = useContext(SiteContext);
   const takeable = seasons.filter(s => s.plan && s.plan.items.length);
   const [picked, setPicked] = useState(() => new Set(takeable.map(s => s.number)));
@@ -21,6 +21,28 @@ export default function Seasons({ seasons, sent, busy, grabAll, onOpen }) {
   const size = items.reduce((n, r) => n + Number(r.sizeGB), 0);
   const label = chosen.length === 1 ? t('la saison {n}', { n: chosen[0].number }) : t('les {n} saisons', { n: chosen.length });
   const incomplete = chosen.filter(s => s.plan.missing.length);
+
+  // Invité sans droit de téléchargement : seulement ce qui est déjà sur le serveur de médias.
+  if (readOnly) {
+    return (
+      <>
+        <h2>{t('Saisons')}</h2>
+        <div className="slist">
+          {seasons.map(s => (
+            <div key={s.number} className="card srow">
+              <div style={{ minWidth: 0 }}>
+                <b>{t('Saison {n}', { n: s.number })}</b> <span className="small">{s.year}</span>
+                {s.plexComplete ? <div className="plexb ok">{t('✅ Déjà sur {srv}')}</div>
+                  : s.status === 'upcoming' ? <div className="small">{t('⏳ Pas encore diffusée')}</div>
+                  : s.plexHave > 0 ? <div className="plexb mid">{t('{srv} : {have}/{total} épisodes', { have: s.plexHave, total: s.aired })}</div>
+                  : <div className="plexb bad">{t('Pas sur {srv}')}</div>}
+              </div>
+            </div>
+          ))}
+        </div>
+      </>
+    );
+  }
 
   const line = s => {
     if (s.plexComplete) return <div className="plexb ok">{t('✅ Déjà sur {srv}')}</div>;

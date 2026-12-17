@@ -25,6 +25,7 @@ services:
       - PROCESSING_TIME_SECONDS=${PROCESSING_TIME_SECONDS:-}
       - APP_PASSWORD=${APP_PASSWORD:-}
       - TRUST_PROXY=${TRUST_PROXY:-}
+      - PUBLIC_URL=${PUBLIC_URL:-}
     volumes:
       - ./data:/data
     # Plex, Jellyfin ou qBittorrent installés sur la machine hôte : http://host.docker.internal:PORT

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { t } from './i18n';
+import { AccessContext } from './site';
 
 const MIN = 8;
 
@@ -8,8 +9,10 @@ const MIN = 8;
 export default function Gate({ children }) {
   const [st, setSt] = useState(null); // { disabled, setup, authed }
   const [code, setCode] = useState('');
+  const [user, setUser] = useState('');
   const [pw, setPw] = useState('');
   const [pw2, setPw2] = useState('');
+  const [remember, setRemember] = useState(true); // « Connexion automatique » cochée d'office
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -19,6 +22,8 @@ export default function Gate({ children }) {
     // Session expirée en cours d'utilisation : retour à l'écran de connexion.
     const id = axios.interceptors.response.use(r => r, e => {
       if (e.response && e.response.status === 401 && !String(e.config?.url || '').startsWith('/api/auth/')) load();
+      // Droits changés par le propriétaire pendant la visite : on relit son accès.
+      if (e.response && e.response.status === 403 && e.response.data && e.response.data.access) load();
       return Promise.reject(e);
     });
     return () => axios.interceptors.response.eject(id);
@@ -26,7 +31,7 @@ export default function Gate({ children }) {
 
   if (!st) return <div className="wrap"><div className="banner">{t('⏳ Chargement…')}</div></div>;
   if (st.error) return <div className="wrap"><div className="banner err">{t('Serveur injoignable.')}</div></div>;
-  if (st.disabled || st.authed) return children;
+  if (st.disabled || st.authed) return <AccessContext.Provider value={{ role: st.role || 'admin', user: st.user || null, canDownload: st.canDownload !== false, noAuth: !!st.disabled }}>{children}</AccessContext.Provider>;
 
   const submit = async e => {
     e.preventDefault();
@@ -37,7 +42,7 @@ export default function Gate({ children }) {
     }
     setBusy(true);
     try {
-      await axios.post(st.setup ? '/api/auth/setup' : '/api/auth/login', st.setup ? { code: st.needCode ? code : undefined, password: pw } : { password: pw });
+      await axios.post(st.setup ? '/api/auth/setup' : '/api/auth/login', st.setup ? { code: st.needCode ? code : undefined, password: pw } : { user: st.guests ? user : undefined, password: pw, remember });
       await load();
     } catch (x) { setErr(x.response?.data?.error || x.message); }
     setBusy(false);
@@ -63,8 +68,20 @@ export default function Gate({ children }) {
         ) : (
           <>
             <b>{t('Connexion')}</b>
+            {/* Le champ n'apparaît que s'il existe des comptes invités ; le propriétaire le laisse vide. */}
+            {st.guests && <>
+              <label htmlFor="user">{t('Nom d\'utilisateur')}</label>
+              <input id="user" name="username" value={user} onChange={e => setUser(e.target.value)} autoComplete="username" autoCapitalize="none" autoCorrect="off" placeholder={t('Propriétaire : laissez vide')} autoFocus />
+            </>}
             <label htmlFor="pw">{t('Mot de passe')}</label>
-            <input id="pw" type="password" value={pw} onChange={e => setPw(e.target.value)} autoComplete="current-password" autoFocus />
+            <input id="pw" type="password" value={pw} onChange={e => setPw(e.target.value)} autoComplete="current-password" autoFocus={!st.guests} />
+            <label className="check" style={{ marginTop: 14 }}>
+              <input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} />
+              <span>
+                <b>{t('Connexion automatique')}</b>
+                <span className="small" style={{ display: 'block' }}>{remember ? t('Vous restez connecté 30 jours sur cet appareil.') : t('Vous serez déconnecté en fermant le navigateur.')}</span>
+              </span>
+            </label>
           </>
         )}
         {err && <div className="banner err" style={{ marginTop: 12 }}>{err}</div>}

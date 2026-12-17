@@ -126,6 +126,26 @@ async function seasonInfo(key, id, season) {
 const PROFILE = 'https://image.tmdb.org/t/p/w185';
 
 // Suggestions pendant la frappe : films, séries et personnes. Repli tolérant aux fautes si rien ne sort.
+// Personnes dont le nom ressemble à ce qui a été tapé : l'acteur proposé pendant la frappe doit rester proposé après « Chercher ».
+// Écartés comme dans les suggestions : sans photo ni titre connu (du bruit). Si on n'a tapé qu'une partie du nom (« Dune », « Lupin »),
+// seules les personnes un peu connues restent : sinon chaque recherche de titre ramènerait des inconnus qui portent ce mot.
+// `first` : on a tapé (presque) le nom entier, la personne passe avant les titres ; « Chalamet », lui, reste sous les titres.
+const MIN_POPULARITY = 2;
+function pickPeople(results, query) {
+  const full = r => ratio(fold(query), fold(r.name)) >= 0.8;
+  const found = (results || [])
+    .filter(r => r.profile_path && (r.known_for || []).length && similarity(query, r.name) >= 0.8 && (full(r) || (r.popularity || 0) >= MIN_POPULARITY))
+    .slice(0, 6);
+  return {
+    items: found.map(r => ({ kind: 'person', id: r.id, name: r.name, photo: PROFILE + r.profile_path, known: (r.known_for || []).map(k => k.title || k.name).filter(Boolean).slice(0, 2).join(', ') })),
+    first: found.length > 0 && full(found[0])
+  };
+}
+async function people(key, query) {
+  const { data } = await client(key)('/search/person', { query, include_adult: false });
+  return pickPeople(data.results, query);
+}
+
 async function suggest(key, query) {
   const get = client(key);
   const { data } = await get('/search/multi', { query, include_adult: false });
@@ -198,35 +218,59 @@ async function person(key, id) {
   };
 }
 
-// Plateformes (France) : identifiant « où regarder » TMDB + identifiant de chaîne (réseau) pour les annonces à venir.
+// Plateformes (France) : identifiant « où regarder » TMDB, identifiant de la chaîne (réseau) de la plateforme elle-même,
+// et chaînes partenaires dont les épisodes y arrivent le jour même ou le lendemain (Hulu, ABC… sur Disney+).
+// TMDB sait qu'une série est au catalogue d'une plateforme, mais pas si le dernier épisode y est : sans ce filtre par chaîne,
+// New York Unité Spéciale (NBC) ressortirait « nouveauté » de Netflix, Prime et Disney+ à la fois parce que leurs anciennes saisons y sont.
 const PLATFORMS = {
-  netflix: { id: 8, net: 213 },
-  prime:   { id: 119, net: 1024 },
-  disney:  { id: 337, net: 2739 },
-  apple:   { id: 350, net: 2552 },
-  canal:   { id: 381, net: 285 },
+  netflix: { id: 8, net: 213, partners: [] },
+  prime:   { id: 119, net: 1024, partners: [] },
+  disney:  { id: 337, net: 2739, partners: [453, 2, 88, 19, 1267, 43] },       // Hulu, ABC, FX, FOX, Freeform, National Geographic
+  apple:   { id: 350, net: 2552, partners: [] },
+  canal:   { id: 381, net: 285, partners: [49, 3186] },                        // HBO, HBO Max
   // Paramount+ existe sous plusieurs offres en France (directe, Premium, via Amazon) : « | » = l'une ou l'autre.
-  paramount: { id: '531|2303|582', net: 4330 }
+  paramount: { id: '531|2303|582', net: 4330, partners: [16, 67, 47, 13, 33] } // CBS, Showtime, Comedy Central, Nickelodeon, MTV
 };
 
 const isoDay = offset => new Date(Date.now() + offset * 864e5).toISOString().slice(0, 10);
 
-// Séries d'une plateforme ayant des épisodes dans la période : nouvelles séries, mais aussi nouvelles saisons
-// et saisons en cours. TMDB ne donne pas l'épisode avec la liste : on lit chaque fiche.
+// Une « annonce » de la chaîne propre à la plateforme n'est liée à aucun pays : on écarte ce qui ne viendra jamais chez nous.
+const MAX_EPISODE = 40; // au-delà : feuilleton quotidien ou émission à rallonge (épisode 231 d'une saison…)
+const allowedLanguages = () => new Set(['fr', 'en', 'es', 'de', 'it', 'ko', 'ja', String(LANG).slice(0, 2).toLowerCase()]);
+
+// Séries d'une plateforme ayant des épisodes dans la période.
+//  - récentes : au catalogue en France ET venant de la chaîne de la plateforme ou d'un partenaire ;
+//  - à venir : annonces de la chaîne de la plateforme (sans pays, donc filtrées par langue), plus les épisodes
+//    des partenaires déjà au catalogue en France.
+// TMDB ne donne pas l'épisode avec la liste : on lit chaque fiche.
 async function seriesEpisodes(get, pf, when) {
-  const params = when === 'new'
-    ? { watch_region: REGION, with_watch_monetization_types: 'flatrate', with_watch_providers: pf.id, 'air_date.gte': isoDay(-45), 'air_date.lte': isoDay(0), sort_by: 'popularity.desc' }
-    // À venir : les annonces sont rattachées à la chaîne (Netflix, Disney+…), pas encore au catalogue.
-    : { with_networks: pf.net, 'air_date.gte': isoDay(0), 'air_date.lte': isoDay(240), sort_by: 'popularity.desc' };
-  // Journaux et talk-shows écartés : ils rempliraient la liste.
-  params.without_genres = '10763,10767';
-  const pages = await Promise.all([1, 2].map(page => get('/discover/tv', { ...params, page }).then(r => r.data.results)));
-  const list = pages.flat().filter(r => r.poster_path);
+  const range = when === 'new'
+    ? { 'air_date.gte': isoDay(-45), 'air_date.lte': isoDay(0) }
+    : { 'air_date.gte': isoDay(0), 'air_date.lte': isoDay(240) };
+  // Journaux, talk-shows et feuilletons écartés : ils rempliraient la liste.
+  const base = { ...range, sort_by: 'popularity.desc', without_genres: '10763,10767,10766' };
+  const inFrance = { watch_region: REGION, with_watch_monetization_types: 'flatrate', with_watch_providers: pf.id };
+  const queries = when === 'new'
+    ? [{ scoped: true, params: { ...base, ...inFrance, with_networks: [pf.net, ...pf.partners].join('|') } }]
+    : [{ scoped: false, params: { ...base, with_networks: pf.net } }]
+        .concat(pf.partners.length ? [{ scoped: true, params: { ...base, ...inFrance, with_networks: pf.partners.join('|') } }] : []);
+  const pages = await Promise.all(queries.flatMap(q => [1, 2].map(page =>
+    get('/discover/tv', { ...q.params, page }).then(r => r.data.results.map(x => ({ ...x, scoped: q.scoped }))))));
+  const seen = new Map();
+  for (const r of pages.flat()) {
+    if (!r.poster_path) continue;
+    const prev = seen.get(r.id);
+    if (!prev) seen.set(r.id, r); else if (r.scoped) prev.scoped = true;
+  }
+  const list = [...seen.values()].sort((a, b) => (b.popularity || 0) - (a.popularity || 0)).slice(0, 50);
+  const langs = allowedLanguages();
   const out = await Promise.all(list.map(async r => {
     const d = await get(`/tv/${r.id}`).then(x => x.data).catch(() => null);
     const e = d && (when === 'new' ? d.last_episode_to_air : d.next_episode_to_air);
     if (!e || !e.air_date || !e.season_number) return null;
     if (when === 'new' ? e.air_date < isoDay(-45) : e.air_date < isoDay(0) || e.air_date > isoDay(240)) return null;
+    if (e.episode_number > MAX_EPISODE) return null;
+    if (!r.scoped && !langs.has(d.original_language)) return null;
     const tag = e.season_number === 1 && (e.episode_number === 1 || d.first_air_date >= isoDay(-45)) ? t('Nouvelle série')
       : e.episode_number === 1 ? t('Nouvelle saison {n}', { n: e.season_number })
       : t('S{s} · épisode {e}', { s: e.season_number, e: e.episode_number });
@@ -266,4 +310,4 @@ async function streaming(key, platform, when, type) {
 // Test de la clé : appel le plus léger de l'API.
 async function ping(key) { await client(key)('/configuration'); }
 
-module.exports = { _test: { fold, lev, similarity }, ping, configure, streaming, search, suggest, credits, person, tvDetails, seasonInfo };
+module.exports = { _test: { fold, lev, similarity, seriesEpisodes, PLATFORMS, pickPeople }, ping, configure, streaming, search, people, suggest, credits, person, tvDetails, seasonInfo };

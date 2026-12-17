@@ -24,7 +24,7 @@ export default function History() {
           <div style={{ minWidth: 0, flex: 1 }}>
             <div className="name">{h.name}</div>
             <div className="small">
-              {when(h.t)} · <span className={'badge ' + (h.source === 'auto' ? 'h265' : '')}>{h.source === 'auto' ? t('🤖 Automatique') : t('👆 Manuel')}</span>
+              {when(h.t)} · <span className={'badge ' + (h.source === 'auto' ? 'h265' : '')}>{h.source === 'auto' ? t('🤖 Automatique') : h.source === 'invité' ? (h.by ? t('👥 {name}', { name: h.by }) : t('👥 Invité')) : t('👆 Manuel')}</span>
               {size(h.size) && ` · ${size(h.size)}`}
               {h.status === 'duplicate' && t(' · déjà dans qBittorrent')}
             </div>

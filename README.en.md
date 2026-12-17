@@ -72,13 +72,27 @@ Everything is in ⚙️ Settings; environment variables are only starting values
 | `MEDIA_SERVER` | `plex` or `jellyfin`; empty = whichever is filled in |
 | `DOWNLOAD_SPEED_MBPS`, `PROCESSING_TIME_SECONDS` | For the estimated time |
 | `TRUST_PROXY` | `1` behind a reverse proxy |
+| `PUBLIC_URL` | Public address written in the guests' invitation message |
 | `AUTH=off` | Disables the password (only if an authenticating proxy is in front) |
 
 Plex, Jellyfin or qBittorrent on the Docker host: use `http://host.docker.internal:PORT`. A `docker-compose.override.yml` file (git-ignored) lets you add your Docker networks or a DNS.
 
+### Guests (family, friends)
+
+In ⚙️ Settings → **Guests**, create **one account per person**: a username and a password. A “Username” field appears on the login page (the owner leaves it empty). A guest can search movies, shows and actors, see what is already on Plex or Jellyfin and browse the release calendar. Settings, history, followed titles, the watchlist, alerts and running downloads are closed to them **on the server** (not just hidden), and the indexer is not queried for them.
+
+By default, **a guest cannot download**. Tick “Can download” on their account to let them look for a version and send it to qBittorrent; their sends are marked with their name in the history. The right applies immediately. Changing a guest's password or deleting the account signs that guest out, without touching the others.
+
+**Invitation message.** After you create an account (or change its password), the app shows a ready-to-send message — site address, username, password — with a **📋 Copy the message** button (and **📤 Share** on a phone). The password is only stored hashed: this is the one moment it can be copied. The 🎲 button suggests a readable password. The “Site address to give to guests” field (or `PUBLIC_URL`) sets the address written in the message; without it, the address you are browsing from is used, and a warning tells you that a local-network address will not work for guests at home.
+
+**Stay signed in.** On the login screen, the **Stay signed in** box is ticked by default (30-day session on that device); unticked, the session ends when the browser is closed. **First-login help.** On their first login, a guest sees a short 5-step tutorial (reopen it with the ❓ button).
+
+**My list.** A guest has no Plex account in the app: the Plex watchlist stays the owner's. Each guest therefore gets their own “to watch” list — a **☆ My list** button on search results, on a title's page and on calendar cards. It shows on their home page with each title's status (“✅ Available on Plex” or “Not on Plex yet”), also works with Jellyfin, and nobody else sees it. 200 titles at most; deleting the guest erases their list.
+
+**Requests.** A guest without download rights sees a **🙋 Make a request** button (with an optional note) on the page of a title that is not on Plex or Jellyfin. You receive them in the **🙋 Requests** tab (count badge, banner on the home page): one entry per title even when several guests ask for it, flagged “now on Plex” if it arrived in the meantime. “Open the page” leads to the available versions; “✓ Handled” or “✕ Decline” informs the guest, who follows the status in “My requests” on their home page. At most twenty pending requests per guest.
 ## Security
 
-- A password protects the whole UI and API; five failed attempts lock the address for 15 minutes.
+- A password protects the whole UI and API; five failed attempts lock the address for 15 minutes. Optional “guest” accounts give limited access (see above).
 - **Do not expose the port directly to the Internet.** Use a VPN (Tailscale, WireGuard) or an HTTPS reverse proxy. See [SECURITY.md](SECURITY.md).
 
 ## Privacy
@@ -92,7 +106,8 @@ The app only contacts: TMDB (your searches and title IDs), and the indexer, Plex
 - Plex or Jellyfin, one at a time (no Emby); qBittorrent only. With Jellyfin, matching relies on the TMDB IDs of your items, so movies and shows must be identified there (Movies / Shows library types).
 - The indexer should support search by TMDB id (`tmdbid`) for good results; otherwise search falls back to the title.
 - Movie dates are TMDB's (theatrical release), not the date a title reaches a platform.
-- No music, no multiple user accounts.
+- For shows, TMDB knows what is in a platform's catalogue but not which episode is there: the calendar only lists shows from the platform's own network or its direct partners (Hulu/ABC/FX for Disney+, CBS for Paramount+…). A show licensed from another network can therefore be missing.
+- No music. A single owner; everyone else is a guest account (limited access).
 
 ## Development
 

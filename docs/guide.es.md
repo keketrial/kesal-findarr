@@ -35,7 +35,16 @@ Salvaguardas: CAM/TS ignorados, 48 h de espera antes de aceptar 720p, 6 envíos 
 
 La pestaña **🕘 Historial** lista todos los envíos, manuales y automáticos.
 
-## 4. Si algo falla
+## 4. Compartir con tu entorno
+
+1. ⚙️ Ajustes → **👥 Invitados**, «Añadir un invitado»: un nombre de usuario (p. ej. «Sophie») y una contraseña (mínimo 8 caracteres, distinta de la tuya). Una cuenta por persona.
+2. En cuanto se crea la cuenta, la app muestra un **mensaje listo para enviar** (dirección, nombre, contraseña): toca **📋 Copiar el mensaje** y pégalo en WhatsApp, un SMS o un correo. La contraseña no se podrá mostrar de nuevo. El botón 🎲 propone una. Rellena antes «Dirección del sitio para los invitados» (y Guardar) si tus invitados no abren la app desde tu casa. En la página de acceso rellena «Nombre de usuario» (tú, el propietario, lo dejas vacío); su nombre aparece luego arriba («👥 Sophie»). En su primer acceso, un pequeño tutorial le explica la app (botón ❓ para volver a verlo). Puede guardar un título para más tarde con **☆ Mi lista** (búsqueda, ficha, calendario): su lista aparece en su inicio con el estado de cada título y solo él la ve.
+3. Un invitado busca películas, series y actores, ve lo que ya está en Plex o Jellyfin y el calendario de estrenos. No tiene ajustes, ni historial, ni títulos seguidos, ni descargas.
+4. Para que también pueda conseguir títulos, marca «Puede descargar» en su cuenta: entonces ve las versiones disponibles y el botón 📥 Descargar, y sus envíos aparecen con su nombre en el historial.
+5. Sin derecho de descarga, el invitado ve **🙋 Hacer una solicitud** en un título que no está en Plex. La recibes en la pestaña **🙋 Solicitudes**: «Abrir la ficha» para elegir una versión y descargarla, y luego «✓ Atendida» (o «✕ Rechazar»). El invitado sigue el estado en «Mis solicitudes» en su inicio.
+6. «Cambiar la contraseña» o «Borrar» cierra la sesión de ese invitado, y solo la suya (tras un cambio se ofrece un nuevo mensaje de invitación).
+
+## 5. Si algo falla
 
 | Síntoma | Pista |
 |---|---|
@@ -45,8 +54,8 @@ La pestaña **🕘 Historial** lista todos los envíos, manuales y automáticos.
 | «Error de inicio de sesión en qBittorrent» | Dirección o credenciales incorrectas; dentro de Docker, `localhost` es el contenedor, no tu máquina (usa `host.docker.internal` o el nombre del contenedor). |
 | «Ya está en qBittorrent» | Normal: el torrent ya está ahí, no se añade dos veces. |
 | Un título seguido no arranca | Su línea en «Mi lista de seguimiento» dice por qué (aún no ha salido, falta la versión exigida…). |
-| Contraseña olvidada | Detén la aplicación, borra `data/auth.json` y vuelve a arrancar: eliges una nueva contraseña al abrirla. |
+| Contraseña olvidada | Detén la aplicación, borra `data/auth.json` y vuelve a arrancar: eliges una nueva contraseña al abrirla (las cuentas de invitado se borran con este archivo: hay que crearlas de nuevo). |
 
-## 5. Copia de seguridad
+## 6. Copia de seguridad
 
 La carpeta `data/` contiene tus ajustes (y tus claves), la lista de seguimiento y el historial. Cópiala para hacer una copia de seguridad; no la compartas.

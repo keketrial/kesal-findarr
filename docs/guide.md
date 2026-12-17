@@ -35,7 +35,16 @@ Garde-fous : CAM/TS ignorés, 48 h d'attente avant d'accepter du 720p, 6 envois 
 
 L'onglet **🕘 Historique** liste tous les envois, manuels et automatiques.
 
-## 4. En cas de problème
+## 4. Partager avec votre entourage
+
+1. ⚙️ Réglages → **👥 Invités**, « Ajouter un invité » : un nom d'utilisateur (ex. « Sophie ») et un mot de passe (8 caractères minimum, différent du vôtre). Un compte par personne.
+2. Dès la création, l'appli affiche un **message prêt à envoyer** (adresse, nom, mot de passe) : touchez **📋 Copier le message**, puis collez-le dans WhatsApp, un SMS ou un mail. Le mot de passe n'est plus affichable ensuite. Le bouton 🎲 en propose un. Renseignez d'abord « Adresse du site à donner aux invités » (puis Enregistrer) si vos invités n'ouvrent pas l'appli de chez vous. À la connexion, l'invité remplit « Nom d'utilisateur » (vous, propriétaire, laissez-le vide) ; son nom s'affiche ensuite en haut de page (« 👥 Sophie »). À sa première connexion, un petit tutoriel lui explique l'appli (bouton ❓ pour le revoir). Il peut garder un titre pour plus tard avec **☆ Ma liste** (recherche, fiche, calendrier) : sa liste apparaît sur son accueil avec l'état de chaque titre, et lui seul la voit.
+3. Un invité cherche des films, séries et acteurs, voit ce qui est déjà sur Plex ou Jellyfin et le calendrier des sorties. Il n'a ni réglages, ni historique, ni titres suivis, ni téléchargements.
+4. Pour qu'il puisse aussi récupérer des titres, cochez « Peut télécharger » sur son compte : il voit alors les versions disponibles et le bouton 📥 Récupérer, et ses envois sont marqués à son nom dans l'historique.
+5. Sans le droit de télécharger, l'invité voit **🙋 Faire une demande** sur un titre absent de Plex. Vous la recevez dans l'onglet **🙋 Demandes** : « Ouvrir la fiche » pour choisir une version et la récupérer, puis « ✓ Traitée » (ou « ✕ Refuser »). L'invité suit l'état dans « Mes demandes » sur son accueil.
+6. « Changer le mot de passe » ou « Supprimer » déconnecte cet invité, et lui seul (un nouveau message d'invitation est proposé après un changement).
+
+## 5. En cas de problème
 
 | Symptôme | Piste |
 |---|---|
@@ -45,8 +54,8 @@ L'onglet **🕘 Historique** liste tous les envois, manuels et automatiques.
 | « Erreur login qBittorrent » | Adresse ou identifiants faux ; depuis Docker, `localhost` désigne le conteneur, pas votre machine (utilisez `host.docker.internal` ou le nom du conteneur). |
 | « Déjà dans qBittorrent » | Normal : le torrent y est déjà, rien n'est ajouté en double. |
 | Un titre suivi ne part pas | Sa ligne dans « Ma liste suivie » dit pourquoi (pas encore sorti, version exigée absente…). |
-| Mot de passe oublié | Arrêtez l'application, supprimez `data/auth.json`, relancez : vous choisissez un nouveau mot de passe à l'ouverture. |
+| Mot de passe oublié | Arrêtez l'application, supprimez `data/auth.json`, relancez : vous choisissez un nouveau mot de passe à l'ouverture (les comptes invités sont supprimés avec ce fichier : à recréer). |
 
-## 5. Sauvegarde
+## 6. Sauvegarde
 
 Le dossier `data/` contient vos réglages (et vos clés), la liste suivie et l'historique. Copiez-le pour sauvegarder ; ne le partagez pas.

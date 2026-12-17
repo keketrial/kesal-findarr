@@ -94,5 +94,19 @@
  "La watchlist Plex n'est pas accessible avec ce token (il faut celui de votre compte Plex).": "The Plex watchlist is not accessible with this token (you need your Plex account token).",
  "Erreur watchlist Plex : {msg}": "Plex watchlist error: {msg}",
  "Titre introuvable dans le catalogue Plex.": "Title not found in the Plex catalog.",
- "La watchlist n'existe qu'avec Plex.": "The watchlist only exists with Plex."
+ "La watchlist n'existe qu'avec Plex.": "The watchlist only exists with Plex.",
+ "Réservé au propriétaire de l'application.": "Reserved for the owner of the app.",
+ "Sans mot de passe (AUTH=off), il n'y a pas d'invités.": "Without a password (AUTH=off) there are no guests.",
+ "Le téléchargement n'est pas autorisé pour ce compte.": "Downloading is not allowed for this account.",
+ "Le mot de passe d'un invité doit être différent du vôtre.": "A guest's password must be different from yours.",
+ "Ce mot de passe est déjà celui d'un invité : choisissez-en un autre.": "This password is already a guest's: choose another one.",
+ "Identifiant ou mot de passe incorrect.": "Wrong username or password.",
+ "Le nom doit faire entre {min} et {max} caractères.": "The name must be between {min} and {max} characters long.",
+ "Ce nom est déjà pris.": "This name is already taken.",
+ "Trop d'invités ({n} maximum).": "Too many guests ({n} maximum).",
+ "Adresse du site invalide (elle doit commencer par http:// ou https://).": "Invalid site address (it must start with http:// or https://).",
+ "Seuls les invités font des demandes.": "Only guests make requests.",
+ "Trop de demandes en attente ({n} maximum).": "Too many pending requests ({n} maximum).",
+ "Seuls les invités ont une liste.": "Only guests have a list.",
+ "Votre liste est pleine ({n} titres maximum).": "Your list is full ({n} titles maximum)."
 }

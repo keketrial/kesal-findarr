@@ -1,14 +1,17 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useContext } from 'react';
 import axios from 'axios';
 import Calendar from './Calendar';
 import Seasons from './Seasons';
 import History from './History';
-import { SiteContext } from './site';
-import { t, LANGS, getLang, setLang, setVars } from './i18n';
+import Requests from './Requests';
+import Tutorial from './Tutorial';
+import Invite, { genPassword } from './Invite';
+import { SiteContext, AccessContext } from './site';
+import { t, LANGS, getLang, setLang, setVars, date } from './i18n';
 import './App.css';
 
 const SERVER_NAMES = { plex: 'Plex', jellyfin: 'Jellyfin' };
-const EMPTY = { tmdbKey: '', indexerName: '', indexerUrl: '', indexerKey: '', tmdbLanguage: '', tmdbRegion: '', qbitUrl: '', qbitUser: '', qbitPass: '', qbitSavepath: '', qbitCategory: '', plexUrl: '', plexToken: '', jellyfinUrl: '', jellyfinKey: '', mediaServer: 'plex', speed: '', processingTime: '' };
+const EMPTY = { tmdbKey: '', indexerName: '', indexerUrl: '', indexerKey: '', tmdbLanguage: '', tmdbRegion: '', qbitUrl: '', qbitUser: '', qbitPass: '', qbitSavepath: '', qbitCategory: '', plexUrl: '', plexToken: '', jellyfinUrl: '', jellyfinKey: '', mediaServer: 'plex', speed: '', processingTime: '', publicUrl: '', gName: '', gPw: '', gDl: false };
 
 function Field({ label, value, onChange, type = 'text', placeholder }) {
   return (
@@ -31,9 +34,10 @@ function Group({ title, hint, h, children }) {
 }
 
 // Écrans de l'appli et leur adresse (#...) : on peut recharger la page ou la mettre en favori.
-const HASH = { search: '#search', cal: '#calendar', hist: '#history', settings: '#settings' };
-const viewFromHash = h => ({ '#calendar': 'cal', '#history': 'hist', '#settings': 'settings' }[h] || 'search');
-const BLANK = { view: 'search', title: '', year: '', results: null, onPlex: {}, selected: null, overview: null, season: null, episode: '', plex: null, summary: null, bundle: null, releases: [], cast: [], person: null, personPlex: {}, fromPerson: null };
+const HASH = { search: '#search', cal: '#calendar', req: '#requests', hist: '#history', settings: '#settings' };
+const viewFromHash = h => ({ '#calendar': 'cal', '#requests': 'req', '#history': 'hist', '#settings': 'settings' }[h] || 'search');
+const NO_PEOPLE = { items: [], first: false }; // acteurs trouvés par la recherche ; first : on a tapé leur nom entier, ils passent avant les titres
+const BLANK = { view: 'search', title: '', year: '', results: null, people: NO_PEOPLE, onPlex: {}, selected: null, overview: null, season: null, episode: '', plex: null, summary: null, bundle: null, releases: [], cast: [], person: null, personPlex: {}, fromPerson: null };
 // Ce qu'on garde de chaque écran pour le retrouver tel quel au retour (un chargement interrompu n'est pas gardé).
 const snapshotOf = live => ({ ...live, person: live.person === 'loading' ? null : live.person, overview: live.overview === 'loading' ? null : live.overview });
 
@@ -67,6 +71,116 @@ function Alerts({ items, onOpen, onDismiss, onDismissAll }) {
           <button className="ghost" title={t('Masquer')} aria-label={t('Masquer')} onClick={() => onDismiss(a.key)}>✕</button>
         </div>
       ))}
+    </div>
+  );
+}
+
+// Invité sans droit de téléchargement : il demande le titre au propriétaire (qui le voit dans l'onglet Demandes).
+function RequestBox({ item, mine, onSend }) {
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(null);
+  const same = mine.filter(r => r.type === item.type && String(r.tmdbId) === String(item.id));
+  const pending = same.find(r => r.status === 'pending');
+  const last = same[0];
+  const send = async () => {
+    setBusy(true); setErr(null);
+    try { await onSend(item, note.trim()); setNote(''); } catch (e) { setErr(e.response?.data?.error || e.message); }
+    setBusy(false);
+  };
+  return (
+    <div className="card reqbox">
+      {pending
+        ? <div><b>{t('⏳ Demande envoyée')}</b> <span className="small">{t('le {date}', { date: date(pending.at.slice(0, 10)) })}</span>
+            <div className="small">{t('Le propriétaire la verra et s\'en occupera. L\'état s\'affiche dans « Mes demandes », sur la page d\'accueil.')}</div></div>
+        : <>
+          <div className="small">{t('🔒 Vous ne pouvez pas lancer de téléchargement vous-même. Faites une demande : le propriétaire la recevra.')}</div>
+          {last && last.status === 'declined' && <div className="small graberr" style={{ maxWidth: 'none' }}>{t('❌ Votre précédente demande n\'a pas été retenue.')}</div>}
+          {last && last.status === 'done' && <div className="small">{t('✅ Votre précédente demande a été traitée : le titre devrait bientôt apparaître sur {srv}.')}</div>}
+          <div className="row" style={{ marginTop: 10, flexWrap: 'wrap' }}>
+            <input style={{ flex: '1 1 220px', minWidth: 0 }} maxLength={200} value={note} onChange={e => setNote(e.target.value)} placeholder={t('Précisions (facultatif) : saison, version…')} onKeyDown={e => { if (e.key === 'Enter' && !busy) send(); }} />
+            <button onClick={send} disabled={busy}>{busy ? t('⏳ Envoi…') : t('🙋 Faire une demande')}</button>
+          </div>
+          {err && <div className="small graberr" style={{ maxWidth: 'none' }}>{t('Erreur : {msg}', { msg: err })}</div>}
+        </>}
+    </div>
+  );
+}
+
+// Page d'accueil d'un invité : l'état de ses demandes.
+function MyRequests({ items, onOpen }) {
+  const label = s => (s === 'done' ? t('✅ Traitée') : s === 'declined' ? t('❌ Refusée') : t('⏳ En attente'));
+  return (
+    <div className="alerts">
+      <h2 style={{ margin: 0 }}>{t('🙋 Mes demandes')}</h2>
+      {items.slice(0, 8).map(r => (
+        <div key={r.id} className="card arow">
+          <div role="button" tabIndex={0} className="amain" onClick={() => onOpen({ id: r.tmdbId, type: r.type, title: r.title, originalTitle: r.title, year: r.year, poster: r.poster })}
+            onKeyDown={e => { if (e.key === 'Enter') onOpen({ id: r.tmdbId, type: r.type, title: r.title, originalTitle: r.title, year: r.year, poster: r.poster }); }}>
+            {r.poster ? <img src={r.poster} alt="" /> : <div className="noimg" />}
+            <div className="atxt"><div><b>{r.title}</b> <span className="small">{kindName(r.type)}{r.year ? ` · ${r.year}` : ''}</span></div><div className="small">{label(r.status)}</div></div>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// Accueil d'un invité : sa liste « à voir », avec ce qui est déjà arrivé sur Plex ou Jellyfin.
+function MyList({ items, onOpen, onRemove }) {
+  const [present, setPresent] = useState({});
+  const [all, setAll] = useState(false);
+  const key = it => it.type + it.tmdbId;
+  const asItem = r => ({ id: r.tmdbId, type: r.type, title: r.title, originalTitle: r.title, year: r.year, poster: r.poster, overview: '' });
+  useEffect(() => {
+    const list = items.slice(0, 100);
+    if (!list.length) return;
+    let stale = false;
+    axios.post('/api/media/presence', { items: list.map(r => ({ id: r.tmdbId, type: r.type, title: r.title, originalTitle: r.title, year: r.year })) })
+      .then(p => { if (stale) return; const m = {}; list.forEach((r, i) => { m[key(r)] = p.data.present[i]; }); setPresent(m); })
+      .catch(() => {});
+    return () => { stale = true; };
+  }, [items]);
+  const shown = all ? items : items.slice(0, 6);
+  return (
+    <div className="alerts">
+      <div className="pfhead">
+        <h2 style={{ margin: 0 }}>{t('⭐ Ma liste')}</h2>
+        {items.length > 6 && <button className="chipbtn" onClick={() => setAll(a => !a)}>{all ? t('Réduire') : t('Voir les {n} ›', { n: items.length })}</button>}
+      </div>
+      {shown.map(r => {
+        const p = present[key(r)];
+        return (
+          <div key={key(r)} className="card arow">
+            <div role="button" tabIndex={0} className="amain" onClick={() => onOpen(asItem(r))} onKeyDown={e => { if (e.key === 'Enter') onOpen(asItem(r)); }}>
+              {r.poster ? <img src={r.poster} alt="" /> : <div className="noimg" />}
+              <div className="atxt">
+                <div><b>{r.title}</b> <span className="small">{kindName(r.type)}{r.year ? ` · ${r.year}` : ''}</span></div>
+                {p && <div className="small">{p.present ? <span className="astate plex">{t('✅ Disponible sur {srv}')}</span> : <span className="astate wait">{t('Pas encore sur {srv}')}</span>}</div>}
+              </div>
+            </div>
+            <button className="ghost" title={t('Retirer de ma liste')} aria-label={t('Retirer de ma liste')} onClick={() => onRemove(asItem(r))}>✕</button>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// Acteurs trouvés par la recherche : les mêmes que les suggestions de la frappe, qui disparaissaient après « Chercher ».
+function PeopleRow({ items, onOpen }) {
+  return (
+    <div className="cast">
+      <h2>{t('👤 Acteurs et réalisateurs')}</h2>
+      <div className="castrow">
+        {items.map(p => (
+          <button key={p.id} className="actor" onClick={() => onOpen(p.id)} title={p.known}>
+            {p.photo ? <img src={p.photo} alt="" /> : <div className="noimg" />}
+            <div className="aname">{p.name}</div>
+            {p.known && <div className="small arole">{p.known}</div>}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
@@ -125,11 +239,26 @@ function PersonView({ person, presence, PlexLink, onOpen, onBack }) {
 }
 
 function App() {
+  // Propriétaire ou invité : un invité n'a ni réglages, ni historique, ni suivi ; il ne cherche des versions et ne télécharge que si le propriétaire l'a autorisé.
+  const { role, user, canDownload: canGet, noAuth } = useContext(AccessContext);
+  const isGuest = role === 'guest';
+  const vfh = useCallback(h => { const v = viewFromHash(h); return isGuest && v !== 'search' && v !== 'cal' ? 'search' : v; }, [isGuest]);
   const [form, setForm] = useState(EMPTY);
   const [status, setStatus] = useState(null); // réglages côté serveur
   const [wl, setWl] = useState(null);       // watchlist Plex du titre ouvert : { found, inList, busy, error }
   const [health, setHealth] = useState(null); // test des connexions : { tmdb, indexer, qbit, media } → { ok, msg }
-  const [view, setView] = useState(() => viewFromHash(window.location.hash)); // search | cal | hist | settings
+  const [view, setView] = useState(() => vfh(window.location.hash)); // search | cal | hist | settings
+  const [gmsg, setGmsg] = useState(null);         // message du bloc « Invités » des réglages
+  const [guests, setGuests] = useState([]);       // comptes invités (propriétaire)
+  const [pwFor, setPwFor] = useState(null);       // invité dont on change le mot de passe
+  const [pwVal, setPwVal] = useState('');
+  const [invite, setInvite] = useState(null);     // message d'invitation à copier : { name, password, changed }
+  const [gShow, setGShow] = useState(false);      // afficher le mot de passe de l'invité en clair
+  const inviteRef = useRef(null);
+  const [reqs, setReqs] = useState([]);           // demandes des invités (propriétaire)
+  const [mine, setMine] = useState([]);           // mes demandes (invité)
+  const [myList, setMyList] = useState([]);       // ma liste « à voir » (invité)
+  const [tuto, setTuto] = useState(false);        // aide de première connexion (invité)
   const [smsg, setSmsg] = useState(null);       // message de la page Réglages
   const [alerts, setAlerts] = useState([]);   // nouveautés des titres suivis
   const [notice, setNotice] = useState(null);   // confirmation affichée sous l'en-tête, quel que soit l'écran
@@ -156,6 +285,7 @@ function App() {
   const [sugOpen, setSugOpen] = useState(false);
   const [sugIdx, setSugIdx] = useState(-1);
   const [cast, setCast] = useState([]);            // distribution du titre ouvert
+  const [people, setPeople] = useState(NO_PEOPLE); // acteurs trouvés par la recherche (avec les titres)
   const [person, setPerson] = useState(null);      // 'loading' | fiche d'un acteur
   const [personPlex, setPersonPlex] = useState({}); // « type+id » → { present, ratingKey }
   const [fromPerson, setFromPerson] = useState(null); // acteur d'où l'on vient (bouton retour)
@@ -173,7 +303,7 @@ function App() {
   // « Retour » (bouton, balayage, souris) revient à l'écran d'avant au lieu de quitter l'appli. L'état de chaque écran est
   // gardé en mémoire pour le retrouver tel quel, sans rien recharger.
   const live = useRef({});
-  live.current = { view, title, year, results, onPlex, selected, overview, season, episode, plex, summary, bundle, releases, cast, person, personPlex, fromPerson };
+  live.current = { view, title, year, results, people, onPlex, selected, overview, season, episode, plex, summary, bundle, releases, cast, person, personPlex, fromPerson };
   const nav = useRef(null);
   if (!nav.current) {
     const sid = Date.now().toString(36);
@@ -200,7 +330,7 @@ function App() {
 
   const restore = useCallback(s => {
     Object.keys(gen.current).forEach(k => { gen.current[k]++; });
-    setView(s.view); setTitle(s.title); setYear(s.year); setResults(s.results); setOnPlex(s.onPlex); setSelected(s.selected); setOverview(s.overview);
+    setView(s.view); setTitle(s.title); setYear(s.year); setResults(s.results); setPeople(s.people || NO_PEOPLE); setOnPlex(s.onPlex); setSelected(s.selected); setOverview(s.overview);
     setSeason(s.season); setEpisode(s.episode); setPlex(s.plex); setSummary(s.summary); setBundle(s.bundle); setReleases(s.releases); setCast(s.cast);
     setPerson(s.person); setPersonPlex(s.personPlex); setFromPerson(s.fromPerson);
     setLoading(false); setMsg(null); setSugOpen(false);
@@ -208,18 +338,18 @@ function App() {
 
   useEffect(() => {
     const n = nav.current;
-    window.history.replaceState({ app: n.id, depth: n.depth }, '', HASH[viewFromHash(window.location.hash)]);
+    window.history.replaceState({ app: n.id, depth: n.depth }, '', HASH[vfh(window.location.hash)]);
     const onPop = e => {
       n.snaps[n.id] = snapshotOf(live.current);
       if (e.state && e.state.app) { n.id = e.state.app; n.depth = e.state.depth || 0; }
       else { n.id = n.sid + ':' + (++n.seq); n.depth = 1; window.history.replaceState({ app: n.id, depth: n.depth }, ''); } // adresse modifiée à la main
-      restore(n.snaps[n.id] || { ...BLANK, view: viewFromHash(window.location.hash) });
+      restore(n.snaps[n.id] || { ...BLANK, view: vfh(window.location.hash) });
     };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
-  }, [restore]);
+  }, [restore, vfh]);
 
-  const loadAlerts = useCallback(() => { axios.get('/api/alerts').then(r => setAlerts(r.data.items || [])).catch(() => {}); }, []);
+  const loadAlerts = useCallback(() => { if (!isGuest) axios.get('/api/alerts').then(r => setAlerts(r.data.items || [])).catch(() => {}); }, [isGuest]);
   useEffect(() => { if (view === 'search') loadAlerts(); }, [view, loadAlerts]);
   useEffect(() => { const id = setInterval(loadAlerts, 10 * 60 * 1000); return () => clearInterval(id); }, [loadAlerts]);
   const dismissAlert = key => { setAlerts(a => a.filter(x => x.key !== key)); axios.post('/api/alerts/dismiss', { key }).catch(() => {}); };
@@ -239,8 +369,9 @@ function App() {
       const { data } = await axios.get('/api/config');
       setVars({ srv: SERVER_NAMES[data.server || data.mediaServer] || 'Plex' });
       setStatus(data);
+      if (isGuest) return data; // un invité ne reçoit pas les réglages
       setForm(f => ({
-        ...f, indexerName: data.indexerName, indexerUrl: data.indexerUrl, tmdbLanguage: data.tmdbLanguage, tmdbRegion: data.tmdbRegion, qbitUrl: data.qbitUrl, qbitUser: data.qbitUser,
+        ...f, publicUrl: data.publicUrl || '', indexerName: data.indexerName, indexerUrl: data.indexerUrl, tmdbLanguage: data.tmdbLanguage, tmdbRegion: data.tmdbRegion, qbitUrl: data.qbitUrl, qbitUser: data.qbitUser,
         qbitSavepath: data.qbitSavepath, qbitCategory: data.qbitCategory, plexUrl: data.plexUrl, jellyfinUrl: data.jellyfinUrl,
         mediaServer: data.mediaServer || data.server || 'plex',
         speed: String(data.speed ?? ''), processingTime: String(data.processingTime ?? '')
@@ -248,16 +379,16 @@ function App() {
       if (data.lang !== getLang()) axios.post('/api/lang', { lang: getLang() }).catch(() => {});
       return data;
     } catch (e) { return null; /* backend pas prêt */ }
-  }, []);
+  }, [isGuest]);
 
   const loadHealth = useCallback(async fresh => {
     try { const { data } = await axios.get('/api/health', { params: fresh ? { fresh: 1 } : {} }); setHealth(data); return data; } catch (e) { return null; }
   }, []);
   // Au tout premier lancement (rien de renseigné), on arrive directement sur les réglages.
   useEffect(() => {
-    loadConfig().then(d => { if (d && (!d.indexerKeySet || !d.tmdbKeySet)) go('settings', true); });
-    loadHealth();
-  }, [loadConfig, loadHealth, go]);
+    loadConfig().then(d => { if (!isGuest && d && (!d.indexerKeySet || !d.tmdbKeySet)) go('settings', true); });
+    if (!isGuest) loadHealth();
+  }, [loadConfig, loadHealth, go, isGuest]);
   const loadMedia = useCallback(() => axios.get('/api/media/info').then(r => setPlexInfo(r.data)).catch(() => {}), []);
   useEffect(() => { loadMedia(); }, [loadMedia]);
 
@@ -294,6 +425,7 @@ function App() {
         indexer: { name: form.indexerName, url: form.indexerUrl, key: form.indexerKey },
         qbittorrent: { url: form.qbitUrl, user: form.qbitUser, pass: form.qbitPass, savepath: form.qbitSavepath, category: form.qbitCategory },
         mediaServer: form.mediaServer,
+        publicUrl: form.publicUrl.trim(),
         plex: { url: form.plexUrl, token: form.plexToken },
         jellyfin: { url: form.jellyfinUrl, key: form.jellyfinKey },
         downloadSpeedMbps: form.speed === '' ? '' : parseFloat(form.speed),
@@ -312,17 +444,90 @@ function App() {
     }
   };
 
+  // Comptes invités : chaque action est enregistrée tout de suite (pas besoin du bouton Enregistrer).
+  const loadGuests = useCallback(() => axios.get('/api/auth/guests').then(r => setGuests(r.data.guests || [])).catch(() => {}), []);
+  useEffect(() => { if (view === 'settings' && !isGuest) loadGuests(); }, [view, isGuest, loadGuests]);
+  const guestDo = async (call, okText) => {
+    setGmsg(null);
+    try { const { data } = await call(); if (data.guests) setGuests(data.guests); if (okText) setGmsg({ type: 'ok', text: okText }); return true; }
+    catch (e) { setGmsg({ type: 'err', text: t('Erreur : {msg}', { msg: e.response?.data?.error || e.message }) }); return false; }
+  };
+  const addGuest = async () => {
+    const inv = { name: form.gName.trim(), password: form.gPw };
+    if (await guestDo(() => axios.post('/api/auth/guests', { name: form.gName, password: form.gPw, download: !!form.gDl }))) {
+      setForm(f => ({ ...f, gName: '', gPw: '', gDl: false })); setGShow(false); setInvite(inv);
+    }
+  };
+  // La case réagit tout de suite ; si le serveur refuse, on relit la liste.
+  const setGuestDownload = async (g, download) => {
+    setGuests(list => list.map(x => (x.id === g.id ? { ...x, download } : x)));
+    if (!(await guestDo(() => axios.patch(`/api/auth/guests/${g.id}`, { download })))) loadGuests();
+  };
+  const saveGuestPw = async g => {
+    const inv = { name: g.name, password: pwVal, changed: true };
+    if (await guestDo(() => axios.patch(`/api/auth/guests/${g.id}`, { password: pwVal }), t('Mot de passe changé : {name} devra se reconnecter.', { name: g.name }))) { setPwFor(null); setPwVal(''); setInvite(inv); }
+  };
+  // Le message d'invitation apparaît en bas du bloc : on l'amène à l'écran.
+  useEffect(() => { if (invite && inviteRef.current) inviteRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, [invite]);
+  const siteUrl = (form.publicUrl || '').trim().replace(/\/+$/, '') || window.location.origin;
+
+  // Demandes : le propriétaire les reçoit (onglet 🙋) ; l'invité suit les siennes.
+  const loadReqs = useCallback(() => {
+    if (isGuest) return;
+    axios.get('/api/requests').then(r => { const next = r.data.items || []; setReqs(prev => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next)); }).catch(() => {});
+  }, [isGuest]);
+  useEffect(() => { loadReqs(); const id = setInterval(loadReqs, 60 * 1000); return () => clearInterval(id); }, [loadReqs]);
+  useEffect(() => { if (view === 'req') loadReqs(); }, [view, loadReqs]);
+  const loadMine = useCallback(() => {
+    if (!isGuest) return;
+    axios.get('/api/requests/mine').then(r => setMine(r.data.items || [])).catch(() => {});
+  }, [isGuest]);
+  useEffect(() => { loadMine(); const id = setInterval(loadMine, 2 * 60 * 1000); return () => clearInterval(id); }, [loadMine]);
+  const reqFail = e => setNotice({ type: 'err', text: t('Erreur : {msg}', { msg: e.response?.data?.error || e.message }) });
+  const setReqStatus = async (r, status) => { try { setReqs((await axios.post(`/api/requests/${r.id}`, { status })).data.items || []); } catch (e) { reqFail(e); } };
+  const removeReq = async r => { try { setReqs((await axios.delete(`/api/requests/${r.id}`)).data.items || []); } catch (e) { reqFail(e); } };
+  const sendRequest = async (item, note) => {
+    await axios.post('/api/requests', { type: item.type, id: item.id, title: item.title, year: item.year, poster: item.poster, note });
+    loadMine();
+  };
+  const pendingReqs = reqs.filter(r => r.status === 'pending');
+
+  // Ma liste (invités) : le propriétaire a la watchlist Plex, un invité garde ses titres ici.
+  const loadMyList = useCallback(() => {
+    if (!isGuest) return;
+    axios.get('/api/mylist').then(r => setMyList(r.data.items || [])).catch(() => {});
+  }, [isGuest]);
+  useEffect(() => { loadMyList(); }, [loadMyList]);
+  const sameTitle = (r, it) => r.type === it.type && String(r.tmdbId) === String(it.id);
+  const inMyList = it => myList.some(r => sameTitle(r, it));
+  const listedKeys = new Set(myList.map(r => r.type + r.tmdbId));
+  // La liste réagit tout de suite ; si le serveur refuse, on la relit.
+  const toggleMyList = async it => {
+    const was = inMyList(it);
+    setMyList(l => (was ? l.filter(r => !sameTitle(r, it)) : [{ type: it.type, tmdbId: String(it.id), title: it.title, year: it.year, poster: it.poster, at: new Date().toISOString() }, ...l]));
+    try {
+      if (was) await axios.delete(`/api/mylist/${it.type}/${it.id}`);
+      else await axios.post('/api/mylist', { type: it.type, id: it.id, title: it.title, year: it.year, poster: it.poster });
+    } catch (e) { loadMyList(); reqFail(e); }
+  };
+
+  // Tuto de première connexion d'un invité, une fois par compte et par navigateur.
+  const tutoKey = 'tuto1:' + (user || '');
+  useEffect(() => { if (isGuest && user && !localStorage.getItem(tutoKey)) setTuto(true); }, [isGuest, user, tutoKey]);
+  const closeTuto = useCallback(() => { localStorage.setItem(tutoKey, '1'); setTuto(false); }, [tutoKey]);
+  const removeGuest = g => { if (window.confirm(t('Supprimer l\'invité « {name} » ? Il sera déconnecté.', { name: g.name }))) guestDo(() => axios.delete(`/api/auth/guests/${g.id}`), t('Invité supprimé.')); };
+
   // Watchlist Plex : état du titre ouvert, puis ajout / retrait en un clic (Plex seulement).
   const wlParams = it => ({ type: it.type, tmdbId: it.id, title: it.title, year: it.year });
   useEffect(() => {
     setWl(null);
-    if (!selected || plexInfo?.server !== 'plex') return;
+    if (!selected || plexInfo?.server !== 'plex' || isGuest) return; // la watchlist est celle du propriétaire
     let stale = false;
     axios.get('/api/watchlist', { params: wlParams(selected) })
       .then(r => { if (!stale && r.data.available) setWl({ found: r.data.found, inList: r.data.inList }); })
       .catch(() => {});
     return () => { stale = true; };
-  }, [selected, plexInfo]);
+  }, [selected, plexInfo, isGuest]);
   const toggleWatchlist = async () => {
     const on = !wl.inList;
     setWl(w => ({ ...w, busy: true, error: null }));
@@ -336,7 +541,7 @@ function App() {
 
   // Affiche des résultats TMDB avec leur présence sur Plex. L'indexeur n'est interrogé qu'au clic sur un titre.
   const showItems = res => {
-    setResults(res); setOnPlex({});
+    setResults(res); setPeople(NO_PEOPLE); setOnPlex({});
     const ok = fresh('res');
     axios.post('/api/media/batch', { items: res }).then(b => {
       if (!ok()) return;
@@ -354,14 +559,16 @@ function App() {
     if (!(lastQ.current === key && live.current.results && !live.current.selected && !live.current.person)) go('search');
     lastQ.current = key;
     setSugOpen(false); setPerson(null); setFromPerson(null);
-    setLoading(true); setResults(null); resetSelection(); setMsg(null);
+    setLoading(true); setResults(null); setPeople(NO_PEOPLE); resetSelection(); setMsg(null);
     try {
       const r = await axios.get('/api/tmdb/search', { params: { q, year: override !== undefined ? '' : year } });
       const res = r.data.results || [];
-      if (res.length) remember(r.data.corrected ? res[0].title : q);
+      const found = r.data.people || [];
+      if (res.length || found.length) remember(res.length && r.data.corrected && !r.data.peopleFirst ? res[0].title : q);
       showItems(res);
-      if (!(r.data.results || []).length) setMsg({ type: 'warn', text: t('Aucun film ni série trouvé. Essayez avec moins de mots ou une autre orthographe.') });
-      else if (r.data.corrected) setMsg({ type: 'warn', text: t('Aucun titre exactement « {q} » : voici les plus proches (faute de frappe corrigée).', { q }) });
+      setPeople({ items: found, first: !!r.data.peopleFirst });
+      if (!res.length && !found.length) setMsg({ type: 'warn', text: t('Aucun film ni série trouvé. Essayez avec moins de mots ou une autre orthographe.') });
+      else if (r.data.corrected && !r.data.peopleFirst) setMsg({ type: 'warn', text: t('Aucun titre exactement « {q} » : voici les plus proches (faute de frappe corrigée).', { q }) });
     } catch (err) {
       setMsg({ type: 'err', text: t('Erreur recherche : {msg}', { msg: err.response?.data?.error || err.message }) });
     }
@@ -380,7 +587,7 @@ function App() {
       const p = await axios.get('/api/media/check', { params });
       if (!ok()) return;
       setPlex(p.data);
-      if (!p.data.available) {
+      if (!p.data.available && canGet) {
         const r = await axios.get('/api/search', { params });
         if (!ok()) return;
         setReleases(r.data.releases || []);
@@ -471,7 +678,7 @@ function App() {
     setFromPerson(person);
     setPerson(null);
     const item = { id: c.id, type: c.type, title: c.title, originalTitle: c.originalTitle, year: c.year, poster: c.poster, overview: c.overview || '' };
-    setResults([item]);
+    setResults([item]); setPeople(NO_PEOPLE);
     setOnPlex(p ? { [c.type + c.id]: { state: p.present ? 'complete' : 'absent', ratingKey: p.ratingKey } } : {});
     pick(item, false);
   };
@@ -480,7 +687,7 @@ function App() {
   const openFromCalendar = async it => {
     go('search'); setPerson(null); setFromPerson(null); setMsg(null);
     const item = { id: it.id, type: it.type, title: it.title, originalTitle: it.originalTitle || it.title, year: it.year, poster: it.poster, overview: it.overview || '' };
-    setResults(null);
+    setResults(null); setPeople(NO_PEOPLE);
     const ok = fresh('res');
     try {
       const pr = await axios.post('/api/media/presence', { items: [item] });
@@ -580,13 +787,14 @@ function App() {
   };
 
   useEffect(() => {
+    if (!canGet) return; // un invité sans droit de téléchargement ne voit pas les téléchargements du propriétaire
     const tick = async () => {
       try { setTorrents((await axios.get('/api/qbit/status')).data.torrents || []); } catch (e) { /* silencieux */ }
     };
     tick();
     const id = setInterval(tick, 5000);
     return () => clearInterval(id);
-  }, []);
+  }, [canGet]);
 
   // Pastille : verte si la connexion répond, rouge si elle échoue (survol = raison), grise si rien n'est renseigné.
   const dot = (ok, h) => {
@@ -600,21 +808,24 @@ function App() {
       <header>
         <h1>{t('🎬 Films et séries')}</h1>
         <div className="row">
-          {status && <>
+          {isGuest && <button className="ghost" title={t('Comment ça marche ?')} aria-label={t('Comment ça marche ?')} onClick={() => setTuto(true)}>❓</button>}
+          {isGuest && <span className="chip" title={t('Vous êtes connecté en tant qu\'invité.')}>{user ? t('👥 {name}', { name: user }) : t('👥 Invité')}</span>}
+          {status && !isGuest && <>
             <span className="small">TMDB {dot(status.tmdbKeySet, health?.tmdb)}</span>
             <span className="small">{site} {dot(status.indexerKeySet, health?.indexer)}</span>
             <span className="small">{SERVER_NAMES[status.server || status.mediaServer] || 'Plex'} {dot(!!status.server, health?.media)}</span>
             <span className="small">qBit {dot(status.qbitPassSet, health?.qbit)}</span>
           </>}
-          <button className={'ghost' + (view === 'settings' ? ' on' : '')} aria-current={view === 'settings' ? 'page' : undefined}
-            onClick={() => (view === 'settings' ? leaveSettings() : go('settings'))}>{t('⚙️ Réglages')}</button>
+          {!isGuest && <button className={'ghost' + (view === 'settings' ? ' on' : '')} aria-current={view === 'settings' ? 'page' : undefined}
+            onClick={() => (view === 'settings' ? leaveSettings() : go('settings'))}>{t('⚙️ Réglages')}</button>}
           <button className="ghost" title={t('Se déconnecter')} onClick={async () => { await axios.post('/api/auth/logout'); window.location.reload(); }}>⎋</button>
         </div>
       </header>
 
       {notice && <div className={'banner ' + notice.type} role="status" onClick={() => setNotice(null)}>{notice.text}</div>}
+      {tuto && isGuest && <Tutorial name={user} canDownload={canGet} onClose={closeTuto} />}
 
-      {view === 'settings' && (
+      {view === 'settings' && !isGuest && (
         <div className="settings">
           <div className="pagehead">
             <button className="ghost" onClick={leaveSettings}>{t('← Retour')}</button>
@@ -671,6 +882,60 @@ function App() {
               </select>
             </div>
           </Group>
+          {!noAuth && status && (
+            <section className="group">
+              <div className="ghead">
+                <h3>{t('👥 Invités (famille, amis)')}</h3>
+                {guests.length > 0 && <span className="conn ok">{t(guests.length > 1 ? '{n} comptes invités' : '{n} compte invité', { n: guests.length })}</span>}
+              </div>
+              <div className="small">{t('Un compte par personne, avec son nom d\'utilisateur et son mot de passe. Ils voient ce qui est déjà sur {srv} et cherchent des films, séries et acteurs. Ils n\'ont accès ni aux réglages, ni à l\'historique, ni à vos titres suivis. Vous pouvez supprimer un compte à tout moment ; le droit de télécharger se donne compte par compte.')}</div>
+              <div className="grid" style={{ marginTop: 10 }}>
+                <Field label={t('Adresse du site à donner aux invités')} value={form.publicUrl} onChange={set('publicUrl')} placeholder={window.location.origin} />
+              </div>
+              <div className="small">{t('Elle sert dans le message d\'invitation (à enregistrer avec le bouton Enregistrer). Mettez l\'adresse que vos invités peuvent ouvrir de chez eux.')}</div>
+              {guests.map(g => (
+                <div key={g.id} className="card grow">
+                  <div className="gname"><b>{g.name}</b></div>
+                  <label className="check">
+                    <input type="checkbox" checked={g.download} onChange={e => setGuestDownload(g, e.target.checked)} />
+                    <span>{t('Peut télécharger')}</span>
+                  </label>
+                  <button className="ghost" onClick={() => { setPwFor(pwFor === g.id ? null : g.id); setPwVal(''); }}>{t('Changer le mot de passe')}</button>
+                  <button className="ghost" onClick={() => removeGuest(g)}>{t('Supprimer')}</button>
+                  {pwFor === g.id && (
+                    <div className="row" style={{ flexBasis: '100%' }}>
+                      <input type="password" autoComplete="new-password" placeholder={t('Nouveau mot de passe (8 caractères minimum)')} value={pwVal} onChange={e => setPwVal(e.target.value)} style={{ flex: 1, minWidth: 0 }} />
+                      <button disabled={pwVal.length < 8} onClick={() => saveGuestPw(g)}>{t('Valider')}</button>
+                    </div>
+                  )}
+                </div>
+              ))}
+              {guests.length === 0 && <div className="small" style={{ marginTop: 10 }}>{t('Aucun invité pour l\'instant.')}</div>}
+              <h4 className="gadd">{t('Ajouter un invité')}</h4>
+              <div className="grid" style={{ marginTop: 0 }}>
+                <Field label={t('Nom d\'utilisateur')} value={form.gName} onChange={set('gName')} />
+                <div>
+                  <label>{t('Mot de passe (8 caractères minimum)')}</label>
+                  <div className="row" style={{ flexWrap: 'nowrap', gap: 8 }}>
+                    <input type={gShow ? 'text' : 'password'} autoComplete="new-password" autoCapitalize="none" value={form.gPw} onChange={e => set('gPw')(e.target.value)} style={{ flex: 1, minWidth: 0 }} />
+                    <button type="button" className="ghost" title={t('Générer un mot de passe')} aria-label={t('Générer un mot de passe')} onClick={() => { set('gPw')(genPassword()); setGShow(true); }}>🎲</button>
+                  </div>
+                </div>
+                <label className="check">
+                  <input type="checkbox" checked={!!form.gDl} onChange={e => set('gDl')(e.target.checked)} />
+                  <span>
+                    <b>{t('Peut télécharger')}</b>
+                    <span className="small" style={{ display: 'block' }}>{t('Décoché : il voit seulement ce qui est déjà sur {srv}. Coché : il peut aussi chercher une version et l\'envoyer à qBittorrent ; ses envois sont marqués à son nom dans l\'historique.')}</span>
+                  </span>
+                </label>
+                <div className="row" style={{ gridColumn: '1 / -1' }}>
+                  <button disabled={form.gName.trim().length < 2 || form.gPw.length < 8} onClick={addGuest}>{t('Ajouter l\'invité')}</button>
+                </div>
+              </div>
+              {gmsg && <div className={'banner ' + gmsg.type} style={{ margin: '12px 0 0' }}>{gmsg.text}</div>}
+              {invite && <div ref={inviteRef}><Invite inv={invite} url={siteUrl} onClose={() => setInvite(null)} /></div>}
+            </section>
+          )}
           <section className="group">
             <details>
               <summary style={{ cursor: 'pointer' }}><b>{t('Changer le mot de passe')}</b></summary>
@@ -699,11 +964,13 @@ function App() {
       <div className="tabs">
         <button className={'tab' + (view === 'search' ? ' on' : '')} onClick={() => openTab('search')}>{t('🔎 Recherche')}</button>
         <button className={'tab' + (view === 'cal' ? ' on' : '')} onClick={() => openTab('cal')}>{t('📅 Calendrier')}</button>
-        <button className={'tab' + (view === 'hist' ? ' on' : '')} onClick={() => openTab('hist')}>{t('🕘 Historique')}</button>
+        {!isGuest && <button className={'tab' + (view === 'req' ? ' on' : '')} onClick={() => openTab('req')}>{t('🙋 Demandes')}{pendingReqs.length > 0 && <span className="badgen">{pendingReqs.length}</span>}</button>}
+        {!isGuest && <button className={'tab' + (view === 'hist' ? ' on' : '')} onClick={() => openTab('hist')}>{t('🕘 Historique')}</button>}
       </div>
 
-      {view === 'cal' && <Calendar onOpen={openFromCalendar} />}
-      {view === 'hist' && <History />}
+      {view === 'cal' && <Calendar onOpen={openFromCalendar} listed={isGuest ? listedKeys : null} onList={toggleMyList} />}
+      {view === 'req' && !isGuest && <Requests items={reqs} onOpen={openFromCalendar} onStatus={setReqStatus} onRemove={removeReq} />}
+      {view === 'hist' && !isGuest && <History />}
 
       <div style={{ display: view === 'search' ? 'block' : 'none' }}>
       <form className="search card" onSubmit={handleSearch}>
@@ -744,6 +1011,23 @@ function App() {
         </div>
       )}
 
+      {!isGuest && pendingReqs.length > 0 && !results && !selected && !person && (
+        <div className="alerts">
+          <div className="card arow">
+            <div role="button" tabIndex={0} className="amain" onClick={() => openTab('req')} onKeyDown={e => { if (e.key === 'Enter') openTab('req'); }}>
+              <div className="atxt">
+                <div><b>{t(pendingReqs.length > 1 ? '🙋 {n} demandes en attente' : '🙋 {n} demande en attente', { n: pendingReqs.length })}</b></div>
+                <div className="small">{[...new Set(pendingReqs.flatMap(r => r.by.map(b => b.name)))].join(', ')} · {pendingReqs.slice(0, 3).map(r => r.title).join(', ')}{pendingReqs.length > 3 ? '…' : ''}</div>
+              </div>
+            </div>
+            <button onClick={() => openTab('req')}>{t('Voir')}</button>
+          </div>
+        </div>
+      )}
+
+      {isGuest && myList.length > 0 && !results && !selected && !person && <MyList items={myList} onOpen={openFromCalendar} onRemove={toggleMyList} />}
+      {isGuest && mine.length > 0 && !results && !selected && !person && <MyRequests items={mine} onOpen={openFromCalendar} />}
+
       {alerts.length > 0 && !results && !selected && !person && (
         <Alerts items={alerts} onOpen={openFromCalendar} onDismiss={dismissAlert} onDismissAll={dismissAllAlerts} />
       )}
@@ -755,6 +1039,7 @@ function App() {
       )}
 
       <div style={{ display: person ? 'none' : 'block' }}>
+      {people.first && people.items.length > 0 && !selected && <PeopleRow items={people.items} onOpen={id => { setFromPerson(null); openPerson(id); }} />}
       {results && results.length > 0 && !selected && (
         <>
           <h2>{t('Résultats')}</h2>
@@ -771,11 +1056,18 @@ function App() {
                   if (p.state === 'partial') return <div className="plexb mid"><PlexLink ratingKey={p.ratingKey}>{t('⚠️ Incomplète sur {srv} ({have}/{total} ép.)', { have: p.have, total: p.total })}</PlexLink></div>;
                   return <div className="plexb bad">{t('Pas sur {srv}')}</div>;
                 })()}
+                {isGuest && (
+                  <button className={'listbtn' + (inMyList(it) ? ' on' : '')} title={inMyList(it) ? t('Retirer de ma liste') : ''}
+                    onClick={e => { e.stopPropagation(); toggleMyList(it); }} onKeyDown={e => e.stopPropagation()}>
+                    {inMyList(it) ? t('★ Dans ma liste') : t('☆ Ma liste')}
+                  </button>
+                )}
               </div>
             ))}
           </div>
         </>
       )}
+      {!people.first && people.items.length > 0 && !selected && <PeopleRow items={people.items} onOpen={id => { setFromPerson(null); openPerson(id); }} />}
 
       {selected && (
         <div className="card sel">
@@ -802,6 +1094,12 @@ function App() {
                 </button>
               : <span className="small">{t('Introuvable dans le catalogue Plex')}</span>)}
             {wl?.error && <span className="small graberr">{wl.error}</span>}
+            {isGuest && (
+              <button className={inMyList(selected) ? 'ghost' : ''} onClick={() => toggleMyList(selected)}
+                title={inMyList(selected) ? t('Retirer de ma liste') : ''}>
+                {inMyList(selected) ? t('★ Dans ma liste') : t('☆ Ajouter à ma liste')}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -821,10 +1119,10 @@ function App() {
         </div>
       )}
 
-      {selected?.type === 'tv' && overview === 'loading' && <div className="banner">{t('⏳ Analyse des saisons sur {site} et {srv}…', { site })}</div>}
+      {selected?.type === 'tv' && overview === 'loading' && <div className="banner">{canGet ? t('⏳ Analyse des saisons sur {site} et {srv}…', { site }) : t('⏳ Analyse des saisons sur {srv}…')}</div>}
 
       {selected?.type === 'tv' && overview && overview !== 'loading' && !season && (
-        <Seasons key={selected.id} seasons={overview.seasons} sent={sent} busy={bulk !== null} grabAll={grabAll} onOpen={openSeason} />
+        <Seasons key={selected.id} seasons={overview.seasons} sent={sent} busy={bulk !== null} grabAll={grabAll} onOpen={openSeason} readOnly={!canGet} />
       )}
 
       {selected?.type === 'tv' && season && (
@@ -846,6 +1144,9 @@ function App() {
       )}
 
       {plex && plex.detail && <div className={'banner ' + (plex.available ? 'ok' : plex.present === false ? 'err' : 'warn')}>{plex.available ? '✅ ' : plex.present === false ? '❌ ' : 'ℹ️ '}{plex.detail}</div>}
+
+      {selected?.type === 'movie' && plex && !plex.available && !canGet && !loading && <RequestBox key={selected.id} item={selected} mine={mine} onSend={sendRequest} />}
+      {selected?.type === 'tv' && overview && overview !== 'loading' && !canGet && !season && overview.seasons.some(s => s.status !== 'upcoming' && !s.plexComplete) && <RequestBox key={selected.id} item={selected} mine={mine} onSend={sendRequest} />}
 
       {summary && summary.onPlex && summary.onPlex.length > 0 && releases.length > 0 && (
         <div className="small" style={{ margin: '6px 2px' }}>

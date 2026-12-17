@@ -94,5 +94,19 @@
  "La watchlist Plex n'est pas accessible avec ce token (il faut celui de votre compte Plex).": "La watchlist de Plex no es accesible con este token (hace falta el de tu cuenta Plex).",
  "Erreur watchlist Plex : {msg}": "Error de la watchlist de Plex: {msg}",
  "Titre introuvable dans le catalogue Plex.": "Título no encontrado en el catálogo de Plex.",
- "La watchlist n'existe qu'avec Plex.": "La watchlist solo existe con Plex."
+ "La watchlist n'existe qu'avec Plex.": "La watchlist solo existe con Plex.",
+ "Réservé au propriétaire de l'application.": "Reservado al propietario de la aplicación.",
+ "Sans mot de passe (AUTH=off), il n'y a pas d'invités.": "Sin contraseña (AUTH=off) no hay invitados.",
+ "Le téléchargement n'est pas autorisé pour ce compte.": "La descarga no está permitida para esta cuenta.",
+ "Le mot de passe d'un invité doit être différent du vôtre.": "La contraseña de un invitado debe ser distinta de la tuya.",
+ "Ce mot de passe est déjà celui d'un invité : choisissez-en un autre.": "Esta contraseña ya es la de un invitado: elige otra.",
+ "Identifiant ou mot de passe incorrect.": "Usuario o contraseña incorrectos.",
+ "Le nom doit faire entre {min} et {max} caractères.": "El nombre debe tener entre {min} y {max} caracteres.",
+ "Ce nom est déjà pris.": "Este nombre ya está en uso.",
+ "Trop d'invités ({n} maximum).": "Demasiados invitados (máximo {n}).",
+ "Adresse du site invalide (elle doit commencer par http:// ou https://).": "Dirección del sitio no válida (debe empezar por http:// o https://).",
+ "Seuls les invités font des demandes.": "Solo los invitados hacen solicitudes.",
+ "Trop de demandes en attente ({n} maximum).": "Demasiadas solicitudes pendientes (máximo {n}).",
+ "Seuls les invités ont une liste.": "Solo los invitados tienen una lista.",
+ "Votre liste est pleine ({n} titres maximum).": "Tu lista está llena (máximo {n} títulos)."
 }

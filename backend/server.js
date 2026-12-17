@@ -20,7 +20,10 @@ app.disable('x-powered-by');
 app.use(express.json({ limit: '1mb' }));
 app.use((req, res, next) => { res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'no-referrer'); next(); });
 
-const auth = createAuth();
+const { createMyList } = require('./mylist');
+const mylist = createMyList();
+const auth = createAuth({ onGuestRemoved: id => mylist.forget(id) });
+mylist.prune(auth.guestIds());
 auth.routes(app);
 app.use(auth.guard);
 
@@ -34,6 +37,7 @@ let config = {
     category: process.env.QBIT_CATEGORY || 'arr'
   },
   mediaServer: process.env.MEDIA_SERVER, // 'plex' | 'jellyfin' ; vide = celui qui est renseigné
+  publicUrl: process.env.PUBLIC_URL, // adresse à donner aux invités (message d'invitation)
   plex: { url: process.env.PLEX_URL, token: process.env.PLEX_TOKEN },
   jellyfin: { url: process.env.JELLYFIN_URL, key: process.env.JELLYFIN_KEY },
   tmdb: { key: process.env.TMDB_KEY, language: process.env.TMDB_LANGUAGE, region: process.env.TMDB_REGION },
@@ -105,8 +109,15 @@ app.post('/api/lang', (req, res) => {
   res.json({ lang });
 });
 
+// Adresse publique : http(s) seulement, sans « / » final.
+const cleanUrl = v => { try { const u = new URL(String(v)); return /^https?:$/.test(u.protocol) ? (u.origin + u.pathname).replace(/\/+$/, '') : null; } catch (e) { return null; } };
 app.post('/api/config', (req, res) => {
-  config = mergeDefined(config, req.body);
+  const body = { ...(req.body || {}) };
+  if (typeof body.publicUrl === 'string' && body.publicUrl.trim()) {
+    body.publicUrl = cleanUrl(body.publicUrl.trim());
+    if (!body.publicUrl) return res.status(400).json({ error: t('Adresse du site invalide (elle doit commencer par http:// ou https://).') });
+  }
+  config = mergeDefined(config, body);
   health = null;
   applySettings();
   try {
@@ -143,7 +154,13 @@ app.get('/api/health', async (req, res) => {
 
 // Valeurs non secrètes + indicateurs « renseigné ou non » pour les secrets.
 app.get('/api/config', (req, res) => {
+  // Un invité ne reçoit que de quoi afficher l'interface : ni adresses, ni indicateurs de clés.
+  if (req.role === 'guest') {
+    const can = !!req.guest.download;
+    return res.json({ guest: true, canDownload: can, server: activeServer(), mediaServer: config.mediaServer || '', lang: getLang(), indexerName: can ? config.indexer.name || '' : '' });
+  }
   res.json({
+    publicUrl: config.publicUrl || '',
     indexerName: config.indexer.name || '', indexerUrl: config.indexer.url || '', indexerKeySet: !!config.indexer.key,
     tmdbLanguage: config.tmdb.language || '', tmdbRegion: config.tmdb.region || '',
     qbitUrl: config.qbittorrent.url || '', qbitUser: config.qbittorrent.user || '',
@@ -158,7 +175,14 @@ app.get('/api/config', (req, res) => {
 // --- TMDB : recherche films + séries, saisons d'une série ---
 app.get('/api/tmdb/search', async (req, res) => {
   if (!req.query.q) return res.status(400).json({ error: t('Recherche vide') });
-  try { const results = await tmdb.search(config.tmdb.key, req.query.q, req.query.year); res.json({ results, corrected: !!results.corrected }); }
+  try {
+    // Les acteurs proposés pendant la frappe doivent aussi l'être après « Chercher » : un échec de leur recherche n'empêche pas les titres.
+    const [results, people] = await Promise.all([
+      tmdb.search(config.tmdb.key, req.query.q, req.query.year),
+      tmdb.people(config.tmdb.key, String(req.query.q).trim()).catch(() => ({ items: [], first: false }))
+    ]);
+    res.json({ results, corrected: !!results.corrected, people: people.items, peopleFirst: people.first });
+  }
   catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -373,11 +397,12 @@ function planFor(releases, s, plexCount, plexEpisodes) {
 }
 
 // Vue d'ensemble d'une série : pour chaque saison, l'indexeur (pack complet / épisodes / rien) et Plex.
-function seriesOverview(tmdbId, title, originalTitle) {
-  return cached(`tv:${getLang()}:${tmdbId}`, async () => {
+// lite = sans interroger l'indexeur (invité qui ne peut pas télécharger : seule la présence sur le serveur de médias compte).
+function seriesOverview(tmdbId, title, originalTitle, lite) {
+  return cached(`tv:${lite ? 'lite:' : ''}${getLang()}:${tmdbId}`, async () => {
     const [details, releases, onPlex] = await Promise.all([
       tmdb.tvDetails(config.tmdb.key, tmdbId),
-      torznab.listSeries(config.indexer.url, config.indexer.key, tmdbId),
+      lite ? [] : torznab.listSeries(config.indexer.url, config.indexer.key, tmdbId),
       media.seasons(uniq([title, originalTitle]), tmdbId).catch(() => null)
     ]);
 
@@ -402,7 +427,7 @@ function seriesOverview(tmdbId, title, originalTitle) {
     const have_ = {};
     for (const s of details.seasons) {
       const n = onPlex?.seasons?.[s.number] || 0;
-      if (n > 0 && n < s.aired) {
+      if (!lite && n > 0 && n < s.aired) {
         const p = await media.check({ titles: uniq([title, originalTitle]), type: 'tv', tmdbId, season: s.number, expectedEpisodes: s.aired }).catch(() => null);
         have_[s.number] = p?.haveEpisodes || [];
       }
@@ -420,17 +445,17 @@ function seriesOverview(tmdbId, title, originalTitle) {
         number: s.number, year: s.year, episodes: s.episodes, aired: s.aired, ongoing: s.aired < s.episodes && !s.upcoming,
         status, packs: nPacks, episodesFound: nEps,
         plexHave: have, plexComplete: have > 0 && have >= s.aired,
-        plan: planFor(releases, s, have, have_[s.number])
+        plan: lite ? null : planFor(releases, s, have, have_[s.number])
       };
     });
-    return { seasons, seriesOnPlex: !!onPlex?.present };
+    return { seasons, seriesOnPlex: !!onPlex?.present, lite: !!lite };
   });
 }
 
 app.get('/api/series/overview', async (req, res) => {
   const { tmdbId, title, originalTitle } = req.query;
   if (!tmdbId) return res.status(400).json({ error: t('tmdbId requis') });
-  try { res.json(await seriesOverview(tmdbId, title, originalTitle)); }
+  try { res.json(await seriesOverview(tmdbId, title, originalTitle, req.role === 'guest' && !req.guest.download)); }
   catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -569,7 +594,7 @@ app.post('/api/download', async (req, res) => {
       buffer, `release-${releaseId}.torrent`, config.qbittorrent.savepath, config.qbittorrent.category
     );
     if (!ok) throw new Error(t('qBittorrent a refusé le fichier'));
-    history.add({ ...torznab.releaseInfo(releaseId), source: 'manuel', status: ok === 'duplicate' ? 'duplicate' : 'added' });
+    history.add({ ...torznab.releaseInfo(releaseId), source: req.role === 'guest' ? 'invité' : 'manuel', by: req.guest ? req.guest.name : undefined, status: ok === 'duplicate' ? 'duplicate' : 'added' });
     res.json({ ok: true, duplicate: ok === 'duplicate' });
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -592,6 +617,56 @@ app.post('/api/alerts/dismiss', async (req, res) => {
   else if (typeof key === 'string' && key) alerts.dismiss(key);
   else return res.status(400).json({ error: 'key' });
   try { res.json({ items: await alerts.list() }); } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// --- Demandes des invités (voir requests.js) ---
+const { createRequests } = require('./requests');
+const requests = createRequests();
+const TMDB_IMG = /^https:\/\/image\.tmdb\.org\/[\w./-]{1,200}$/;
+app.post('/api/requests', (req, res) => {
+  if (!req.guest) return res.status(400).json({ error: t('Seuls les invités font des demandes.') });
+  const b = req.body || {};
+  const type = b.type === 'tv' ? 'tv' : b.type === 'movie' ? 'movie' : null;
+  const tmdbId = /^\d{1,10}$/.test(String(b.id)) ? String(b.id) : null;
+  const title = String(b.title || '').trim().slice(0, 200);
+  if (!type || !tmdbId || !title) return res.status(400).json({ error: t('id, type et title requis') });
+  const r = requests.add({
+    type, tmdbId, title, year: /^\d{4}$/.test(String(b.year)) ? String(b.year) : '',
+    poster: TMDB_IMG.test(String(b.poster || '')) ? b.poster : '', note: String(b.note || '').trim().slice(0, 200)
+  }, req.guest);
+  if (r.full) return res.status(429).json({ error: t('Trop de demandes en attente ({n} maximum).', { n: requests.MAX_PENDING }) });
+  res.json({ ok: true, duplicate: r.duplicate });
+});
+app.get('/api/requests/mine', (req, res) => res.json({ items: req.guest ? requests.mine(req.guest.id) : [] }));
+// « Ma liste » : un invité garde des titres pour plus tard (le propriétaire a la watchlist Plex). Chacun ne voit que la sienne.
+app.get('/api/mylist', (req, res) => res.json({ items: req.guest ? mylist.list(req.guest.id) : [] }));
+app.post('/api/mylist', (req, res) => {
+  if (!req.guest) return res.status(400).json({ error: t('Seuls les invités ont une liste.') });
+  const b = req.body || {};
+  const type = b.type === 'tv' ? 'tv' : b.type === 'movie' ? 'movie' : null;
+  const tmdbId = /^\d{1,10}$/.test(String(b.id)) ? String(b.id) : null;
+  const title = String(b.title || '').trim().slice(0, 200);
+  if (!type || !tmdbId || !title) return res.status(400).json({ error: t('id, type et title requis') });
+  const r = mylist.add(req.guest.id, {
+    type, tmdbId, title, year: /^\d{4}$/.test(String(b.year)) ? String(b.year) : '',
+    poster: TMDB_IMG.test(String(b.poster || '')) ? b.poster : ''
+  });
+  if (r.full) return res.status(429).json({ error: t('Votre liste est pleine ({n} titres maximum).', { n: mylist.MAX }) });
+  res.json({ ok: true, duplicate: !!r.duplicate });
+});
+app.delete('/api/mylist/:type/:id', (req, res) => {
+  if (!req.guest) return res.status(400).json({ error: t('Seuls les invités ont une liste.') });
+  res.json({ ok: true, removed: mylist.remove(req.guest.id, req.params.type, req.params.id) });
+});
+app.get('/api/requests', (req, res) => res.json({ items: requests.list() }));
+app.post('/api/requests/:id', (req, res) => {
+  const r = requests.setStatus(req.params.id, (req.body || {}).status);
+  if (!r) return res.status(404).json({ error: t('Introuvable') });
+  res.json({ items: requests.list() });
+});
+app.delete('/api/requests/:id', (req, res) => {
+  if (!requests.remove(req.params.id)) return res.status(404).json({ error: t('Introuvable') });
+  res.json({ items: requests.list() });
 });
 
 app.get('/api/history', (req, res) => res.json({ items: history.list() }));

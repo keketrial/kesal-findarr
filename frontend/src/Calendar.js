@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useContext } from 'react';
 import axios from 'axios';
 import { t, locale } from './i18n';
-import { SiteContext } from './site';
+import { SiteContext, AccessContext } from './site';
 
 const PLATFORMS = [['all', t('Toutes')], ['netflix', 'Netflix'], ['prime', 'Prime Video'], ['disney', 'Disney+'], ['apple', 'Apple TV+'], ['canal', 'Canal+'], ['paramount', 'Paramount+']];
 
@@ -13,8 +13,10 @@ const longDate = d => {
 const shortDate = d => (d ? d.split('-').reverse().join('/') : '');
 const keyOf = it => it.type + it.id;
 
-export default function Calendar({ onOpen }) {
+// listed : clés (type + id) des titres de la liste d'un invité (null pour le propriétaire) ; onList(item) l'ajoute ou la retire.
+export default function Calendar({ onOpen, listed, onList }) {
   const site = useContext(SiteContext);
+  const guest = useContext(AccessContext).role === 'guest'; // un invité regarde le calendrier, sans suivi ni téléchargement automatique
   const [platform, setPlatform] = useState('all');
   const [mode, setMode] = useState('soon');      // soon = calendrier à venir | new = sorties récentes
   const [type, setType] = useState('all');
@@ -25,7 +27,10 @@ export default function Calendar({ onOpen }) {
   const [busy, setBusy] = useState(false);
 
   const loadWatch = useCallback(() => axios.get('/api/watch').then(r => setWatch(r.data)).catch(() => {}), []);
-  useEffect(() => { loadWatch(); const id = setInterval(loadWatch, 20000); return () => clearInterval(id); }, [loadWatch]);
+  useEffect(() => {
+    if (guest) return;
+    loadWatch(); const id = setInterval(loadWatch, 20000); return () => clearInterval(id);
+  }, [loadWatch, guest]);
 
   useEffect(() => {
     let stale = false;
@@ -88,7 +93,9 @@ export default function Calendar({ onOpen }) {
         {it.tag && <div className="small eptag">{it.tag}</div>}
         <div className="pfs">{(it.platforms || []).map(n => <span key={n} className={'pf pf-' + n.split(/[ +]/)[0].toLowerCase()}>{n}</span>)}</div>
         {p && (p.present ? <div className="plexb ok">✅ {it.type === 'tv' ? t('Série sur {srv}') : t('Déjà sur {srv}')}</div> : null)}
-        {on
+        {guest ? (listed && (listed.has(keyOf(it))
+          ? <button className="followed" onClick={() => onList(it)} title={t('Retirer de ma liste')}>{t('★ Dans ma liste')}</button>
+          : <button className="follow" onClick={() => onList(it)}>{t('☆ Ma liste')}</button>)) : on
           ? <button className="followed" onClick={() => unfollow(it)}>{t('✓ Suivi')}</button>
           : <button className="follow" onClick={() => follow(it)} title={t('Télécharger automatiquement dès que c\'est sur {site}', { site })}>{t('＋ Suivre')}</button>}
       </div>
@@ -97,6 +104,7 @@ export default function Calendar({ onOpen }) {
 
   return (
     <div style={{ marginTop: 16 }}>
+      {!guest && <>
       <div className="card">
         <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
           <div>
@@ -152,6 +160,7 @@ export default function Calendar({ onOpen }) {
           {watch.log.slice(0, 12).map((l, i) => <div key={i} className="small">{new Date(l.t).toLocaleString(locale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} — {l.text}</div>)}
         </details>
       )}
+      </>}
 
       <h2>{mode === 'soon' ? t('Calendrier des sorties') : t('Sorties récentes')}</h2>
       <div className="row" style={{ flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
@@ -188,7 +197,9 @@ export default function Calendar({ onOpen }) {
           </div>
         );
       })}
-      <div className="small" style={{ marginTop: 14 }}>{t('Disponibilités et annonces fournies par TMDB. Les dates des films sont celles de sortie ; le téléchargement ne démarre que lorsque {site} propose le titre.', { site })}</div>
+      <div className="small" style={{ marginTop: 14 }}>{guest
+        ? t('Disponibilités et annonces fournies par TMDB. Les dates des films sont celles de sortie.')
+        : t('Disponibilités et annonces fournies par TMDB. Les dates des films sont celles de sortie ; le téléchargement ne démarre que lorsque {site} propose le titre.', { site })}</div>
     </div>
   );
 }

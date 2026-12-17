@@ -72,13 +72,27 @@ Tout est dans ⚙️ Réglages ; les variables d'environnement ne servent que de
 | `MEDIA_SERVER` | `plex` ou `jellyfin` ; vide = celui qui est renseigné |
 | `DOWNLOAD_SPEED_MBPS`, `PROCESSING_TIME_SECONDS` | Pour le délai estimé |
 | `TRUST_PROXY` | `1` derrière un proxy inverse |
+| `PUBLIC_URL` | Adresse publique à mettre dans le message d'invitation des invités |
 | `AUTH=off` | Désactive le mot de passe (seulement si un proxy d'authentification est devant) |
 
 Plex, Jellyfin ou qBittorrent sur la machine hôte : utilisez `http://host.docker.internal:PORT`. Un fichier `docker-compose.override.yml` (ignoré par git) permet d'ajouter vos réseaux Docker ou un DNS.
 
+### Invités (famille, amis)
+
+Dans ⚙️ Réglages → **Invités**, créez **un compte par personne** : un nom d'utilisateur et un mot de passe. À la connexion, un champ « Nom d'utilisateur » apparaît (le propriétaire le laisse vide). Un invité peut chercher films, séries et acteurs, voir ce qui est déjà sur Plex ou Jellyfin et consulter le calendrier des sorties. Les réglages, l'historique, les titres suivis, la watchlist, les alertes et les téléchargements en cours lui sont fermés **côté serveur** (pas seulement masqués), et l'indexeur n'est pas interrogé pour lui.
+
+Par défaut, **un invité ne peut pas télécharger**. Cochez « Peut télécharger » sur son compte pour qu'il puisse chercher une version et l'envoyer à qBittorrent ; ses envois sont marqués à son nom dans l'historique. Le droit s'applique tout de suite. Changer le mot de passe d'un invité ou le supprimer le déconnecte, sans toucher aux autres.
+
+**Message d'invitation.** Après la création d'un compte (ou le changement de son mot de passe), l'appli affiche un message prêt à envoyer — adresse du site, nom d'utilisateur, mot de passe — avec un bouton **📋 Copier le message** (et **📤 Partager** sur téléphone). Le mot de passe n'est conservé que haché : c'est le seul moment où on peut le copier. Le bouton 🎲 propose un mot de passe lisible. Le champ « Adresse du site à donner aux invités » (ou `PUBLIC_URL`) fixe l'adresse écrite dans le message ; sans lui, c'est l'adresse où vous consultez l'appli, et un avertissement signale qu'une adresse du réseau local ne marchera pas chez eux.
+
+**Aide de première connexion.** Sur l'écran de connexion, la case **Connexion automatique** est cochée d'office (session de 30 jours sur l'appareil) ; décochée, la session s'efface à la fermeture du navigateur. À sa première connexion, un invité voit un petit tutoriel en 5 étapes (rouvrable avec le bouton ❓).
+
+**Ma liste.** Un invité n'a pas de compte Plex dans l'appli : la watchlist Plex reste celle du propriétaire. Chaque invité dispose donc de sa propre liste « à voir » — bouton **☆ Ma liste** sur les résultats de recherche, sur la fiche d'un titre et sur les cartes du calendrier. Elle s'affiche sur son accueil avec l'état de chaque titre (« ✅ Disponible sur Plex » ou « Pas encore sur Plex »), fonctionne aussi avec Jellyfin, et personne d'autre ne la voit. 200 titres au plus ; supprimer l'invité efface sa liste.
+
+**Demandes.** Un invité sans droit de téléchargement voit, sur la fiche d'un titre absent de Plex ou Jellyfin, un bouton **🙋 Faire une demande** (avec une précision facultative). Vous les recevez dans l'onglet **🙋 Demandes** (pastille du nombre, bandeau sur l'accueil) : un seul dossier par titre même si plusieurs invités le demandent, avec la mention « déjà sur Plex » si le titre est arrivé entre-temps. « Ouvrir la fiche » mène aux versions disponibles ; « ✓ Traitée » ou « ✕ Refuser » informe l'invité, qui suit l'état dans « Mes demandes » sur son accueil. Vingt demandes en attente au plus par invité.
 ## Sécurité
 
-- Un mot de passe protège toute l'interface et toute l'API ; cinq essais ratés bloquent l'adresse 15 minutes.
+- Un mot de passe protège toute l'interface et toute l'API ; cinq essais ratés bloquent l'adresse 15 minutes. Des comptes « invités » facultatifs ouvrent un accès limité (voir plus haut).
 - **N'exposez pas le port directement sur Internet.** Passez par un VPN (Tailscale, WireGuard) ou un proxy inverse en HTTPS. Voir [SECURITY.md](SECURITY.md).
 
 ## Vie privée
@@ -92,7 +106,8 @@ L'application contacte seulement : TMDB (vos recherches et les identifiants des 
 - Plex ou Jellyfin, un seul à la fois (pas Emby) ; qBittorrent uniquement. Jellyfin : la reconnaissance se fait par l'identifiant TMDB des fiches, donc les films et séries doivent y être identifiés (bibliothèques de type Films / Séries).
 - L'indexeur doit gérer la recherche par identifiant TMDB (`tmdbid`) pour de bons résultats ; sinon la recherche retombe sur le titre.
 - Les dates de sortie des films sont celles de TMDB (sortie en salle), pas la date d'arrivée sur la plateforme.
-- Pas de gestion de la musique, ni de comptes multiples.
+- Pour les séries, TMDB sait ce qui est au catalogue d'une plateforme mais pas quel épisode y est : le calendrier ne liste que les séries de la chaîne de la plateforme ou de ses partenaires directs (Hulu/ABC/FX pour Disney+, CBS pour Paramount+…). Une série sous licence d'une autre chaîne peut donc manquer.
+- Pas de gestion de la musique. Un seul propriétaire ; les autres personnes sont des comptes invités (accès limité).
 
 ## Développement
 

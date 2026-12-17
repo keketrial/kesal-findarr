@@ -38,6 +38,7 @@ button.ghost { background: transparent; border: 1px solid var(--line); color: va
 .bar > div { background: var(--ok); height: 100%; }
 .small { font-size: 12px; color: var(--mute); }
 @media (max-width: 640px) { .search { grid-template-columns: 1fr; } .release { grid-template-columns: 1fr; } }
+@media (max-width: 480px) { .tab { padding: 8px 10px; font-size: 13px; } }
 
 .posters { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 12px; }
 .poster { background: var(--card); border: 1px solid var(--line); padding: 8px; text-align: left; color: var(--text); font-weight: 400; display: flex; flex-direction: column; gap: 6px; }
@@ -96,11 +97,13 @@ div.poster { cursor: pointer; }
 .aname { font-size: 12px; font-weight: 600; line-height: 1.2; }
 .arole { font-size: 11px; line-height: 1.2; }
 
-.tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
 .tab { background: var(--card); border: 1px solid var(--line); color: var(--mute); font-weight: 600; padding: 8px 16px; }
 .tab.on { color: var(--text); border-color: var(--accent); background: #1d2540; }
 .caldate { margin: 18px 0 8px; font-weight: 700; text-transform: capitalize; color: var(--accent); }
 .calcard button.follow { background: transparent; border: 1px dashed var(--accent); color: var(--accent); padding: 5px 8px; font-size: 13px; }
+.poster button.listbtn { margin-top: 6px; width: 100%; background: transparent; border: 1px dashed var(--accent); color: var(--accent); padding: 5px 8px; font-size: 13px; }
+.poster button.listbtn.on { background: #17352a; border: 1px solid var(--ok); color: var(--ok); }
 .calcard button.followed { background: #17352a; border: 1px solid var(--ok); color: var(--ok); padding: 5px 8px; font-size: 13px; }
 .watchrow { display: flex; gap: 12px; align-items: center; margin-bottom: 8px; }
 .watchrow img { width: 44px; border-radius: 4px; flex: none; }
@@ -157,6 +160,31 @@ button.ghost.on { border-color: var(--accent); }
 .conn { font-size: 12px; }
 .conn.ok { color: var(--ok); } .conn.bad { color: var(--bad); }
 .savebar { position: sticky; bottom: 0; z-index: 5; flex-wrap: wrap; margin-top: 18px; padding: 12px 0; background: var(--bg); border-top: 1px solid var(--line); }
+
+/* réglages : case à cocher avec explication */
+.check { display: flex; gap: 12px; align-items: flex-start; grid-column: 1 / -1; cursor: pointer; font-size: 14px; color: var(--text); margin: 0; }
+.check input[type=checkbox] { width: 22px; height: 22px; flex: none; margin: 0; accent-color: var(--accent); }
+
+/* réglages : une ligne par compte invité */
+.grow { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 10px; padding: 10px 12px; }
+.grow .gname { flex: 1 1 120px; min-width: 0; overflow-wrap: anywhere; }
+.grow .check { grid-column: auto; }
+.gadd { margin: 18px 0 0; font-size: 14px; }
+
+/* message d'invitation, demandes, aide de première connexion */
+textarea { width: 100%; background: #0f1117; border: 1px solid var(--line); color: var(--text); border-radius: 8px; padding: 10px 12px; font: inherit; font-size: 14px; resize: vertical; margin: 10px 0; }
+.invite { margin-top: 14px; border-color: var(--ok); }
+.badgen { margin-left: 6px; padding: 1px 7px; border-radius: 99px; background: var(--accent); color: #0b0d14; font-size: 12px; font-weight: 700; }
+.reqrow { display: flex; align-items: center; gap: 12px; margin-top: 10px; padding: 10px 12px; flex-wrap: wrap; }
+.reqrow > img, .reqrow > .noimg { width: 56px; aspect-ratio: 2/3; object-fit: cover; border-radius: 6px; flex: none; }
+.reqrow.closed { opacity: .8; }
+.rnote { font-style: italic; }
+.rbtns { display: flex; gap: 8px; flex-wrap: wrap; }
+.reqbox { margin-top: 12px; }
+.modal-bg { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(0, 0, 0, .65); }
+.modal { width: 100%; max-width: 480px; max-height: 90vh; overflow: auto; }
+.tuto { padding-left: 20px; line-height: 1.5; }
+.tuto li { margin-bottom: 10px; }
 
 /* accueil : nouveautés des titres suivis */
 .alerts { margin-top: 22px; }
