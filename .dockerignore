@@ -1,5 +1,7 @@
 **/node_modules
 frontend/build
+server/target
+server/ui
 data
 .env
 .git

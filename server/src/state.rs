@@ -1,0 +1,310 @@
+//! État partagé de l'application : réglages, services, petits caches.
+use crate::alerts::Alerts;
+use crate::auth::Auth;
+use crate::history::History;
+use crate::http::Res;
+use crate::i18n::{self, t};
+use crate::jellyfin::Jellyfin;
+use crate::matching::Query;
+use crate::mylist::MyList;
+use crate::plex::{Plex, SeasonsOnServer};
+use crate::qbit::{Added, Qbit};
+use crate::requests::Requests;
+use crate::store::*;
+use crate::tmdb::{Tmdb, TvDetails};
+use crate::torznab::{Feed, Opts, Release, Torznab};
+use crate::util::*;
+use crate::watch::{Deps, Watcher};
+use async_trait::async_trait;
+use indexmap::IndexMap;
+use serde_json::{json, Map, Value};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::time::Instant;
+
+pub struct AppState {
+    pub config: RwLock<Value>,
+    pub config_file: PathBuf,
+    pub tmdb: Tmdb,
+    pub torznab: Torznab,
+    pub qbit: Qbit,
+    pub plex: Plex,
+    pub jellyfin: Jellyfin,
+    pub history: Arc<History>,
+    pub requests: Requests,
+    pub mylist: MyList,
+    pub auth: Auth,
+    pub watcher: OnceLock<Arc<Watcher>>,
+    pub alerts: OnceLock<Alerts>,
+    pub cache: Mutex<IndexMap<String, (Instant, Value)>>,
+    pub health: Mutex<Option<(i64, Value)>>,
+    pub trust: crate::net::Trust,
+    pub static_dir: Option<PathBuf>,
+}
+
+fn env(k: &str) -> Option<String> {
+    std::env::var(k).ok().filter(|v| !v.is_empty())
+}
+
+fn obj(pairs: Vec<(&str, Option<String>)>) -> Value {
+    let mut m = Map::new();
+    for (k, v) in pairs {
+        if let Some(v) = v {
+            m.insert(k.to_string(), Value::String(v));
+        }
+    }
+    Value::Object(m)
+}
+
+/// Réglages de départ, tirés des variables d'environnement.
+pub fn config_from_env() -> Value {
+    let mut cfg = Map::new();
+    cfg.insert("indexer".into(), obj(vec![("name", env("INDEXER_NAME")), ("url", env("INDEXER_URL")), ("key", env("INDEXER_KEY"))]));
+    cfg.insert(
+        "qbittorrent".into(),
+        obj(vec![
+            ("url", env("QBIT_URL")),
+            ("user", env("QBIT_USER")),
+            ("pass", env("QBIT_PASS")),
+            ("savepath", Some(env("QBIT_SAVEPATH").unwrap_or_else(|| "/downloads".into()))),
+            ("category", Some(env("QBIT_CATEGORY").unwrap_or_else(|| "arr".into()))),
+        ]),
+    );
+    if let Some(m) = env("MEDIA_SERVER") {
+        cfg.insert("mediaServer".into(), json!(m)); // 'plex' | 'jellyfin' ; vide = celui qui est renseigné
+    }
+    if let Some(u) = env("PUBLIC_URL") {
+        cfg.insert("publicUrl".into(), json!(u)); // adresse à donner aux invités (message d'invitation)
+    }
+    cfg.insert("plex".into(), obj(vec![("url", env("PLEX_URL")), ("token", env("PLEX_TOKEN"))]));
+    cfg.insert("jellyfin".into(), obj(vec![("url", env("JELLYFIN_URL")), ("key", env("JELLYFIN_KEY"))]));
+    cfg.insert("tmdb".into(), obj(vec![("key", env("TMDB_KEY")), ("language", env("TMDB_LANGUAGE")), ("region", env("TMDB_REGION"))]));
+    let f = |k: &str, d: f64| env(k).map(|v| js_number(&v)).filter(|n| !n.is_nan() && *n != 0.0).unwrap_or(d);
+    cfg.insert("downloadSpeedMbps".into(), num(f("DOWNLOAD_SPEED_MBPS", 100.0)));
+    cfg.insert("processingTimeSeconds".into(), num(f("PROCESSING_TIME_SECONDS", 120.0)));
+    Value::Object(cfg)
+}
+
+/// Fusionne en ignorant les champs vides / NaN (le formulaire ne doit pas écraser le .env par du vide).
+pub fn merge_defined(target: &mut Value, patch: &Value) {
+    let Some(p) = patch.as_object() else { return };
+    if !target.is_object() {
+        *target = json!({});
+    }
+    for (k, v) in p {
+        if k == "__proto__" || k == "constructor" || k == "prototype" {
+            continue;
+        }
+        if v.is_object() {
+            let mut sub = target.get(k).filter(|x| x.is_object()).cloned().unwrap_or_else(|| json!({}));
+            merge_defined(&mut sub, v);
+            target[k] = sub;
+        } else if !(v.is_null() || v.as_str() == Some("") || v.as_f64().map(|f| f.is_nan()).unwrap_or(false)) {
+            target[k] = v.clone();
+        }
+    }
+}
+
+const TMDB_BY_LANG: [(&str, &str, &str); 3] = [("fr", "fr-FR", "FR"), ("en", "en-US", "US"), ("es", "es-ES", "ES")];
+
+impl AppState {
+    pub fn new(config: Value, config_file: PathBuf, data_dir: &Path, auth: Auth, trust: crate::net::Trust, static_dir: Option<PathBuf>) -> Arc<Self> {
+        let dir = |name: &str, var: &str| std::env::var(var).map(PathBuf::from).unwrap_or_else(|_| data_dir.join(name));
+        let state = Arc::new(AppState {
+            config: RwLock::new(config),
+            config_file,
+            tmdb: Tmdb::new(),
+            torznab: Torznab::new(),
+            qbit: Qbit::new(),
+            plex: Plex::new(),
+            jellyfin: Jellyfin::new(),
+            history: Arc::new(History::new(dir("history.json", "HISTORY_FILE"))),
+            requests: Requests::new(dir("requests.json", "REQUESTS_FILE")),
+            mylist: MyList::new(dir("mylist.json", "MYLIST_FILE")),
+            auth,
+            watcher: OnceLock::new(),
+            alerts: OnceLock::new(),
+            cache: Mutex::new(IndexMap::new()),
+            health: Mutex::new(None),
+            trust,
+            static_dir,
+        });
+        state.mylist.prune(&state.auth.guest_ids());
+        if let Some(l) = state.cfg("lang").filter(|l| !l.is_empty()) {
+            i18n::set_lang(&l);
+        }
+        state.apply_settings();
+        let deps: Arc<dyn Deps> = Arc::new(LiveDeps { state: state.clone() });
+        let watcher = Watcher::new(dir("watchlist.json", "WATCH_FILE"), deps.clone());
+        let alerts = Alerts::new(watcher.clone(), deps, dir("alerts.json", "ALERTS_FILE"));
+        let _ = state.watcher.set(watcher);
+        let _ = state.alerts.set(alerts);
+        state
+    }
+
+    pub fn watcher(&self) -> &Arc<Watcher> {
+        self.watcher.get().expect("suivi")
+    }
+    pub fn alerts(&self) -> &Alerts {
+        self.alerts.get().expect("alertes")
+    }
+
+    // ---- réglages
+
+    /// Valeur d'un réglage (« indexer.url ») : texte, ou chaîne vide s'il n'est pas renseigné.
+    pub fn c(&self, path: &str) -> String {
+        self.cfg(path).unwrap_or_default()
+    }
+
+    pub fn cfg(&self, path: &str) -> Option<String> {
+        let cfg = self.config.read().unwrap();
+        let mut v = &*cfg;
+        for part in path.split('.') {
+            v = v.get(part)?;
+        }
+        match v {
+            Value::String(s) => Some(s.clone()),
+            Value::Number(_) => Some(js_str(v)),
+            _ => None,
+        }
+    }
+
+    pub fn cfg_num(&self, key: &str, default: f64) -> f64 {
+        self.config.read().unwrap().get(key).map(js_num).filter(|n| !n.is_nan() && *n != 0.0).unwrap_or(default)
+    }
+
+    pub fn save_config(&self) -> std::io::Result<()> {
+        let v = self.config.read().unwrap().clone();
+        write_json(&self.config_file, &v, true)
+    }
+
+    /// Serveur de médias : Plex ou Jellyfin, facultatif. Sans adresse ni identifiants, tout est simplement « pas dessus ».
+    pub fn active_server(&self) -> Option<&'static str> {
+        let p = !self.c("plex.url").is_empty() && !self.c("plex.token").is_empty();
+        let j = !self.c("jellyfin.url").is_empty() && !self.c("jellyfin.key").is_empty();
+        match self.c("mediaServer").as_str() {
+            "jellyfin" => j.then_some("jellyfin"),
+            "plex" => p.then_some("plex"),
+            _ => {
+                if p { Some("plex") } else if j { Some("jellyfin") } else { None } // pas de choix explicite : celui qui est configuré (Plex d'abord)
+            }
+        }
+    }
+
+    /// Langue des titres et pays des plateformes : ceux saisis, sinon ceux qui vont avec la langue de l'interface.
+    pub fn apply_settings(&self) {
+        i18n::set_srv(match self.active_server() { Some("jellyfin") => "Jellyfin", _ => "Plex" });
+        let lang = i18n::get_lang();
+        let (_, language, region) = TMDB_BY_LANG.iter().find(|(l, _, _)| *l == lang).copied().unwrap_or(TMDB_BY_LANG[1]);
+        let name = self.c("indexer.name");
+        self.torznab.configure(&if name.is_empty() { t("Indexeur") } else { name });
+        let (tl, tr) = (self.c("tmdb.language"), self.c("tmdb.region"));
+        self.tmdb.configure(if tl.is_empty() { language } else { &tl }, if tr.is_empty() { region } else { &tr });
+    }
+
+    pub fn tmdb_key(&self) -> String {
+        self.c("tmdb.key")
+    }
+
+    pub fn indexer(&self) -> (String, String) {
+        (self.c("indexer.url"), self.c("indexer.key"))
+    }
+
+    // ---- serveur de médias (Plex ou Jellyfin)
+
+    pub async fn media_presence(&self, items: &[Value]) -> Res<Vec<Value>> {
+        match self.active_server() {
+            None => Ok(items.iter().map(|_| json!({ "present": false })).collect()),
+            Some("plex") => self.plex.presence(&self.c("plex.url"), &self.c("plex.token"), items).await,
+            Some(_) => self.jellyfin.presence(&self.c("jellyfin.url"), &self.c("jellyfin.key"), items).await,
+        }
+    }
+
+    pub async fn media_check(&self, q: &Query) -> Res<Map<String, Value>> {
+        match self.active_server() {
+            None => {
+                let mut m = Map::new();
+                m.insert("available".into(), json!(false));
+                m.insert("present".into(), Value::Null);
+                m.insert("detail".into(), Value::Null);
+                m.insert("haveEpisodes".into(), json!([]));
+                Ok(m)
+            }
+            Some("plex") => self.plex.check(&self.c("plex.url"), &self.c("plex.token"), q).await,
+            Some(_) => self.jellyfin.check(&self.c("jellyfin.url"), &self.c("jellyfin.key"), q).await,
+        }
+    }
+
+    pub async fn media_seasons(&self, titles: &[String], id: Option<&str>) -> Res<SeasonsOnServer> {
+        match self.active_server() {
+            None => Ok(SeasonsOnServer::default()),
+            Some("plex") => self.plex.seasons(&self.c("plex.url"), &self.c("plex.token"), titles, id).await,
+            Some(_) => self.jellyfin.seasons(&self.c("jellyfin.url"), &self.c("jellyfin.key"), titles, id).await,
+        }
+    }
+
+    // ---- petit cache mémoire (5 min par défaut) : évite de réinterroger l'indexeur / Plex à chaque recherche
+
+    pub async fn cached<F>(&self, key: &str, ttl_ms: u64, f: F) -> Res<Value>
+    where
+        F: std::future::Future<Output = Res<Value>>,
+    {
+        if let Some((at, v)) = self.cache.lock().unwrap().get(key) {
+            if (at.elapsed().as_millis() as u64) < ttl_ms {
+                return Ok(v.clone());
+            }
+        }
+        let v = f.await?;
+        let mut c = self.cache.lock().unwrap();
+        c.insert(key.to_string(), (Instant::now(), v.clone()));
+        if c.len() > 500 {
+            c.shift_remove_index(0);
+        }
+        Ok(v)
+    }
+}
+
+/// Ce que le suivi automatique voit du monde extérieur : les vrais services, avec les réglages du moment.
+struct LiveDeps {
+    state: Arc<AppState>,
+}
+
+#[async_trait]
+impl Deps for LiveDeps {
+    fn site(&self) -> String {
+        let n = self.state.c("indexer.name");
+        if n.is_empty() { t("Indexeur") } else { n }
+    }
+    async fn latest(&self, since: i64) -> Res<Feed> {
+        let (u, k) = self.state.indexer();
+        self.state.torznab.latest(&u, &k, since).await
+    }
+    async fn search_movie(&self, tmdb_id: &str, title: &str) -> Res<Vec<Release>> {
+        let (u, k) = self.state.indexer();
+        self.state.torznab.search_releases(&u, &k, title, &Opts { kind_tv: false, tmdb_id: Some(tmdb_id.to_string()), ..Default::default() }).await
+    }
+    async fn list_series(&self, tmdb_id: &str) -> Res<Vec<Release>> {
+        let (u, k) = self.state.indexer();
+        self.state.torznab.list_series(&u, &k, tmdb_id).await
+    }
+    async fn get_file(&self, id: &str) -> Res<Vec<u8>> {
+        let (u, k) = self.state.indexer();
+        self.state.torznab.get_release_file(&u, &k, id).await
+    }
+    async fn qbit_add(&self, buf: &[u8], filename: &str) -> Res<Option<Added>> {
+        let s = &self.state;
+        s.qbit.add_item(&s.c("qbittorrent.url"), &s.c("qbittorrent.user"), &s.c("qbittorrent.pass"), buf, filename, &s.c("qbittorrent.savepath"), &s.c("qbittorrent.category")).await
+    }
+    async fn media_presence(&self, items: &[Value]) -> Res<Vec<Value>> {
+        self.state.media_presence(items).await
+    }
+    async fn media_check(&self, q: &Query) -> Res<Map<String, Value>> {
+        self.state.media_check(q).await
+    }
+    async fn tv_details(&self, id: &str) -> Res<TvDetails> {
+        self.state.tmdb.tv_details(&self.state.tmdb_key(), id).await
+    }
+    fn history_add(&self, entry: Value) {
+        self.state.history.add(entry);
+    }
+}

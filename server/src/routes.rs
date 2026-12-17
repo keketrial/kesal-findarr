@@ -1,0 +1,997 @@
+//! Les routes /api (l'interface web les appelle telles quelles : mêmes adresses, mêmes réponses que l'ancienne version Node).
+use crate::auth::{Reply, Verdict, Who};
+use crate::http::{AppError, Res};
+use crate::i18n::{self, t, tf};
+use crate::matching::Query;
+use crate::mylist::{self, Saved};
+use crate::release::*;
+use crate::requests::{self, NewRequest};
+use crate::state::{merge_defined, AppState};
+use crate::tmdb::{platform_name, PLATFORM_KEYS};
+use crate::torznab::{Opts, Release};
+use crate::util::*;
+use crate::watchlist;
+use crate::{bundle, plex};
+use axum::body::Bytes;
+use axum::extract::{ConnectInfo, FromRequest, Path, Request, State};
+use axum::http::{header, HeaderValue, StatusCode};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, post};
+use axum::{Extension, Router};
+use futures::future::join_all;
+use regex::Regex;
+use serde_json::{json, Map, Value};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::net::SocketAddr;
+use std::sync::{Arc, LazyLock};
+
+type S = State<Arc<AppState>>;
+type Me = Extension<Option<Who>>;
+
+// ------------------------------------------------------------------ requête / réponse
+
+/// Corps JSON : absent ou vide = `{}` (comme Express) ; illisible = 400.
+pub struct Body(pub Value);
+
+#[axum::async_trait]
+impl<St: Send + Sync> FromRequest<St> for Body {
+    type Rejection = Response;
+    async fn from_request(req: Request, state: &St) -> Result<Self, Self::Rejection> {
+        let bytes = Bytes::from_request(req, state).await.map_err(|_| err(StatusCode::PAYLOAD_TOO_LARGE, "Corps trop gros".into()))?;
+        if bytes.iter().all(|b| b.is_ascii_whitespace()) {
+            return Ok(Body(json!({})));
+        }
+        serde_json::from_slice(&bytes).map(Body).map_err(|_| err(StatusCode::BAD_REQUEST, "JSON invalide".into()))
+    }
+}
+
+/// Paramètres d'adresse (?a=1&b=2) : la première valeur de chacun.
+pub struct Q(pub HashMap<String, String>);
+
+#[axum::async_trait]
+impl<St: Send + Sync> axum::extract::FromRequestParts<St> for Q {
+    type Rejection = Response;
+    async fn from_request_parts(parts: &mut axum::http::request::Parts, _: &St) -> Result<Self, Self::Rejection> {
+        let mut m = HashMap::new();
+        for (k, v) in url::form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes()) {
+            m.entry(k.into_owned()).or_insert_with(|| v.into_owned());
+        }
+        Ok(Q(m))
+    }
+}
+
+impl Q {
+    fn get(&self, k: &str) -> Option<&str> {
+        self.0.get(k).map(|s| s.as_str()).filter(|s| !s.is_empty())
+    }
+    fn s(&self, k: &str) -> String {
+        self.get(k).unwrap_or("").to_string()
+    }
+}
+
+fn json_res(v: Value) -> Response {
+    (StatusCode::OK, [(header::CONTENT_TYPE, "application/json; charset=utf-8")], serde_json::to_string(&v).unwrap_or_else(|_| "null".into())).into_response()
+}
+
+fn status_res(code: u16, v: Value) -> Response {
+    (StatusCode::from_u16(code).unwrap_or(StatusCode::OK), [(header::CONTENT_TYPE, "application/json; charset=utf-8")], serde_json::to_string(&v).unwrap_or_else(|_| "null".into())).into_response()
+}
+
+fn err(code: StatusCode, msg: String) -> Response {
+    status_res(code.as_u16(), json!({ "error": msg }))
+}
+
+fn e500(e: AppError) -> Response {
+    err(StatusCode::INTERNAL_SERVER_ERROR, e.msg)
+}
+
+fn res<T: serde::Serialize>(r: Res<T>) -> Response {
+    match r {
+        Ok(v) => json_res(serde_json::to_value(v).unwrap_or(Value::Null)),
+        Err(e) => e500(e),
+    }
+}
+
+fn reply(r: Reply) -> Response {
+    let mut resp = status_res(r.status, r.body);
+    if let Some(c) = r.cookie {
+        if let Ok(v) = HeaderValue::from_str(&c) {
+            resp.headers_mut().insert(header::SET_COOKIE, v);
+        }
+    }
+    resp
+}
+
+fn is_guest(me: &Option<Who>) -> bool {
+    me.as_ref().map(|w| w.guest.is_some()).unwrap_or(false)
+}
+
+// ------------------------------------------------------------------ garde d'accès + en-têtes
+
+pub async fn gate(State(st): S, ConnectInfo(peer): ConnectInfo<SocketAddr>, mut req: Request, next: Next) -> Response {
+    let method = req.method().as_str().to_string();
+    let path = req.uri().path().to_string();
+    let cookie = req.headers().get(header::COOKIE).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let ctx = crate::net::context(&st.trust, req.headers(), &peer);
+    let mut resp = match st.auth.guard(&method, &path, &cookie) {
+        Verdict::Deny(r) => reply(r),
+        Verdict::Pass(who) => {
+            req.extensions_mut().insert(who);
+            req.extensions_mut().insert(ctx);
+            next.run(req).await
+        }
+    };
+    let h = resp.headers_mut();
+    h.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
+    h.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
+    resp
+}
+
+// ------------------------------------------------------------------ routes
+
+pub fn router(st: Arc<AppState>) -> Router {
+    Router::new()
+        // identification
+        .route("/api/auth/status", get(auth_status))
+        .route("/api/auth/setup", post(auth_setup))
+        .route("/api/auth/login", post(auth_login))
+        .route("/api/auth/logout", post(auth_logout))
+        .route("/api/password", post(auth_password))
+        .route("/api/auth/guests", get(guests_list).post(guests_add))
+        .route("/api/auth/guests/:id", axum::routing::patch(guests_patch).delete(guests_delete))
+        // réglages
+        .route("/api/lang", post(set_lang))
+        .route("/api/config", get(get_config).post(post_config))
+        .route("/api/health", get(health))
+        // TMDB
+        .route("/api/tmdb/search", get(tmdb_search))
+        .route("/api/tmdb/suggest", get(tmdb_suggest))
+        .route("/api/tmdb/streaming", get(tmdb_streaming))
+        .route("/api/tmdb/credits", get(tmdb_credits))
+        .route("/api/tmdb/person/:id", get(tmdb_person))
+        .route("/api/tmdb/tv/:id", get(tmdb_tv))
+        .route("/api/tmdb/tv/:id/season/:n", get(tmdb_season))
+        // serveur de médias
+        .route("/api/media/presence", post(media_presence))
+        .route("/api/media/batch", post(media_batch))
+        .route("/api/media/info", get(media_info))
+        .route("/api/media/check", get(media_check))
+        .route("/api/watchlist", get(wl_get).post(wl_set))
+        // séries, recherche, téléchargement
+        .route("/api/series/overview", get(series_overview))
+        .route("/api/search", get(search))
+        .route("/api/download", post(download))
+        .route("/api/qbit/status", get(qbit_status))
+        .route("/api/history", get(history))
+        // suivi automatique + alertes
+        .route("/api/alerts", get(alerts))
+        .route("/api/alerts/dismiss", post(alerts_dismiss))
+        .route("/api/watch", get(watch_list).post(watch_add))
+        .route("/api/watch/:key", delete(watch_remove))
+        .route("/api/watch/prefs", post(watch_prefs))
+        .route("/api/watch/enabled", post(watch_enabled))
+        .route("/api/watch/run", post(watch_run))
+        // demandes et « Ma liste »
+        .route("/api/requests", get(requests_list).post(requests_add))
+        .route("/api/requests/mine", get(requests_mine))
+        .route("/api/requests/:id", post(requests_set).delete(requests_remove))
+        .route("/api/mylist", get(mylist_list).post(mylist_add))
+        .route("/api/mylist/:type/:id", delete(mylist_remove))
+        .route("/api", axum::routing::any(not_found))
+        .route("/api/*rest", axum::routing::any(not_found))
+        .fallback(crate::web::serve)
+        .layer(axum::middleware::from_fn_with_state(st.clone(), gate))
+        .layer(axum::extract::DefaultBodyLimit::max(1024 * 1024))
+        .with_state(st)
+}
+
+async fn not_found() -> Response {
+    err(StatusCode::NOT_FOUND, t("Introuvable"))
+}
+
+// ------------------------------------------------------------------ identification
+
+fn ctx_of(req_ctx: &crate::auth::Ctx) -> crate::auth::Ctx {
+    req_ctx.clone()
+}
+
+async fn auth_status(State(st): S, Extension(who): Me, Extension(ctx): Extension<crate::auth::Ctx>, headers: axum::http::HeaderMap) -> Response {
+    // La route est ouverte : le garde n'a pas lu la session, on la lit ici.
+    let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok()).unwrap_or("");
+    let w = who.or_else(|| st.auth.who(cookie));
+    json_res(st.auth.status(&w, &ctx))
+}
+
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    tokio::task::spawn_blocking(f).await.expect("tâche")
+}
+
+async fn auth_setup(State(st): S, Extension(ctx): Extension<crate::auth::Ctx>, Body(b): Body) -> Response {
+    reply(blocking(move || st.auth.setup(&b, &ctx_of(&ctx))).await)
+}
+
+async fn auth_login(State(st): S, Extension(ctx): Extension<crate::auth::Ctx>, Body(b): Body) -> Response {
+    reply(blocking(move || st.auth.login(&b, &ctx)).await)
+}
+
+async fn auth_logout(State(st): S) -> Response {
+    reply(st.auth.logout())
+}
+
+async fn auth_password(State(st): S, Extension(ctx): Extension<crate::auth::Ctx>, Body(b): Body) -> Response {
+    reply(blocking(move || st.auth.change_password(&b, &ctx)).await)
+}
+
+async fn guests_list(State(st): S) -> Response {
+    reply(st.auth.guests())
+}
+
+async fn guests_add(State(st): S, Body(b): Body) -> Response {
+    reply(blocking(move || st.auth.guest_add(&b)).await)
+}
+
+async fn guests_patch(State(st): S, Path(id): Path<String>, Body(b): Body) -> Response {
+    reply(blocking(move || st.auth.guest_patch(&id, &b)).await)
+}
+
+async fn guests_delete(State(st): S, Path(id): Path<String>) -> Response {
+    let (r, removed) = blocking({
+        let st = st.clone();
+        move || st.auth.guest_delete(&id).tap_id(&id)
+    })
+    .await;
+    if let Some(id) = removed {
+        st.mylist.forget(&id);
+    }
+    reply(r)
+}
+
+trait TapId {
+    fn tap_id(self, id: &str) -> (Reply, Option<String>);
+}
+impl TapId for (Reply, bool) {
+    fn tap_id(self, id: &str) -> (Reply, Option<String>) {
+        (self.0, self.1.then(|| id.to_string()))
+    }
+}
+
+// ------------------------------------------------------------------ réglages
+
+async fn set_lang(State(st): S, Body(b): Body) -> Response {
+    let lang = js_str(&b["lang"]);
+    if !i18n::SUPPORTED.contains(&lang.as_str()) {
+        return err(StatusCode::BAD_REQUEST, "lang".into());
+    }
+    if st.cfg("lang").as_deref() != Some(lang.as_str()) {
+        st.config.write().unwrap()["lang"] = json!(lang);
+        i18n::set_lang(&lang);
+        st.apply_settings();
+        let _ = st.save_config(); // non bloquant
+    }
+    json_res(json!({ "lang": lang }))
+}
+
+/// Adresse publique : http(s) seulement, sans « / » final.
+fn clean_url(v: &str) -> Option<String> {
+    let u = url::Url::parse(v).ok()?;
+    if u.scheme() != "http" && u.scheme() != "https" {
+        return None;
+    }
+    Some(format!("{}{}", u.origin().ascii_serialization(), u.path()).trim_end_matches('/').to_string())
+}
+
+async fn post_config(State(st): S, Body(mut body): Body) -> Response {
+    if let Some(p) = body["publicUrl"].as_str().map(|p| p.trim().to_string()).filter(|p| !p.is_empty()) {
+        match clean_url(&p) {
+            Some(u) => body["publicUrl"] = json!(u),
+            None => return err(StatusCode::BAD_REQUEST, t("Adresse du site invalide (elle doit commencer par http:// ou https://).")),
+        }
+    }
+    {
+        let mut cfg = st.config.write().unwrap();
+        merge_defined(&mut cfg, &body);
+    }
+    *st.health.lock().unwrap() = None;
+    st.apply_settings();
+    match st.save_config() {
+        Ok(()) => json_res(json!({ "status": "ok" })),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, tf("Écriture de la configuration impossible : {msg}", &[("msg", &e)])),
+    }
+}
+
+/// Valeurs non secrètes + indicateurs « renseigné ou non » pour les secrets.
+async fn get_config(State(st): S, Extension(me): Me) -> Response {
+    // Un invité ne reçoit que de quoi afficher l'interface : ni adresses, ni indicateurs de clés.
+    if let Some(g) = me.as_ref().and_then(|w| w.guest.as_ref()) {
+        let can = g.download;
+        return json_res(json!({ "guest": true, "canDownload": can, "server": st.active_server(), "mediaServer": st.c("mediaServer"), "lang": i18n::get_lang(), "indexerName": if can { st.c("indexer.name") } else { String::new() } }));
+    }
+    let set = |p: &str| !st.c(p).is_empty();
+    let category = { let c = st.c("qbittorrent.category"); if c.is_empty() { "arr".to_string() } else { c } };
+    let (speed, processing) = {
+        let cfg = st.config.read().unwrap();
+        (cfg.get("downloadSpeedMbps").cloned().unwrap_or(Value::Null), cfg.get("processingTimeSeconds").cloned().unwrap_or(Value::Null))
+    };
+    json_res(json!({
+        "publicUrl": st.c("publicUrl"),
+        "indexerName": st.c("indexer.name"), "indexerUrl": st.c("indexer.url"), "indexerKeySet": set("indexer.key"),
+        "tmdbLanguage": st.c("tmdb.language"), "tmdbRegion": st.c("tmdb.region"),
+        "qbitUrl": st.c("qbittorrent.url"), "qbitUser": st.c("qbittorrent.user"),
+        "qbitPassSet": set("qbittorrent.pass"), "qbitSavepath": st.c("qbittorrent.savepath"), "qbitCategory": category,
+        "plexUrl": st.c("plex.url"), "plexTokenSet": set("plex.token"),
+        "jellyfinUrl": st.c("jellyfin.url"), "jellyfinKeySet": set("jellyfin.key"), "mediaServer": st.c("mediaServer"), "server": st.active_server(),
+        "tmdbKeySet": set("tmdb.key"), "lang": i18n::get_lang(),
+        "speed": speed, "processingTime": processing
+    }))
+}
+
+// --- Test des connexions (⚙️ Réglages et pastilles de l'en-tête) ---
+// Pour chaque service : ok = true (répond), false (erreur, avec la raison) ou null (pas renseigné).
+async fn one(configured: bool, f: impl std::future::Future<Output = Res<String>>) -> Value {
+    if !configured {
+        return json!({ "ok": null, "msg": t("Non renseigné") });
+    }
+    match f.await {
+        Ok(msg) => json!({ "ok": true, "msg": msg }),
+        Err(e) => json!({ "ok": false, "msg": e.msg }),
+    }
+}
+
+async fn check_connections(st: &AppState) -> Value {
+    let srv = st.active_server();
+    let (idx_url, idx_key) = st.indexer();
+    let tm = one(!st.tmdb_key().is_empty(), async { st.tmdb.ping(&st.tmdb_key()).await.map(|_| t("Clé TMDB valide")) });
+    let ix = one(!idx_url.is_empty() && !idx_key.is_empty(), async {
+        st.torznab.ping(&idx_url, &idx_key).await?;
+        let n = st.c("indexer.name");
+        Ok(tf("{site} répond.", &[("site", &if n.is_empty() { t("Indexeur") } else { n })]))
+    });
+    let qb = one(!st.c("qbittorrent.url").is_empty(), async {
+        let v = st.qbit.ping(&st.c("qbittorrent.url"), &st.c("qbittorrent.user"), &st.c("qbittorrent.pass")).await?;
+        Ok(tf("qBittorrent {version} connecté", &[("version", &v)]))
+    });
+    let md = one(srv.is_some(), async {
+        let detail = if srv == Some("plex") { st.plex.ping(&st.c("plex.url"), &st.c("plex.token")).await? } else { st.jellyfin.ping(&st.c("jellyfin.url"), &st.c("jellyfin.key")).await? };
+        Ok(tf("{srv} connecté : {detail}", &[("detail", &detail)]))
+    });
+    let (tm, ix, qb, md) = futures::join!(tm, ix, qb, md);
+    json!({ "tmdb": tm, "indexer": ix, "qbit": qb, "media": md, "server": srv })
+}
+
+/// Gardé 60 s : l'en-tête interroge à chaque ouverture de la page ; ?fresh=1 (bouton « Tester ») force une vraie vérification.
+async fn health(State(st): S, q: Q) -> Response {
+    let cached = st.health.lock().unwrap().clone();
+    if let Some((at, v)) = cached {
+        if q.get("fresh").is_none() && now_ms() - at <= 60_000 {
+            return json_res(v);
+        }
+    }
+    let v = check_connections(&st).await;
+    *st.health.lock().unwrap() = Some((now_ms(), v.clone()));
+    json_res(v)
+}
+
+// ------------------------------------------------------------------ TMDB
+
+async fn tmdb_search(State(st): S, q: Q) -> Response {
+    let Some(query) = q.get("q") else { return err(StatusCode::BAD_REQUEST, t("Recherche vide")) };
+    let key = st.tmdb_key();
+    // Les acteurs proposés pendant la frappe doivent aussi l'être après « Chercher » : un échec de leur recherche n'empêche pas les titres.
+    let (found, people) = futures::join!(st.tmdb.search(&key, query, q.get("year")), async { st.tmdb.people(&key, query.trim()).await.unwrap_or((vec![], false)) });
+    match found {
+        Ok((results, corrected)) => json_res(json!({ "results": results, "corrected": corrected, "people": people.0, "peopleFirst": people.1 })),
+        Err(e) => e500(e),
+    }
+}
+
+async fn tmdb_season(State(st): S, Path((id, n)): Path<(String, String)>) -> Response {
+    res(st.tmdb.season_info(&st.tmdb_key(), &id, &n).await)
+}
+
+async fn tmdb_suggest(State(st): S, q: Q) -> Response {
+    let query = q.s("q");
+    let query = query.trim();
+    if query.chars().count() < 2 {
+        return json_res(json!({ "suggestions": [] }));
+    }
+    match st.tmdb.suggest(&st.tmdb_key(), query).await {
+        Ok(s) => json_res(json!({ "suggestions": s })),
+        Err(e) => e500(e),
+    }
+}
+
+async fn tmdb_streaming(State(st): S, q: Q) -> Response {
+    let platform = q.s("platform");
+    let w = if q.get("when") == Some("soon") { "soon" } else { "new" };
+    let kind = match q.get("type") { Some("movie") => "movie", Some("tv") => "tv", _ => "all" };
+    let lang = i18n::get_lang();
+    let one = |pf: String| {
+        let (st, lang) = (st.clone(), lang.clone());
+        async move {
+            let key = format!("st:{pf}:{w}:{kind}:{lang}");
+            let st2 = st.clone();
+            let pf2 = pf.clone();
+            st.cached(&key, 30 * 60 * 1000, async move { st2.tmdb.streaming(&st2.tmdb_key(), &pf2, w, kind).await.map(Value::from) }).await
+        }
+    };
+    if platform != "all" {
+        return match one(platform.clone()).await {
+            Ok(items) => {
+                let name = platform_name(&platform);
+                let items: Vec<Value> = items.as_array().cloned().unwrap_or_default().into_iter().map(|mut i| { i["platforms"] = if name.is_empty() { json!([null]) } else { json!([name]) }; i }).collect();
+                json_res(json!({ "items": items }))
+            }
+            Err(e) => e500(e),
+        };
+    }
+    // Toutes les plateformes : fusion sans doublon, triée par date (à venir) ou ordre d'arrivée (récent).
+    let all = join_all(PLATFORM_KEYS.iter().map(|pf| one(pf.to_string()))).await;
+    let mut merged: indexmap::IndexMap<String, Value> = indexmap::IndexMap::new();
+    for (pf, r) in PLATFORM_KEYS.iter().zip(all) {
+        let items = match r { Ok(v) => v, Err(e) => return e500(e) };
+        for i in items.as_array().cloned().unwrap_or_default() {
+            let k = format!("{}{}", js_str(&i["type"]), js_str(&i["id"]));
+            match merged.get_mut(&k) {
+                Some(m) => m["platforms"].as_array_mut().unwrap().push(json!(platform_name(pf))),
+                None => {
+                    let mut i = i;
+                    i["platforms"] = json!([platform_name(pf)]);
+                    merged.insert(k, i);
+                }
+            }
+        }
+    }
+    let mut items: Vec<Value> = merged.into_values().collect();
+    if w == "soon" {
+        items.sort_by(|a, b| js_str(&a["date"]).cmp(&js_str(&b["date"])));
+    }
+    json_res(json!({ "items": items }))
+}
+
+async fn tmdb_credits(State(st): S, q: Q) -> Response {
+    let Some(id) = q.get("id").map(String::from) else { return err(StatusCode::BAD_REQUEST, t("id requis")) };
+    let kind = if q.get("type") == Some("tv") { "tv" } else { "movie" };
+    let key = format!("cr:{}:{}:{}", i18n::get_lang(), q.s("type"), id);
+    let st2 = st.clone();
+    match st.cached(&key, 3600 * 1000, async move { st2.tmdb.credits(&st2.tmdb_key(), kind, &id).await.map(Value::from) }).await {
+        Ok(cast) => json_res(json!({ "cast": cast })),
+        Err(e) => e500(e),
+    }
+}
+
+async fn tmdb_person(State(st): S, Path(id): Path<String>) -> Response {
+    let key = format!("pe:{}:{}", i18n::get_lang(), id);
+    let st2 = st.clone();
+    res(st.cached(&key, 3600 * 1000, async move { st2.tmdb.person(&st2.tmdb_key(), &id).await }).await)
+}
+
+async fn tmdb_tv(State(st): S, Path(id): Path<String>) -> Response {
+    res(st.tmdb.tv_details(&st.tmdb_key(), &id).await)
+}
+
+// ------------------------------------------------------------------ serveur de médias
+
+fn items_of(b: &Value, max: usize) -> Vec<Value> {
+    b["items"].as_array().map(|a| a.iter().take(max).cloned().collect()).unwrap_or_default()
+}
+
+/// Présence sur Plex d'une longue liste (filmographie) : oui / non + lien, sans le détail des épisodes.
+async fn media_presence(State(st): S, Body(b): Body) -> Response {
+    match st.media_presence(&items_of(&b, 300)).await {
+        Ok(p) => json_res(json!({ "present": p })),
+        Err(e) => e500(e),
+    }
+}
+
+fn titles_of(it: &Value) -> Vec<String> {
+    uniq([s(it, "title").map(String::from), s(it, "originalTitle").map(String::from)])
+}
+
+fn id_of(it: &Value) -> Option<String> {
+    truthy(it.get("id")).then(|| js_str(&it["id"]))
+}
+
+/// Présence sur Plex de plusieurs résultats TMDB d'un coup (badges sur les affiches).
+async fn media_batch(State(st): S, Body(b): Body) -> Response {
+    let items = items_of(&b, 20);
+    let out = join_all(items.iter().map(|it| {
+        let st = st.clone();
+        async move { batch_one(&st, it).await.unwrap_or(Value::Null) }
+    }))
+    .await;
+    json_res(json!({ "present": out }))
+}
+
+async fn batch_one(st: &AppState, it: &Value) -> Res<Value> {
+    let titles = titles_of(it);
+    if it["type"].as_str() != Some("tv") {
+        let q = Query { titles, year: truthy(it.get("year")).then(|| js_str(&it["year"])), tv: false, tmdb_id: id_of(it), ..Default::default() };
+        let r = st.media_check(&q).await?;
+        let available = truthy(r.get("available"));
+        let mut out = json!({ "state": if available { "complete" } else { "absent" } });
+        if let Some(k) = r.get("ratingKey").filter(|k| !k.is_null()) {
+            out["ratingKey"] = k.clone();
+        }
+        return Ok(out);
+    }
+    // Série : on compare les épisodes présents sur Plex à ceux déjà diffusés (TMDB).
+    let id = id_of(it);
+    let on = st.media_seasons(&titles, id.as_deref()).await?;
+    if !on.present {
+        return Ok(json!({ "state": "absent" }));
+    }
+    let d = st.tmdb.tv_details(&st.tmdb_key(), &id.clone().unwrap_or_default()).await?;
+    let (mut have, mut total) = (0i64, 0i64);
+    for sn in &d.seasons {
+        if sn.upcoming {
+            continue;
+        }
+        total += sn.aired;
+        have += on.seasons.get(&sn.number).copied().unwrap_or(0).min(sn.aired);
+    }
+    Ok(json!({ "state": if total > 0 && have >= total { "complete" } else { "partial" }, "have": have, "total": total, "ratingKey": on.rating_key }))
+}
+
+/// Serveur de médias actif + de quoi construire les liens « Ouvrir dans Plex / Jellyfin » (l'hôte est celui du navigateur).
+async fn media_info(State(st): S) -> Response {
+    let Some(server) = st.active_server() else { return json_res(json!({ "server": null })) };
+    let default = if server == "plex" { "32400" } else { "8096" };
+    let port = url::Url::parse(&st.c(&format!("{server}.url"))).ok().and_then(|u| u.port()).map(|p| p.to_string()).unwrap_or_else(|| default.to_string());
+    if server == "jellyfin" {
+        return json_res(json!({ "server": server, "name": "Jellyfin", "port": port }));
+    }
+    let st2 = st.clone();
+    match st.cached("plex:identity", 3600 * 1000, async move { st2.plex.identity(&st2.c("plex.url"), &st2.c("plex.token")).await.map(Value::from) }).await {
+        Ok(machine_id) => json_res(json!({ "server": server, "name": "Plex", "machineId": machine_id, "port": port })),
+        Err(e) => e500(e),
+    }
+}
+
+async fn media_check(State(st): S, q: Q) -> Response {
+    let Some(title) = q.get("title") else { return err(StatusCode::BAD_REQUEST, t("Titre requis")) };
+    let query = Query {
+        titles: uniq([Some(title.to_string()), q.get("originalTitle").map(String::from)]),
+        year: q.get("year").map(String::from),
+        tv: q.get("type") == Some("tv"),
+        tmdb_id: q.get("tmdbId").map(String::from),
+        season: q.get("season").map(String::from),
+        episode: q.get("episode").map(String::from),
+        expected_episodes: q.get("episodes").map(String::from),
+    };
+    match st.media_check(&query).await {
+        Ok(m) => json_res(Value::Object(m)),
+        Err(e) => e500(e),
+    }
+}
+
+// Watchlist Plex : disponible seulement avec Plex (Jellyfin n'a pas d'équivalent).
+fn wl_item(kind: &Value, tmdb_id: &Value, title: &Value, year: &Value) -> watchlist::Item {
+    watchlist::Item {
+        tv: kind.as_str() == Some("tv"),
+        tmdb_id: if truthy(Some(tmdb_id)) { js_str(tmdb_id) } else { String::new() },
+        title: truthy(Some(title)).then(|| js_str(title)),
+        year: truthy(Some(year)).then(|| js_str(year)),
+    }
+}
+
+async fn wl_get(State(st): S, q: Q) -> Response {
+    if st.active_server() != Some("plex") {
+        return json_res(json!({ "available": false }));
+    }
+    let it = wl_item(&json!(q.s("type")), &json!(q.s("tmdbId")), &json!(q.s("title")), &json!(q.s("year")));
+    match watchlist::state(&st.c("plex.token"), &it).await {
+        Ok((found, in_list)) => json_res(json!({ "available": true, "found": found, "inList": in_list })),
+        Err(e) => err(StatusCode::BAD_GATEWAY, e.msg),
+    }
+}
+
+async fn wl_set(State(st): S, Body(b): Body) -> Response {
+    if st.active_server() != Some("plex") {
+        return err(StatusCode::BAD_REQUEST, t("La watchlist n'existe qu'avec Plex."));
+    }
+    let it = wl_item(&b["type"], &b["tmdbId"], &b["title"], &b["year"]);
+    if it.tmdb_id.is_empty() && it.title.is_none() {
+        return err(StatusCode::BAD_REQUEST, t("Titre requis"));
+    }
+    match watchlist::set(&st.c("plex.token"), &it, truthy(b.get("on"))).await {
+        Ok((found, in_list)) => json_res(json!({ "found": found, "inList": in_list })),
+        Err(e) => err(StatusCode::BAD_GATEWAY, e.msg),
+    }
+}
+
+// ------------------------------------------------------------------ releases
+
+/// Une release telle qu'affichée dans l'interface.
+fn describe(st: &AppState, r: &Release) -> Value {
+    let total = estimate(st, r.size);
+    let kind = if RE_S_E_RANGE.is_match(&r.name) { "partial" } else if RE_S_E.is_match(&r.name) { "episode" } else { "pack" };
+    json!({
+        "id": r.id, "title": r.name, "sizeGB": format!("{:.2}", r.size / 1024f64.powi(3)), "seeders": num(r.seeders),
+        "quality": detect_quality(&r.name), "codec": detect_codec(&r.name), "lang": detect_lang(&r.name), "kind": kind,
+        "estimatedSeconds": num(total.round()), "estimatedLabel": format_duration(total)
+    })
+}
+
+fn estimate(st: &AppState, bytes: f64) -> f64 {
+    (bytes / 1024f64.powi(3) * 8.0 * 1024.0) / st.cfg_num("downloadSpeedMbps", 100.0) + st.cfg_num("processingTimeSeconds", 120.0)
+}
+
+fn season_re(season: &str, episode: Option<&str>) -> Regex {
+    let s = regex::escape(&pad2(season));
+    match episode {
+        Some(e) => Regex::new(&format!(r"(?i)s{s}e{}(?:[^0-9]|$)", regex::escape(&pad2(e)))).unwrap(),
+        None => Regex::new(&format!(r"(?i)s{s}(?:[^0-9]|$)")).unwrap(),
+    }
+}
+
+async fn series_overview(State(st): S, Extension(me): Me, q: Q) -> Response {
+    let Some(tmdb_id) = q.get("tmdbId").map(String::from) else { return err(StatusCode::BAD_REQUEST, t("tmdbId requis")) };
+    let lite = me.as_ref().and_then(|w| w.guest.as_ref()).map(|g| !g.download).unwrap_or(false);
+    let titles = uniq([q.get("title").map(String::from), q.get("originalTitle").map(String::from)]);
+    let key = format!("tv:{}{}:{}", if lite { "lite:" } else { "" }, i18n::get_lang(), tmdb_id);
+    let st2 = st.clone();
+    res(st.cached(&key, 5 * 60 * 1000, async move { overview(&st2, &tmdb_id, &titles, lite).await }).await)
+}
+
+/// Ce que le bouton « Récupérer » prendrait pour cette saison.
+fn plan_for(st: &AppState, releases: &[Release], s: &crate::tmdb::Season, plex_count: i64, plex_episodes: &[i64]) -> Value {
+    if s.upcoming || (plex_count > 0 && plex_count >= s.aired) {
+        return Value::Null;
+    }
+    let p = bundle::season_plan(releases, s.number, s.aired, s.episodes, plex_episodes);
+    let items: Vec<Value> = p.releases.iter().map(|r| describe(st, r)).collect();
+    let bytes: f64 = p.releases.iter().map(|r| r.size).sum();
+    json!({ "kind": p.kind, "items": items, "missing": p.missing, "upcoming": p.upcoming, "bytes": num(bytes) })
+}
+
+/// Vue d'ensemble d'une série : pour chaque saison, l'indexeur (pack complet / épisodes / rien) et Plex.
+/// lite = sans interroger l'indexeur (invité qui ne peut pas télécharger : seule la présence sur le serveur de médias compte).
+async fn overview(st: &AppState, tmdb_id: &str, titles: &[String], lite: bool) -> Res<Value> {
+    let (idx_url, idx_key) = st.indexer();
+    let tmdb_key = st.tmdb_key();
+    let (details, releases, on_plex) = futures::join!(
+        st.tmdb.tv_details(&tmdb_key, tmdb_id),
+        async { if lite { Ok(vec![]) } else { st.torznab.list_series(&idx_url, &idx_key, tmdb_id).await } },
+        async { st.media_seasons(titles, Some(tmdb_id)).await.ok() }
+    );
+    let (details, releases) = (details?, releases?);
+    let mut packs: HashMap<i64, i64> = HashMap::new();
+    let mut eps: HashMap<i64, BTreeSet<i64>> = HashMap::new();
+    for r in &releases {
+        let n = &r.name;
+        // Intégrale « S01-S05 » : compte comme pack pour chaque saison couverte.
+        if let Some(span) = RE_SPAN.captures(n) {
+            let (a, z): (i64, i64) = (span[1].parse().unwrap_or(0), span[2].parse().unwrap_or(0));
+            for k in a..=z {
+                *packs.entry(k).or_default() += 1;
+            }
+            continue;
+        }
+        if let Some(ep) = RE_EP.captures(n) {
+            if RE_S_E_RANGE.is_match(n) {
+                continue; // plusieurs épisodes d'un coup : ignoré pour le décompte
+            }
+            eps.entry(ep[1].parse().unwrap_or(0)).or_default().insert(ep[2].parse().unwrap_or(0));
+            continue;
+        }
+        if let Some(se) = RE_SEASON_ONLY.captures(n) {
+            *packs.entry(se[1].parse().unwrap_or(0)).or_default() += 1;
+        }
+    }
+    let plex_of = |n: i64| on_plex.as_ref().and_then(|o| o.seasons.get(&n).copied()).unwrap_or(0);
+    // Saisons à moitié sur Plex : il faut les numéros des épisodes présents.
+    let mut have_: HashMap<i64, Vec<i64>> = HashMap::new();
+    for s in &details.seasons {
+        let n = plex_of(s.number);
+        if !lite && n > 0 && n < s.aired {
+            let q = Query { titles: titles.to_vec(), tv: true, tmdb_id: Some(tmdb_id.to_string()), season: Some(s.number.to_string()), expected_episodes: Some(s.aired.to_string()), ..Default::default() };
+            let eps = st.media_check(&q).await.ok().and_then(|m| m.get("haveEpisodes").and_then(|h| h.as_array().map(|a| a.iter().filter_map(as_i64).collect()))).unwrap_or_default();
+            have_.insert(s.number, eps);
+        }
+    }
+    let seasons: Vec<Value> = details
+        .seasons
+        .iter()
+        .map(|s| {
+            let n_packs = packs.get(&s.number).copied().unwrap_or(0);
+            let n_eps = eps.get(&s.number).map(|e| e.len() as i64).unwrap_or(0);
+            let status = if n_packs > 0 { "complete" } else if s.episodes > 0 && n_eps >= s.aired && n_eps > 0 { "episodes" } else if n_eps > 0 { "partial" } else if s.upcoming { "upcoming" } else { "none" };
+            let have = plex_of(s.number);
+            json!({
+                "number": s.number, "year": s.year, "episodes": s.episodes, "aired": s.aired, "ongoing": s.aired < s.episodes && !s.upcoming,
+                "status": status, "packs": n_packs, "episodesFound": n_eps, "plexHave": have, "plexComplete": have > 0 && have >= s.aired,
+                "plan": if lite { Value::Null } else { plan_for(st, &releases, s, have, have_.get(&s.number).map(|v| v.as_slice()).unwrap_or(&[])) }
+            })
+        })
+        .collect();
+    Ok(json!({ "seasons": seasons, "seriesOnPlex": on_plex.as_ref().map(|o| o.present).unwrap_or(false), "lite": lite }))
+}
+
+async fn search(State(st): S, q: Q) -> Response {
+    let Some(title) = q.get("title").map(String::from) else { return err(StatusCode::BAD_REQUEST, t("Titre requis")) };
+    match search_inner(&st, &q, &title).await {
+        Ok(v) => json_res(v),
+        Err(e) => e500(e),
+    }
+}
+
+async fn search_inner(st: &AppState, q: &Q, title: &str) -> Res<Value> {
+    let (url, key) = st.indexer();
+    let is_tv = q.get("type") == Some("tv");
+    let tmdb_id = q.get("tmdbId").map(String::from);
+    let season = q.get("season").map(String::from);
+    let episode = q.get("episode").map(String::from);
+    let titles = uniq([Some(title.to_string()), q.get("originalTitle").map(String::from)]);
+    let opts = Opts { kind_tv: is_tv, season: season.clone(), episode: episode.clone(), tmdb_id: tmdb_id.clone() };
+    let mut releases: Vec<Release> = vec![];
+    // 1) Recherche exacte par identifiant TMDB (la plupart des indexeurs le gèrent) : uniquement le bon film / la bonne série.
+    if let Some(id) = &tmdb_id {
+        releases = st.torznab.search_releases(&url, &key, title, &opts).await?.into_iter().filter(|r| r.tmdbid.is_empty() || r.tmdbid == *id).collect();
+    }
+    // 2) Repli par texte (titre français + titre original), en écartant les résultats d'un autre TMDB.
+    if releases.is_empty() {
+        let year = q.get("year");
+        let queries: Vec<String> = titles.iter().map(|t| if is_tv { t.clone() } else { format!("{t}{}", year.map(|y| format!(" {y}")).unwrap_or_default()).trim().to_string() }).collect();
+        let o2 = Opts { tmdb_id: None, ..opts.clone() };
+        let batches = futures::future::try_join_all(queries.iter().map(|qq| st.torznab.search_releases(&url, &key, qq, &o2))).await?;
+        let mut seen = HashSet::new();
+        releases = batches.into_iter().flatten().filter(|r| seen.insert(r.id.clone())).filter(|r| tmdb_id.as_ref().map(|id| r.tmdbid.is_empty() || r.tmdbid == *id).unwrap_or(true)).collect();
+    }
+    if is_tv {
+        if let Some(sn) = &season {
+            let se = season_re(sn, None);
+            releases.retain(|r| se.is_match(&r.name));
+            if let Some(ep) = &episode {
+                let re = season_re(sn, Some(ep));
+                releases.retain(|r| re.is_match(&r.name));
+            }
+        }
+    }
+    // Résumé de la saison (avant filtre de résolution) : packs, épisodes isolés, épisodes diffusés.
+    let whole_season = is_tv && season.is_some() && episode.is_none();
+    let mut summary: Option<Map<String, Value>> = None;
+    if whole_season {
+        let packs = releases.iter().filter(|r| !RE_S_E.is_match(&r.name)).count();
+        let mut eps: Vec<i64> = releases.iter().filter(|r| RE_S_E.is_match(&r.name) && !RE_S_E_RANGE.is_match(&r.name)).filter_map(|r| RE_S_E_NUM.captures(&r.name).and_then(|m| m[1].parse().ok())).collect::<BTreeSet<i64>>().into_iter().collect();
+        eps.sort();
+        let info = match &tmdb_id {
+            Some(id) => st.tmdb.season_info(&st.tmdb_key(), id, season.as_deref().unwrap()).await.ok(), // facultatif
+            None => None,
+        };
+        let get = |k: &str| info.as_ref().map(|i| as_i64(&i[k]).unwrap_or(0)).unwrap_or(0);
+        let mut m = Map::new();
+        m.insert("packs".into(), json!(packs));
+        m.insert("episodes".into(), json!(eps));
+        m.insert("total".into(), json!(get("total")));
+        m.insert("aired".into(), json!(get("aired")));
+        summary = Some(m);
+    }
+    let season_releases = releases.clone(); // toute la saison, avant les filtres Plex et résolution
+
+    // Saison partiellement sur Plex : on écarte les épisodes déjà présents (par NUMÉRO, pas par nombre).
+    if whole_season {
+        let sm = summary.as_ref().unwrap();
+        let expected = { let a = as_i64(&sm["aired"]).unwrap_or(0); if a != 0 { a } else { as_i64(&sm["total"]).unwrap_or(0) } };
+        let q2 = Query { titles: titles.clone(), tv: true, tmdb_id: tmdb_id.clone(), season: season.clone(), expected_episodes: Some(expected.to_string()), ..Default::default() };
+        let have: Vec<i64> = st.media_check(&q2).await.ok().and_then(|m| m.get("haveEpisodes").and_then(|h| h.as_array().map(|a| a.iter().filter_map(as_i64).collect()))).unwrap_or_default(); // Plex facultatif ici
+        if !have.is_empty() {
+            let covered = |n: &str| -> bool {
+                if let Some(r) = RE_RANGE.captures(n) {
+                    let (a, z): (i64, i64) = (r[1].parse().unwrap_or(0), r[2].parse().unwrap_or(0));
+                    return (a..=z).all(|k| have.contains(&k));
+                }
+                RE_S_E_NUM.captures(n).and_then(|m| m[1].parse::<i64>().ok()).map(|e| have.contains(&e)).unwrap_or(false)
+            };
+            let before = releases.len();
+            releases.retain(|r| !covered(&r.name));
+            let sm = summary.as_mut().unwrap();
+            sm.insert("onPlex".into(), json!(have));
+            sm.insert("hidden".into(), json!(before - releases.len()));
+        }
+    }
+
+    // Résolution : 1080p en priorité absolue ; sinon, seulement les 4K ; sinon tout ce qui reste.
+    if releases.iter().any(|r| has(&r.name, &RE_1080)) {
+        releases.retain(|r| has(&r.name, &RE_1080));
+    } else if releases.iter().any(|r| has(&r.name, &RE_4K)) {
+        releases.retain(|r| has(&r.name, &RE_4K));
+    }
+    let is_pack = |r: &Release| whole_season && !RE_S_E.is_match(&r.name);
+    // Saison demandée : les packs complets d'abord. Puis AV1 > H265 > H264, puis sources actives.
+    releases.sort_by(|a, b| {
+        (is_pack(b) as i32).cmp(&(is_pack(a) as i32)).then_with(|| codec_rank(&b.name).cmp(&codec_rank(&a.name))).then_with(|| b.seeders.partial_cmp(&a.seeders).unwrap_or(std::cmp::Ordering::Equal))
+    });
+    let results: Vec<Value> = releases
+        .iter()
+        .take(if is_tv { 60 } else { 15 })
+        .map(|r| {
+            let mut d = describe(st, r);
+            if !is_tv {
+                d["kind"] = json!("film");
+            }
+            d
+        })
+        .collect();
+
+    // Aucun pack pour la saison : on propose tous les épisodes en un clic.
+    let mut bundle_out = Value::Null;
+    if whole_season && !releases.iter().any(|r| is_pack(r)) {
+        let sm = summary.as_ref().unwrap();
+        let on_plex: Vec<i64> = sm.get("onPlex").and_then(|o| o.as_array()).map(|a| a.iter().filter_map(as_i64).collect()).unwrap_or_default();
+        let b = bundle::season_bundle(&season_releases, as_i64(&sm["aired"]).unwrap_or(0), as_i64(&sm["total"]).unwrap_or(0), &on_plex);
+        if !b.items.is_empty() && b.wanted.len() > 1 {
+            let bytes: f64 = b.items.iter().map(|x| x.0.size).sum();
+            bundle_out = json!({
+                "items": b.items.iter().map(|x| { let mut d = describe(st, &x.0); d["episodes"] = json!(x.1); d }).collect::<Vec<_>>(),
+                "episodes": b.wanted.len() - b.missing.len(), "missing": b.missing, "upcoming": b.upcoming,
+                "sizeGB": format!("{:.2}", bytes / 1024f64.powi(3)), "estimatedLabel": format_duration(estimate(st, bytes))
+            });
+        }
+    }
+    Ok(json!({ "releases": results, "summary": summary.map(Value::Object), "bundle": bundle_out }))
+}
+
+async fn download(State(st): S, Extension(me): Me, Body(b): Body) -> Response {
+    if !truthy(b.get("releaseId")) {
+        return err(StatusCode::BAD_REQUEST, t("releaseId requis"));
+    }
+    let id = js_str(&b["releaseId"]);
+    let (url, key) = st.indexer();
+    let r: Res<Value> = async {
+        let buf = st.torznab.get_release_file(&url, &key, &id).await?;
+        let ok = st.qbit.add_item(&st.c("qbittorrent.url"), &st.c("qbittorrent.user"), &st.c("qbittorrent.pass"), &buf, &format!("release-{id}.torrent"), &st.c("qbittorrent.savepath"), &st.c("qbittorrent.category")).await?;
+        let Some(ok) = ok else { return Err(AppError::new(t("qBittorrent a refusé le fichier"))) };
+        let (name, size) = st.torznab.release_info(&id);
+        let mut entry = json!({ "name": name, "size": num(size), "source": if is_guest(&me) { "invité" } else { "manuel" }, "status": if ok == crate::qbit::Added::Duplicate { "duplicate" } else { "added" } });
+        if let Some(g) = me.as_ref().and_then(|w| w.guest.as_ref()) {
+            entry["by"] = json!(g.name);
+        }
+        // `by` vient avant `status` dans l'ancienne version : l'ordre des champs n'a pas d'importance pour l'interface.
+        st.history.add(entry);
+        Ok(json!({ "ok": true, "duplicate": ok == crate::qbit::Added::Duplicate }))
+    }
+    .await;
+    res(r)
+}
+
+async fn qbit_status(State(st): S) -> Response {
+    match st.qbit.active_items(&st.c("qbittorrent.url"), &st.c("qbittorrent.user"), &st.c("qbittorrent.pass"), &st.c("qbittorrent.category")).await {
+        Ok(items) => json_res(json!({ "torrents": items })),
+        Err(e) => e500(e),
+    }
+}
+
+async fn history(State(st): S) -> Response {
+    json_res(json!({ "items": st.history.list() }))
+}
+
+// ------------------------------------------------------------------ suivi automatique + alertes
+
+async fn alerts(State(st): S) -> Response {
+    json_res(json!({ "items": st.alerts().list().await }))
+}
+
+async fn alerts_dismiss(State(st): S, Body(b): Body) -> Response {
+    if truthy(b.get("all")) {
+        st.alerts().dismiss_all().await;
+    } else if let Some(k) = b["key"].as_str().filter(|k| !k.is_empty()) {
+        st.alerts().dismiss(k);
+    } else {
+        return err(StatusCode::BAD_REQUEST, "key".into());
+    }
+    json_res(json!({ "items": st.alerts().list().await }))
+}
+
+async fn watch_list(State(st): S) -> Response {
+    json_res(st.watcher().list())
+}
+
+async fn watch_add(State(st): S, Body(b): Body) -> Response {
+    if !truthy(b.get("id")) || !matches!(b["type"].as_str(), Some("movie") | Some("tv")) || !truthy(b.get("title")) {
+        return err(StatusCode::BAD_REQUEST, t("id, type et title requis"));
+    }
+    match st.watcher().add(&b).await {
+        Ok(()) => {
+            st.alerts().invalidate();
+            json_res(st.watcher().list())
+        }
+        Err(e) => e500(e),
+    }
+}
+
+async fn watch_remove(State(st): S, Path(key): Path<String>) -> Response {
+    st.watcher().remove(&key);
+    st.alerts().invalidate();
+    json_res(st.watcher().list())
+}
+
+async fn watch_prefs(State(st): S, Body(b): Body) -> Response {
+    st.watcher().set_prefs(&b);
+    json_res(st.watcher().list())
+}
+
+async fn watch_enabled(State(st): S, Body(b): Body) -> Response {
+    st.watcher().set_enabled(truthy(b.get("enabled")));
+    json_res(st.watcher().list())
+}
+
+async fn watch_run(State(st): S) -> Response {
+    st.watcher().run_once(true).await;
+    json_res(st.watcher().list())
+}
+
+// ------------------------------------------------------------------ demandes des invités + « Ma liste »
+
+static TMDB_IMG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^https://image\.tmdb\.org/[A-Za-z0-9_./-]{1,200}$").unwrap());
+static DIGITS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9]{1,10}$").unwrap());
+static YEAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9]{4}$").unwrap());
+
+/// Titre demandé / gardé : { type, tmdbId, title, year, poster } vérifiés, ou None s'il manque l'essentiel.
+fn checked(b: &Value) -> Option<(String, String, String, String, String)> {
+    let kind = match b["type"].as_str() { Some("tv") => "tv", Some("movie") => "movie", _ => return None };
+    let id = js_str(&b["id"]);
+    let id = DIGITS.is_match(&id).then_some(id)?;
+    let title: String = js_str(&b["title"]).trim().chars().take(200).collect();
+    if title.is_empty() {
+        return None;
+    }
+    let year = { let y = js_str(&b["year"]); if YEAR.is_match(&y) { y } else { String::new() } };
+    let poster = { let p = js_str(&b["poster"]); if TMDB_IMG.is_match(&p) { p } else { String::new() } };
+    Some((kind.into(), id, title, year, poster))
+}
+
+async fn requests_add(State(st): S, Extension(me): Me, Body(b): Body) -> Response {
+    let Some(g) = me.as_ref().and_then(|w| w.guest.as_ref()) else { return err(StatusCode::BAD_REQUEST, t("Seuls les invités font des demandes.")) };
+    let Some((kind, tmdb_id, title, year, poster)) = checked(&b) else { return err(StatusCode::BAD_REQUEST, t("id, type et title requis")) };
+    let note: String = js_str(&b["note"]).trim().chars().take(200).collect();
+    match st.requests.add(NewRequest { kind, tmdb_id, title, year, poster, note }, &g.id, &g.name) {
+        requests::Added::Full => err(StatusCode::TOO_MANY_REQUESTS, tf("Trop de demandes en attente ({n} maximum).", &[("n", &requests::MAX_PENDING)])),
+        requests::Added::Done { duplicate } => json_res(json!({ "ok": true, "duplicate": duplicate })),
+    }
+}
+
+async fn requests_mine(State(st): S, Extension(me): Me) -> Response {
+    json_res(json!({ "items": me.as_ref().and_then(|w| w.guest.as_ref()).map(|g| st.requests.mine(&g.id)).unwrap_or_default() }))
+}
+
+async fn requests_list(State(st): S) -> Response {
+    json_res(json!({ "items": st.requests.list() }))
+}
+
+async fn requests_set(State(st): S, Path(id): Path<String>, Body(b): Body) -> Response {
+    if !st.requests.set_status(&id, &js_str(&b["status"])) {
+        return err(StatusCode::NOT_FOUND, t("Introuvable"));
+    }
+    json_res(json!({ "items": st.requests.list() }))
+}
+
+async fn requests_remove(State(st): S, Path(id): Path<String>) -> Response {
+    if !st.requests.remove(&id) {
+        return err(StatusCode::NOT_FOUND, t("Introuvable"));
+    }
+    json_res(json!({ "items": st.requests.list() }))
+}
+
+// « Ma liste » : un invité garde des titres pour plus tard (le propriétaire a la watchlist Plex). Chacun ne voit que la sienne.
+async fn mylist_list(State(st): S, Extension(me): Me) -> Response {
+    json_res(json!({ "items": me.as_ref().and_then(|w| w.guest.as_ref()).map(|g| st.mylist.list(&g.id)).unwrap_or_default() }))
+}
+
+async fn mylist_add(State(st): S, Extension(me): Me, Body(b): Body) -> Response {
+    let Some(g) = me.as_ref().and_then(|w| w.guest.as_ref()) else { return err(StatusCode::BAD_REQUEST, t("Seuls les invités ont une liste.")) };
+    let Some((kind, tmdb_id, title, year, poster)) = checked(&b) else { return err(StatusCode::BAD_REQUEST, t("id, type et title requis")) };
+    match st.mylist.add(&g.id, Saved { kind, tmdb_id, title, year, poster, at: String::new() }) {
+        mylist::Added::Full => err(StatusCode::TOO_MANY_REQUESTS, tf("Votre liste est pleine ({n} titres maximum).", &[("n", &mylist::MAX)])),
+        mylist::Added::Duplicate => json_res(json!({ "ok": true, "duplicate": true })),
+        mylist::Added::Ok => json_res(json!({ "ok": true, "duplicate": false })),
+    }
+}
+
+async fn mylist_remove(State(st): S, Extension(me): Me, Path((kind, id)): Path<(String, String)>) -> Response {
+    let Some(g) = me.as_ref().and_then(|w| w.guest.as_ref()) else { return err(StatusCode::BAD_REQUEST, t("Seuls les invités ont une liste.")) };
+    json_res(json!({ "ok": true, "removed": st.mylist.remove(&g.id, &kind, &id) }))
+}
+
+#[allow(dead_code)]
+fn _unused(_: plex::SeasonsOnServer) {}

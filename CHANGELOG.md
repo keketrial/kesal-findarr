@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.0
+
+- **Le serveur est réécrit en Rust.** Même interface, mêmes adresses d'API, mêmes fichiers dans `data/` : on remplace simplement l'image, sans rien reconfigurer. Les mots de passe, les sessions ouvertes, les comptes invités, les demandes, les listes et les titres suivis sont conservés tels quels. Un seul programme (l'interface est dedans), une image de 24 Mo au lieu de 211 Mo, et environ 2 Mo de mémoire au repos au lieu de 28 Mo. Les tests du serveur sont portés (84, dont l'authentification, les comptes invités, le suivi automatique, les alertes, Plex et Jellyfin simulés).
+- **Correctif : le téléchargement automatique des titres suivis ne marchait plus.** Le suivi cherchait la clé de l'indexeur sous un mauvais nom et répondait « n'est pas configuré » à chaque passage, alors que la recherche manuelle fonctionnait. Les épisodes des séries suivies sont de nouveau récupérés tout seuls.
+
 ## 1.4.0
 
 - **Connexion automatique** : l'écran de connexion propose une case « Connexion automatique », cochée par défaut (30 jours sur l'appareil, comme avant). Décochée, la session s'efface à la fermeture du navigateur (12 h au plus), pratique sur un appareil partagé.

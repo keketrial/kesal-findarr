@@ -112,7 +112,8 @@ The app only contacts: TMDB (your searches and title IDs), and the indexer, Plex
 ## Development
 
 ```bash
-cd backend && npm ci && npm test          # server tests (Node 20)
+cd server && cargo test                   # server tests (Rust)
+cd server && cargo run                    # server on http://localhost:3085 (STATIC_DIR=../frontend/build for the UI)
 cd frontend && npm ci && npm start        # UI in development (proxies to localhost:3085)
 ```
 

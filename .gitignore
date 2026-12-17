@@ -4,3 +4,6 @@ node_modules/
 frontend/build/
 docker-compose.override.yml
 *.log
+server/target/
+server/ui/*
+!server/ui/.gitkeep

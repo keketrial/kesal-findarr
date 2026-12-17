@@ -1,0 +1,588 @@
+//! Mot de passe unique pour l'interface. Trois façons de l'obtenir :
+//!  - APP_PASSWORD (variable d'environnement) ;
+//!  - sinon, au premier lancement, on propose simplement de choisir son mot de passe. Depuis le réseau local (adresse
+//!    privée, sans proxy devant), aucun code n'est demandé. Depuis Internet ou derrière un proxy, un code d'installation
+//!    affiché dans les journaux du conteneur est exigé : le premier venu ne devient pas propriétaire de l'application ;
+//!  - AUTH=off pour désactiver (si un proxy d'authentification est déjà devant l'application).
+//! Comptes « invités », facultatifs : le propriétaire crée un compte par personne (nom d'utilisateur + mot de passe) dans les
+//! réglages. Un invité peut chercher et voir ce qui est déjà sur le serveur de médias ; tout le reste est réservé au propriétaire,
+//! sauf le téléchargement, que le propriétaire accorde compte par compte. Le propriétaire n'a pas de nom : champ laissé vide.
+//!
+//! Le format de /data/auth.json (scrypt, signature HMAC des sessions) est celui de l'ancienne version Node : les mots de passe
+//! et les sessions déjà ouverts restent valables.
+use crate::i18n::{t, tf};
+use crate::store::*;
+use crate::util::*;
+use hmac::{Hmac, Mac};
+use rand::RngCore;
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{LazyLock, Mutex};
+use subtle::ConstantTimeEq;
+
+const SESSION_MS: i64 = 30 * 24 * 3600 * 1000; // « Connexion automatique » cochée : le cookie reste 30 jours sur l'appareil
+const SHORT_MS: i64 = 12 * 3600 * 1000; // décochée : cookie de session (effacé à la fermeture du navigateur) et 12 h au plus côté serveur
+const MAX_FAILS: u32 = 5;
+const LOCK_MS: i64 = 15 * 60 * 1000;
+pub const MIN_LENGTH: usize = 8;
+const NAME_MIN: usize = 2;
+const NAME_MAX: usize = 30;
+const MAX_GUESTS: usize = 50;
+const OWNER_NAME: &str = "admin"; // nom réservé : se connecte comme propriétaire, comme un champ laissé vide
+const OPEN: [&str; 4] = ["/api/auth/status", "/api/auth/setup", "/api/auth/login", "/api/auth/logout"];
+
+type Allow = Vec<(&'static str, Regex)>;
+
+fn allow(list: &[(&'static str, &str)]) -> Allow {
+    list.iter().map(|(m, p)| (*m, Regex::new(p).unwrap())).collect()
+}
+
+// Ce qu'un invité peut appeler. Liste blanche : une route ajoutée plus tard reste fermée aux invités tant qu'on ne l'ouvre pas ici.
+static GUEST_ALWAYS: LazyLock<Allow> = LazyLock::new(|| {
+    allow(&[
+        ("GET", r"^/api/config$"), // version réduite
+        ("GET", r"^/api/tmdb/"),
+        ("POST", r"^/api/media/(presence|batch)$"),
+        ("GET", r"^/api/media/(info|check)$"),
+        ("GET", r"^/api/series/overview$"), // sans interroger l'indexeur si le téléchargement leur est fermé
+        ("POST", r"^/api/requests$"),       // « faire une demande » (validée côté serveur)
+        ("GET", r"^/api/requests/mine$"),   // leurs propres demandes
+        ("GET", r"^/api/mylist$"),
+        ("POST", r"^/api/mylist$"),
+        ("DELETE", r"^/api/mylist/(movie|tv)/[0-9]{1,10}$"), // leur liste « à voir »
+    ])
+});
+static GUEST_DOWNLOAD: LazyLock<Allow> = LazyLock::new(|| allow(&[("GET", r"^/api/search$"), ("POST", r"^/api/download$"), ("GET", r"^/api/qbit/status$")]));
+
+fn allowed(list: &Allow, method: &str, path: &str) -> bool {
+    list.iter().any(|(m, re)| *m == method && re.is_match(path))
+}
+
+/// Adresse du réseau local : boucle locale, réseaux privés (10/8, 172.16/12, 192.168/16), lien local, IPv6 privé.
+pub fn is_private_ip(ip: &str) -> bool {
+    let a = ip.trim_start_matches("::ffff:").trim_start_matches("::FFFF:").to_lowercase();
+    if let Ok(v4) = a.parse::<std::net::Ipv4Addr>() {
+        let o = v4.octets();
+        return o[0] == 127 || o[0] == 10 || (o[0] == 172 && (16..=31).contains(&o[1])) || (o[0] == 192 && o[1] == 168) || (o[0] == 169 && o[1] == 254);
+    }
+    if let Ok(v6) = a.parse::<std::net::Ipv6Addr>() {
+        let seg = v6.segments()[0];
+        return v6.is_loopback() || (seg & 0xfe00) == 0xfc00 || (seg & 0xffc0) == 0xfe80;
+    }
+    false
+}
+
+/// Une requête qui passe par un proxy ou un tunnel (Cloudflare, nginx, Traefik…) peut venir d'Internet même si elle arrive d'une adresse privée.
+pub const PROXY_HEADERS: [&str; 7] = ["x-forwarded-for", "x-forwarded-host", "x-real-ip", "forwarded", "cf-connecting-ip", "cf-ray", "true-client-ip"];
+
+/// Ce que l'on sait d'une requête pour les décisions d'accès.
+#[derive(Clone, Debug, Default)]
+pub struct Ctx {
+    pub ip: String,
+    pub local: bool,
+    pub secure: bool,
+}
+
+fn same(a: &str, b: &str) -> bool {
+    // compare des empreintes : longueur et durée constantes
+    Sha256::digest(a.as_bytes()).ct_eq(&Sha256::digest(b.as_bytes())).into()
+}
+
+fn js_len(s: &str) -> usize {
+    s.encode_utf16().count()
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Guest {
+    pub id: String,
+    pub name: String,
+    pub salt: String,
+    pub hash: String,
+    pub gen: i64,
+    #[serde(default)]
+    pub download: bool,
+    #[serde(default)]
+    pub created: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+struct State {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    salt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hash: Option<String>,
+    #[serde(default)]
+    secret: String,
+    #[serde(default)]
+    guests: Vec<Guest>,
+    #[serde(flatten)]
+    extra: Map<String, Value>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Who {
+    pub admin: bool,
+    pub guest: Option<Guest>,
+}
+
+impl Who {
+    pub fn can_download(&self) -> bool {
+        self.admin || self.guest.as_ref().map(|g| g.download).unwrap_or(false)
+    }
+}
+
+/// Réponse d'une route d'identification.
+pub struct Reply {
+    pub status: u16,
+    pub body: Value,
+    pub cookie: Option<String>,
+}
+
+impl Reply {
+    fn ok(body: Value) -> Self {
+        Reply { status: 200, body, cookie: None }
+    }
+    fn err(status: u16, msg: String) -> Self {
+        Reply { status, body: json!({ "error": msg }), cookie: None }
+    }
+}
+
+pub enum Verdict {
+    Pass(Option<Who>),
+    Deny(Reply),
+}
+
+pub struct Auth {
+    file: PathBuf,
+    env_password: Option<String>,
+    pub disabled: bool,
+    state: Mutex<State>,
+    pub setup_code: String,
+    fails: Mutex<HashMap<String, (u32, i64)>>, // adresse → (essais, bloquée jusqu'à)
+}
+
+fn hash_pw(password: &str, salt: &str) -> String {
+    // scryptSync(password, salt, 64) : le sel est le texte tel quel (pas décodé), paramètres par défaut de Node (N=16384, r=8, p=1).
+    let params = scrypt::Params::new(14, 8, 1, 64).expect("paramètres scrypt");
+    let mut out = [0u8; 64];
+    scrypt::scrypt(password.as_bytes(), salt.as_bytes(), &params, &mut out).expect("scrypt");
+    hex::encode(out)
+}
+
+fn matches_hash(password: &str, salt: &str, hex_hash: &str) -> bool {
+    let got = hash_pw(password, salt);
+    got.as_bytes().ct_eq(hex_hash.to_lowercase().as_bytes()).into()
+}
+
+fn rand_hex(n: usize) -> String {
+    let mut raw = vec![0u8; n];
+    rand::thread_rng().fill_bytes(&mut raw);
+    hex::encode(raw)
+}
+
+fn norm(v: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    v.nfc().collect::<String>().trim().split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn name_key(v: &str) -> String {
+    norm(v).to_lowercase()
+}
+
+fn new_secret(password: &str) -> (String, String) {
+    let salt = rand_hex(16);
+    let hash = hash_pw(password, &salt);
+    (salt, hash)
+}
+
+impl Auth {
+    pub fn new(file: PathBuf, env_password: Option<String>, disabled: bool) -> Self {
+        let mut state: State = read_json(&file).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+        if state.secret.is_empty() {
+            state.secret = rand_hex(32);
+            if !disabled {
+                let _ = write_json(&file, &serde_json::to_value(&state).unwrap(), true); // lecture seule : tant pis
+            }
+        }
+        Auth { file, env_password: env_password.filter(|p| !p.is_empty()), disabled, state: Mutex::new(state), setup_code: rand_hex(4).to_uppercase(), fails: Mutex::new(HashMap::new()) }
+    }
+
+    pub fn is_set_up(&self) -> bool {
+        self.env_password.is_some() || self.state.lock().unwrap().hash.is_some()
+    }
+
+    pub fn fixed_password(&self) -> bool {
+        self.env_password.is_some()
+    }
+
+    pub fn guest_ids(&self) -> Vec<String> {
+        self.state.lock().unwrap().guests.iter().map(|g| g.id.clone()).collect()
+    }
+
+    fn save(&self, st: &State) -> std::io::Result<()> {
+        write_json(&self.file, &serde_json::to_value(st).unwrap(), true)
+    }
+
+    fn password_ok(&self, password: &str) -> bool {
+        if let Some(env) = &self.env_password {
+            return same(password, env);
+        }
+        let (salt, hash) = {
+            let st = self.state.lock().unwrap();
+            (st.salt.clone(), st.hash.clone())
+        };
+        match (salt, hash) {
+            (Some(s), Some(h)) => matches_hash(password, &s, &h),
+            _ => false,
+        }
+    }
+
+    // ---- sessions
+
+    fn sign(&self, payload: &str) -> String {
+        let secret = self.state.lock().unwrap().secret.clone();
+        let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(secret.as_bytes()).expect("clé HMAC");
+        mac.update(payload.as_bytes());
+        hex::encode(mac.finalize().into_bytes())
+    }
+
+    fn mac_ok(&self, payload: &str, mac: &str) -> bool {
+        let good = self.sign(payload);
+        mac.len() == good.len() && bool::from(mac.as_bytes().ct_eq(good.as_bytes()))
+    }
+
+    /// Session propriétaire : « échéance.signature » ; session invité : « échéance.id.version.signature » (la version d'un compte
+    /// change avec son mot de passe, et un compte supprimé n'existe plus : ses sessions tombent).
+    fn token(&self, guest: Option<&Guest>, ms: i64) -> String {
+        let exp = (now_ms() + ms).to_string();
+        match guest {
+            None => format!("{exp}.{}", self.sign(&exp)),
+            Some(g) => {
+                let p = format!("{exp}.{}.{}", g.id, g.gen);
+                format!("{p}.{}", self.sign(&p))
+            }
+        }
+    }
+
+    fn who_of_token(&self, tok: &str) -> Option<Who> {
+        let parts: Vec<&str> = tok.split('.').collect();
+        let exp = js_number(parts[0]);
+        if exp.is_nan() || exp < now_ms() as f64 {
+            return None;
+        }
+        if parts.len() == 2 {
+            return (!parts[1].is_empty() && self.mac_ok(parts[0], parts[1])).then(|| Who { admin: true, guest: None });
+        }
+        if parts.len() == 4 && !parts[3].is_empty() {
+            let g = self.state.lock().unwrap().guests.iter().find(|g| g.id == parts[1]).cloned()?;
+            if g.gen.to_string() != parts[2] {
+                return None;
+            }
+            return self.mac_ok(&parts[..3].join("."), parts[3]).then(|| Who { admin: false, guest: Some(g) });
+        }
+        None
+    }
+
+    /// Cookie « session » de la requête.
+    pub fn who(&self, cookie_header: &str) -> Option<Who> {
+        if self.disabled {
+            return Some(Who { admin: true, guest: None });
+        }
+        if !self.is_set_up() {
+            return None;
+        }
+        let tok = cookie_value(cookie_header)?;
+        self.who_of_token(&tok)
+    }
+
+    fn cookie(&self, ctx: &Ctx, guest: Option<&Guest>, remember: bool) -> String {
+        // remember = false : cookie sans date de fin (le navigateur l'oublie en se fermant) et valable 12 h seulement côté serveur.
+        let age = if remember { format!("; Max-Age={}", SESSION_MS / 1000) } else { String::new() };
+        format!("session={}; HttpOnly; SameSite=Lax; Path=/{age}{}", self.token(guest, if remember { SESSION_MS } else { SHORT_MS }), if ctx.secure { "; Secure" } else { "" })
+    }
+
+    fn locked(&self, ip: &str) -> bool {
+        self.fails.lock().unwrap().get(ip).map(|f| f.1 > now_ms()).unwrap_or(false)
+    }
+
+    fn failed(&self, ip: &str) {
+        let mut fails = self.fails.lock().unwrap();
+        let f = fails.entry(ip.to_string()).or_insert((0, 0));
+        f.0 += 1;
+        if f.0 >= MAX_FAILS {
+            f.1 = now_ms() + LOCK_MS;
+            f.0 = 0;
+        }
+    }
+
+    fn too_many() -> Reply {
+        Reply::err(429, t("Trop d'essais : réessayez dans 15 minutes."))
+    }
+
+    fn denied(msg: String) -> Reply {
+        Reply { status: 403, body: json!({ "error": msg, "access": true }), cookie: None }
+    }
+
+    /// Bloque tout /api sauf l'identification elle-même ; un invité n'accède qu'à la liste blanche ci-dessus.
+    pub fn guard(&self, method: &str, path: &str, cookie_header: &str) -> Verdict {
+        if self.disabled {
+            return Verdict::Pass(Some(Who { admin: true, guest: None }));
+        }
+        if OPEN.contains(&path) || !path.starts_with("/api/") {
+            return Verdict::Pass(None);
+        }
+        let Some(w) = self.who(cookie_header) else {
+            return Verdict::Deny(Reply { status: 401, body: json!({ "error": t("Connexion requise"), "setup": !self.is_set_up() }), cookie: None });
+        };
+        if w.admin || allowed(&GUEST_ALWAYS, method, path) {
+            return Verdict::Pass(Some(w));
+        }
+        if allowed(&GUEST_DOWNLOAD, method, path) {
+            return if w.can_download() { Verdict::Pass(Some(w)) } else { Verdict::Deny(Self::denied(t("Le téléchargement n'est pas autorisé pour ce compte."))) };
+        }
+        Verdict::Deny(Self::denied(t("Réservé au propriétaire de l'application.")))
+    }
+
+    // ---- routes publiques
+
+    pub fn status(&self, w: &Option<Who>, ctx: &Ctx) -> Value {
+        json!({
+            "disabled": self.disabled, "setup": !self.disabled && !self.is_set_up(), "needCode": !ctx.local,
+            "authed": w.is_some(), "role": w.as_ref().map(|w| if w.admin { "admin" } else { "guest" }),
+            "user": w.as_ref().and_then(|w| w.guest.as_ref()).map(|g| g.name.clone()),
+            "canDownload": w.as_ref().map(|w| w.can_download()).unwrap_or(false),
+            "guests": !self.state.lock().unwrap().guests.is_empty(), "fixedPassword": self.env_password.is_some()
+        })
+    }
+
+    pub fn setup(&self, body: &Value, ctx: &Ctx) -> Reply {
+        if self.disabled || self.is_set_up() {
+            return Reply::err(409, t("Le mot de passe est déjà défini."));
+        }
+        if self.locked(&ctx.ip) {
+            return Self::too_many();
+        }
+        let code = body["code"].as_str().unwrap_or("").trim().to_uppercase();
+        if !ctx.local && !same(&code, &self.setup_code) {
+            self.failed(&ctx.ip);
+            return Reply::err(403, t("Code d'installation incorrect (voir les journaux du conteneur)."));
+        }
+        let Some(password) = body["password"].as_str().filter(|p| js_len(p) >= MIN_LENGTH) else {
+            return Reply::err(400, tf("Mot de passe trop court ({n} caractères minimum).", &[("n", &MIN_LENGTH)]));
+        };
+        let (salt, hash) = new_secret(password);
+        {
+            let mut st = self.state.lock().unwrap();
+            st.salt = Some(salt);
+            st.hash = Some(hash);
+            st.secret = rand_hex(32);
+            if let Err(e) = self.save(&st) {
+                return Reply::err(500, tf("Écriture impossible : {msg}", &[("msg", &e)]));
+            }
+        }
+        Reply { status: 200, body: json!({ "ok": true }), cookie: Some(self.cookie(ctx, None, true)) }
+    }
+
+    /// Sans nom (ou « admin ») : propriétaire. Avec un nom : le compte invité de ce nom.
+    pub fn login(&self, body: &Value, ctx: &Ctx) -> Reply {
+        if self.disabled {
+            return Reply::ok(json!({ "ok": true }));
+        }
+        if !self.is_set_up() {
+            return Reply::err(409, t("Aucun mot de passe défini."));
+        }
+        if self.locked(&ctx.ip) {
+            return Self::too_many();
+        }
+        let name = body["user"].as_str().map(norm).unwrap_or_default();
+        let remember = body.get("remember").and_then(|v| v.as_bool()) != Some(false); // « Connexion automatique » : activée sauf demande contraire
+        let mut ok = false;
+        let mut guest: Option<Guest> = None;
+        if let Some(password) = body["password"].as_str() {
+            if name.is_empty() || name_key(&name) == OWNER_NAME {
+                ok = self.password_ok(password);
+            } else {
+                guest = self.find_guest(&name);
+                ok = match &guest {
+                    Some(g) => matches_hash(password, &g.salt, &g.hash),
+                    // nom inconnu : on calcule quand même un hachage, pour ne pas révéler quels noms existent par le temps de réponse
+                    None => {
+                        let _ = hash_pw(password, "0123456789abcdef0123456789abcdef");
+                        false
+                    }
+                };
+            }
+        }
+        if !ok {
+            self.failed(&ctx.ip);
+            return Reply::err(401, if name.is_empty() { t("Mot de passe incorrect.") } else { t("Identifiant ou mot de passe incorrect.") });
+        }
+        self.fails.lock().unwrap().remove(&ctx.ip);
+        Reply { status: 200, body: json!({ "ok": true, "role": if guest.is_some() { "guest" } else { "admin" } }), cookie: Some(self.cookie(ctx, guest.as_ref(), remember)) }
+    }
+
+    pub fn logout(&self) -> Reply {
+        Reply { status: 200, body: json!({ "ok": true }), cookie: Some("session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0".to_string()) }
+    }
+
+    fn find_guest(&self, name: &str) -> Option<Guest> {
+        let key = name_key(name);
+        self.state.lock().unwrap().guests.iter().find(|g| name_key(&g.name) == key).cloned()
+    }
+
+    // ---- routes réservées au propriétaire (le contrôle d'accès est fait par `guard`)
+
+    pub fn change_password(&self, body: &Value, ctx: &Ctx) -> Reply {
+        if self.env_password.is_some() {
+            return Reply::err(400, t("Le mot de passe est fixé par APP_PASSWORD."));
+        }
+        if self.locked(&ctx.ip) {
+            return Self::too_many();
+        }
+        let current = body["current"].as_str();
+        if current.map(|c| !self.password_ok(c)).unwrap_or(true) {
+            self.failed(&ctx.ip);
+            return Reply::err(403, t("Mot de passe actuel incorrect."));
+        }
+        let Some(password) = body["password"].as_str().filter(|p| js_len(p) >= MIN_LENGTH) else {
+            return Reply::err(400, tf("Mot de passe trop court ({n} caractères minimum).", &[("n", &MIN_LENGTH)]));
+        };
+        if self.any_guest_has(password) {
+            return Reply::err(400, t("Ce mot de passe est déjà celui d'un invité : choisissez-en un autre."));
+        }
+        let (salt, hash) = new_secret(password);
+        {
+            let mut st = self.state.lock().unwrap();
+            st.salt = Some(salt);
+            st.hash = Some(hash);
+            st.secret = rand_hex(32); // déconnecte les autres appareils (invités compris)
+            if let Err(e) = self.save(&st) {
+                return Reply::err(500, tf("Écriture impossible : {msg}", &[("msg", &e)]));
+            }
+        }
+        Reply { status: 200, body: json!({ "ok": true }), cookie: Some(self.cookie(ctx, None, true)) }
+    }
+
+    fn any_guest_has(&self, password: &str) -> bool {
+        let guests = self.state.lock().unwrap().guests.clone();
+        guests.iter().any(|g| matches_hash(password, &g.salt, &g.hash))
+    }
+
+    fn guest_list(guests: &[Guest]) -> Value {
+        Value::Array(guests.iter().map(|g| json!({ "id": g.id, "name": g.name, "download": g.download, "created": g.created })).collect())
+    }
+
+    pub fn guests(&self) -> Reply {
+        Reply::ok(json!({ "guests": Self::guest_list(&self.state.lock().unwrap().guests) }))
+    }
+
+    fn check_password(&self, password: Option<&Value>) -> Result<String, Reply> {
+        let Some(p) = password.and_then(|p| p.as_str()).filter(|p| js_len(p) >= MIN_LENGTH) else {
+            return Err(Reply::err(400, tf("Mot de passe trop court ({n} caractères minimum).", &[("n", &MIN_LENGTH)])));
+        };
+        if self.password_ok(p) {
+            return Err(Reply::err(400, t("Le mot de passe d'un invité doit être différent du vôtre.")));
+        }
+        Ok(p.to_string())
+    }
+
+    /// Enregistre ; en cas d'échec, remet la liste des invités comme elle était.
+    fn persist(&self, st: &mut State, before: Vec<Guest>) -> Result<(), Reply> {
+        match self.save(st) {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                st.guests = before;
+                Err(Reply::err(500, tf("Écriture impossible : {msg}", &[("msg", &e)])))
+            }
+        }
+    }
+
+    pub fn guest_add(&self, body: &Value) -> Reply {
+        if self.disabled {
+            return Reply::err(400, t("Sans mot de passe (AUTH=off), il n'y a pas d'invités."));
+        }
+        let name = body["name"].as_str().map(norm).unwrap_or_default();
+        if js_len(&name) < NAME_MIN || js_len(&name) > NAME_MAX {
+            return Reply::err(400, tf("Le nom doit faire entre {min} et {max} caractères.", &[("min", &NAME_MIN), ("max", &NAME_MAX)]));
+        }
+        if name_key(&name) == OWNER_NAME || self.find_guest(&name).is_some() {
+            return Reply::err(400, t("Ce nom est déjà pris."));
+        }
+        if self.state.lock().unwrap().guests.len() >= MAX_GUESTS {
+            return Reply::err(400, tf("Trop d'invités ({n} maximum).", &[("n", &MAX_GUESTS)]));
+        }
+        let password = match self.check_password(body.get("password")) {
+            Ok(p) => p,
+            Err(r) => return r,
+        };
+        let (salt, hash) = new_secret(&password);
+        let mut st = self.state.lock().unwrap();
+        let before = st.guests.clone();
+        st.guests.push(Guest { id: rand_hex(6), name, salt, hash, gen: 1, download: body.get("download").and_then(|d| d.as_bool()) == Some(true), created: iso_now()[..10].to_string() });
+        match self.persist(&mut st, before) {
+            Ok(()) => Reply::ok(json!({ "ok": true, "guests": Self::guest_list(&st.guests) })),
+            Err(r) => r,
+        }
+    }
+
+    /// Droit de télécharger et/ou nouveau mot de passe (qui déconnecte cet invité).
+    pub fn guest_patch(&self, id: &str, body: &Value) -> Reply {
+        if !self.state.lock().unwrap().guests.iter().any(|g| g.id == id) {
+            return Reply::err(404, t("Introuvable"));
+        }
+        let new_pw = match body.get("password") {
+            Some(p) => match self.check_password(Some(p)) {
+                Ok(p) => Some(new_secret(&p)),
+                Err(r) => return r,
+            },
+            None => None,
+        };
+        let mut st = self.state.lock().unwrap();
+        let before = st.guests.clone();
+        let Some(g) = st.guests.iter_mut().find(|g| g.id == id) else { return Reply::err(404, t("Introuvable")) };
+        if let Some(d) = body.get("download").and_then(|d| d.as_bool()) {
+            g.download = d;
+        }
+        if let Some((salt, hash)) = new_pw {
+            g.salt = salt;
+            g.hash = hash;
+            g.gen += 1;
+        }
+        match self.persist(&mut st, before) {
+            Ok(()) => Reply::ok(json!({ "ok": true, "guests": Self::guest_list(&st.guests) })),
+            Err(r) => r,
+        }
+    }
+
+    /// (réponse, vrai si l'invité a bien été supprimé)
+    pub fn guest_delete(&self, id: &str) -> (Reply, bool) {
+        let mut st = self.state.lock().unwrap();
+        if !st.guests.iter().any(|g| g.id == id) {
+            return (Reply::err(404, t("Introuvable")), false);
+        }
+        let before = st.guests.clone();
+        st.guests.retain(|g| g.id != id);
+        match self.persist(&mut st, before) {
+            Ok(()) => (Reply::ok(json!({ "ok": true, "guests": Self::guest_list(&st.guests) })), true),
+            Err(r) => (r, false),
+        }
+    }
+}
+
+/// Valeur du cookie « session » (décodée), s'il y en a un.
+pub fn cookie_value(header: &str) -> Option<String> {
+    for part in header.split(';') {
+        let part = part.trim_start();
+        if let Some(v) = part.strip_prefix("session=") {
+            if v.is_empty() {
+                return None;
+            }
+            return percent_encoding::percent_decode_str(v).decode_utf8().ok().map(|s| s.into_owned());
+        }
+    }
+    None
+}

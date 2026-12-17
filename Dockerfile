@@ -1,4 +1,4 @@
-# Interface (React) puis serveur (Node) : une seule image, un seul port.
+# Interface (React), puis serveur (Rust, binaire statique avec l'interface dedans) : une seule image minuscule, un seul port.
 FROM node:20-alpine AS ui
 WORKDIR /ui
 COPY frontend/package*.json ./
@@ -6,14 +6,24 @@ RUN npm ci
 COPY frontend/ ./
 RUN npm run build
 
-FROM node:20-alpine
-WORKDIR /app
-COPY backend/package*.json ./
-RUN npm ci --omit=dev
-COPY backend/ ./
-COPY --from=ui /ui/build ./public
-ENV NODE_ENV=production PORT=3085
+FROM rust:1-alpine AS build
+RUN apk add --no-cache musl-dev
+WORKDIR /src
+COPY server/Cargo.toml server/Cargo.lock ./
+# Dépendances d'abord : elles ne sont recompilées que si Cargo.toml change.
+RUN mkdir -p src ui && echo "fn main() {}" > src/main.rs && touch src/lib.rs ui/.gitkeep \
+ && cargo build --release --locked && rm -rf src ui
+COPY server/src ./src
+COPY server/locales ./locales
+COPY --from=ui /ui/build ./ui
+RUN touch src/main.rs src/lib.rs && cargo build --release --locked
+
+FROM alpine:3.20
+RUN apk add --no-cache tini
+COPY --from=build /src/target/release/kesal-findarr /usr/local/bin/kesal-findarr
+ENV PORT=3085
 EXPOSE 3085
 VOLUME /data
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD wget -qO- http://127.0.0.1:3085/api/auth/status >/dev/null || exit 1
-CMD ["node", "server.js"]
+ENTRYPOINT ["/sbin/tini", "--"]
+CMD ["kesal-findarr"]

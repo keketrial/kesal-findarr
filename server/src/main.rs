@@ -1,0 +1,25 @@
+use kesal_findarr::i18n::tf;
+use std::net::SocketAddr;
+
+#[tokio::main]
+async fn main() {
+    dotenvy::dotenv().ok();
+    let state = kesal_findarr::from_env();
+    state.watcher().start();
+    let app = kesal_findarr::routes::router(state.clone()).into_make_service_with_connect_info::<SocketAddr>();
+    let port: u16 = std::env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(3085);
+    let listener = match tokio::net::TcpListener::bind(SocketAddr::from(([0u16; 8], port))).await {
+        Ok(l) => l,
+        Err(_) => tokio::net::TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], port))).await.expect("port indisponible"),
+    };
+    println!("{}", tf("Démarré sur le port {port}", &[("port", &port)]));
+    if state.auth.disabled {
+        println!("{}", tf("⚠️  AUTH=off : l'interface n'est protégée par aucun mot de passe.", &[]));
+    } else if !state.auth.is_set_up() {
+        println!("{}", tf("🔐 Premier lancement : ouvrez l'interface pour choisir votre mot de passe. Depuis un autre réseau que le vôtre (Internet, proxy), saisissez ce code d'installation : {code}", &[("code", &state.auth.setup_code)]));
+    }
+    let shutdown = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    axum::serve(listener, app).with_graceful_shutdown(shutdown).await.expect("serveur");
+}

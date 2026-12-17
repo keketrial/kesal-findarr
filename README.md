@@ -112,7 +112,8 @@ L'application contacte seulement : TMDB (vos recherches et les identifiants des 
 ## Développement
 
 ```bash
-cd backend && npm ci && npm test          # tests du serveur (Node 20)
+cd server && cargo test                   # tests du serveur (Rust)
+cd server && cargo run                    # serveur sur http://localhost:3085 (STATIC_DIR=../frontend/build pour l'interface)
 cd frontend && npm ci && npm start        # interface en développement (proxy vers localhost:3085)
 ```
 

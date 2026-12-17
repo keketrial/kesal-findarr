@@ -1,0 +1,113 @@
+//! Lecture du nom d'une release (qualité, codec, langue) et choix de la meilleure.
+use crate::torznab::Release;
+use regex::Regex;
+use std::sync::LazyLock;
+
+macro_rules! re {
+    ($name:ident, $pat:expr) => {
+        pub static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($pat).unwrap());
+    };
+}
+
+re!(RE_1080, r"1080p");
+re!(RE_4K, r"2160p|\b4k\b|\buhd\b");
+re!(RE_AV1, r"\bav1\b");
+re!(RE_H265, r"h\.?265|hevc|x265");
+re!(RE_H264, r"h\.?264|\bavc\b|x264");
+re!(RE_MULTI, r"\bmulti\b");
+re!(RE_VOSTFR, r"vostfr");
+re!(RE_VF, r"truefrench|\bvff\b|\bvfi\b|\bvfq\b|\bfrench\b");
+
+pub static RE_S_E: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)s[0-9]+e[0-9]+").unwrap());
+pub static RE_S_E_RANGE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)s[0-9]+e[0-9]+[-_.]?(?:e|-)[0-9]+").unwrap());
+pub static RE_S_E_NUM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)s[0-9]+e([0-9]+)").unwrap());
+pub static RE_RANGE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)s[0-9]+e([0-9]+)[-_.]?(?:e|-)([0-9]+)").unwrap());
+pub static RE_SPAN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bS([0-9]{1,2})\s?[-–_.]\s?S([0-9]{1,2})\b").unwrap());
+pub static RE_EP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bS([0-9]{1,2})E([0-9]{1,3})").unwrap());
+pub static RE_SEASON_ONLY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bS([0-9]{1,2})(?:[^0-9]|$)").unwrap());
+pub static RE_VOSTFR_I: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)vostfr").unwrap());
+
+pub fn has(name: &str, re: &Regex) -> bool {
+    re.is_match(&name.to_lowercase())
+}
+
+pub fn codec_rank(name: &str) -> i32 {
+    if has(name, &RE_AV1) {
+        3
+    } else if has(name, &RE_H265) {
+        2
+    } else if has(name, &RE_H264) {
+        1
+    } else {
+        0
+    }
+}
+
+pub fn detect_quality(name: &str) -> &'static str {
+    if has(name, &RE_1080) {
+        "1080p"
+    } else if has(name, &RE_4K) {
+        "4K"
+    } else {
+        "SD/720p"
+    }
+}
+
+pub fn detect_codec(name: &str) -> &'static str {
+    match codec_rank(name) {
+        3 => "AV1",
+        2 => "H265",
+        1 => "H264",
+        _ => "?",
+    }
+}
+
+pub fn detect_lang(name: &str) -> &'static str {
+    if has(name, &RE_MULTI) {
+        "MULTI"
+    } else if has(name, &RE_VOSTFR) {
+        "VOSTFR"
+    } else if has(name, &RE_VF) {
+        "VF"
+    } else {
+        ""
+    }
+}
+
+pub fn resolution_score(name: &str) -> i32 {
+    if has(name, &RE_1080) {
+        2
+    } else if has(name, &RE_4K) {
+        1
+    } else {
+        0
+    }
+}
+
+pub fn format_duration(seconds: f64) -> String {
+    let total_min = ((seconds / 60.0).round() as i64).max(1);
+    let (h, m) = (total_min / 60, total_min % 60);
+    if h > 0 {
+        format!("{h}h {m}min")
+    } else {
+        format!("{m}min")
+    }
+}
+
+/// Meilleure release selon vos règles : 1080p (sinon 4K), puis AV1 > H265 > H264, puis sources.
+pub fn best_of(list: &[Release]) -> Option<Release> {
+    let mut r: Vec<&Release> = list.iter().collect();
+    if r.iter().any(|x| has(&x.name, &RE_1080)) {
+        r.retain(|x| has(&x.name, &RE_1080));
+    } else if r.iter().any(|x| has(&x.name, &RE_4K)) {
+        r.retain(|x| has(&x.name, &RE_4K));
+    }
+    r.sort_by(|a, b| codec_rank(&b.name).cmp(&codec_rank(&a.name)).then_with(|| b.seeders.partial_cmp(&a.seeders).unwrap_or(std::cmp::Ordering::Equal)));
+    r.first().map(|x| (*x).clone())
+}
+
+/// Parmi des candidats : une version non sous-titrée seule (VOSTFR) si une autre existe.
+pub fn pick(list: &[Release]) -> Option<Release> {
+    let not_sub: Vec<Release> = list.iter().filter(|r| !RE_VOSTFR_I.is_match(&r.name)).cloned().collect();
+    best_of(if not_sub.is_empty() { list } else { &not_sub })
+}
