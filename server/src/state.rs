@@ -9,6 +9,7 @@ use crate::matching::Query;
 use crate::mylist::MyList;
 use crate::plex::{Plex, SeasonsOnServer};
 use crate::qbit::{Added, Qbit};
+use crate::release;
 use crate::requests::Requests;
 use crate::store::*;
 use crate::tmdb::{Tmdb, TvDetails};
@@ -72,6 +73,9 @@ pub fn config_from_env() -> Value {
     );
     if let Some(m) = env("MEDIA_SERVER") {
         cfg.insert("mediaServer".into(), json!(m)); // 'plex' | 'jellyfin' ; vide = celui qui est renseigné
+    }
+    if let Some(l) = env("RELEASE_LANG") {
+        cfg.insert("releaseLang".into(), json!(l)); // 'fr' (défaut) | 'vostfr' | 'any'
     }
     if let Some(u) = env("PUBLIC_URL") {
         cfg.insert("publicUrl".into(), json!(u)); // adresse à donner aux invités (message d'invitation)
@@ -196,6 +200,7 @@ impl AppState {
         i18n::set_srv(match self.active_server() { Some("jellyfin") => "Jellyfin", _ => "Plex" });
         let lang = i18n::get_lang();
         let (_, language, region) = TMDB_BY_LANG.iter().find(|(l, _, _)| *l == lang).copied().unwrap_or(TMDB_BY_LANG[1]);
+        release::set_lang_pref(&self.c("releaseLang"));
         let name = self.c("indexer.name");
         self.torznab.configure(&if name.is_empty() { t("Indexeur") } else { name });
         let (tl, tr) = (self.c("tmdb.language"), self.c("tmdb.region"));

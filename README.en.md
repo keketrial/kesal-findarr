@@ -75,6 +75,7 @@ Everything is in ⚙️ Settings; environment variables are only starting values
 | `DOWNLOAD_SPEED_MBPS`, `PROCESSING_TIME_SECONDS` | For the estimated time |
 | `TRUST_PROXY` | `1` behind a reverse proxy |
 | `PUBLIC_URL` | Public address written in the guests' invitation message |
+| `RELEASE_LANG` | `fr` (default: French first, VOSTFR last), `vostfr` or `any` (codec and seeders only); also in ⚙️ Settings |
 | `AUTH=off` | Disables the password (only if an authenticating proxy is in front) |
 
 Plex, Jellyfin or qBittorrent on the Docker host: use `http://host.docker.internal:PORT`. A `docker-compose.override.yml` file (git-ignored) lets you add your Docker networks or a DNS.

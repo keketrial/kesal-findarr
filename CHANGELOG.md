@@ -3,6 +3,7 @@
 ## 2.0.1
 
 - **Le français passe avant le VOSTFR dans les versions proposées.** Avant, « ★ MEILLEURE VERSION » ne regardait que le codec (AV1 > H265 > H264) : un film en VOSTFR H265 était proposé avant sa version française en H264. Désormais, à résolution égale, l'ordre est : version en français (MULTI, VF, FRENCH…), puis sans mention de langue, puis VOSTFR seul ; le codec et les sources ne départagent qu'ensuite. La version VOSTFR reste dans la liste, et reste choisie s'il n'y en a pas d'autre. Même règle pour le téléchargement automatique des titres suivis.
+- **Nouveau réglage « Langue préférée des versions »** (⚙️ Réglages → Versions proposées, ou `RELEASE_LANG`) : « Français d'abord » (par défaut), « VOSTFR d'abord » (VOSTFR et MULTI avant les versions sans mention, puis le français seul) ou « Peu importe » (seuls le codec et les sources comptent, comme avant la 2.0.1).
 
 ## 2.0.0
 

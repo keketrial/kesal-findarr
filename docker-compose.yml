@@ -26,6 +26,7 @@ services:
       - APP_PASSWORD=${APP_PASSWORD:-}
       - TRUST_PROXY=${TRUST_PROXY:-}
       - PUBLIC_URL=${PUBLIC_URL:-}
+      - RELEASE_LANG=${RELEASE_LANG:-}
     volumes:
       - ./data:/data
     # Plex, Jellyfin ou qBittorrent installés sur la machine hôte : http://host.docker.internal:PORT

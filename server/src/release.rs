@@ -1,6 +1,7 @@
 //! Lecture du nom d'une release (qualité, codec, langue) et choix de la meilleure.
 use crate::torznab::Release;
 use regex::Regex;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::LazyLock;
 
 macro_rules! re {
@@ -74,13 +75,39 @@ pub fn detect_lang(name: &str) -> &'static str {
     }
 }
 
-/// Langue d'abord : une version en français (MULTI, VF…) passe avant une version sans mention,
-/// elle-même avant une version sous-titrée seule (VOSTFR), quel que soit le codec.
+/// Langue préférée des versions : 0 = français d'abord (par défaut), 1 = VOSTFR d'abord, 2 = peu importe.
+static LANG_PREF: AtomicU8 = AtomicU8::new(0);
+
+/// Règle depuis le réglage `releaseLang` : « fr » (ou vide), « vostfr » ou « any ».
+pub fn set_lang_pref(v: &str) {
+    LANG_PREF.store(
+        match v.trim().to_lowercase().as_str() {
+            "vostfr" => 1,
+            "any" => 2,
+            _ => 0,
+        },
+        Ordering::Relaxed,
+    );
+}
+
+/// Rang de la langue d'une release (0 = à proposer en premier), selon la préférence.
+/// Français d'abord : MULTI/VF, puis sans mention, puis VOSTFR seul.
+/// VOSTFR d'abord : VOSTFR et MULTI (qui garde la VO), puis sans mention, puis VF seul.
+/// Peu importe : toutes égales, seuls le codec et les sources comptent.
 pub fn lang_rank(name: &str) -> i32 {
-    match detect_lang(name) {
-        "MULTI" | "VF" => 0,
-        "VOSTFR" => 2,
-        _ => 1,
+    let lang = detect_lang(name);
+    match LANG_PREF.load(Ordering::Relaxed) {
+        2 => 0,
+        1 => match lang {
+            "VOSTFR" | "MULTI" => 0,
+            "VF" => 2,
+            _ => 1,
+        },
+        _ => match lang {
+            "MULTI" | "VF" => 0,
+            "VOSTFR" => 2,
+            _ => 1,
+        },
     }
 }
 
@@ -117,8 +144,11 @@ pub fn best_of(list: &[Release]) -> Option<Release> {
     r.first().map(|x| (*x).clone())
 }
 
-/// Parmi des candidats : une version non sous-titrée seule (VOSTFR) si une autre existe.
+/// Parmi des candidats : avec « français d'abord », jamais un VOSTFR seul si une autre version existe.
 pub fn pick(list: &[Release]) -> Option<Release> {
+    if LANG_PREF.load(Ordering::Relaxed) != 0 {
+        return best_of(list); // best_of classe déjà par langue
+    }
     let not_sub: Vec<Release> = list.iter().filter(|r| !RE_VOSTFR_I.is_match(&r.name)).cloned().collect();
     best_of(if not_sub.is_empty() { list } else { &not_sub })
 }

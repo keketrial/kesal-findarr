@@ -319,5 +319,11 @@
  "👤 Acteurs et réalisateurs": "👤 Actores y directores",
  "Connexion automatique": "Mantener la sesión iniciada",
  "Vous restez connecté 30 jours sur cet appareil.": "Te mantendrás conectado 30 días en este dispositivo.",
- "Vous serez déconnecté en fermant le navigateur.": "Se cerrará tu sesión al cerrar el navegador."
+ "Vous serez déconnecté en fermant le navigateur.": "Se cerrará tu sesión al cerrar el navegador.",
+ "Versions proposées": "Versiones propuestas",
+ "Détermine quelle version passe en premier (★ MEILLEURE VERSION) et laquelle est téléchargée automatiquement pour les titres suivis. Les autres restent dans la liste.": "Decide qué versión va primero (★ MEJOR VERSIÓN) y cuál se descarga automáticamente para los títulos seguidos. Las demás siguen en la lista.",
+ "Langue préférée des versions": "Idioma preferido de las versiones",
+ "Français d'abord (VF, MULTI), puis VOSTFR": "Francés primero (VF, MULTI), luego VOSTFR",
+ "VOSTFR d'abord (sous-titres), puis français": "VOSTFR primero (subtítulos), luego francés",
+ "Peu importe : le codec et les sources décident": "Da igual: deciden el códec y las fuentes"
 }

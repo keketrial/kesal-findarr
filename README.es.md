@@ -75,6 +75,7 @@ Todo está en ⚙️ Ajustes; las variables de entorno solo dan valores iniciale
 | `DOWNLOAD_SPEED_MBPS`, `PROCESSING_TIME_SECONDS` | Para el tiempo estimado |
 | `TRUST_PROXY` | `1` detrás de un proxy inverso |
 | `PUBLIC_URL` | Dirección pública que se escribe en el mensaje de invitación de los invitados |
+| `RELEASE_LANG` | `fr` (por defecto: francés primero, VOSTFR al final), `vostfr` o `any` (solo códec y fuentes); también en ⚙️ Ajustes |
 | `AUTH=off` | Desactiva la contraseña (solo si delante hay un proxy que autentica) |
 
 Si Plex, Jellyfin o qBittorrent están en la máquina anfitriona: usa `http://host.docker.internal:PUERTO`. Un archivo `docker-compose.override.yml` (ignorado por git) permite añadir tus redes Docker o un DNS.

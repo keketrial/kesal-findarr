@@ -11,7 +11,7 @@ import { t, LANGS, getLang, setLang, setVars, date } from './i18n';
 import './App.css';
 
 const SERVER_NAMES = { plex: 'Plex', jellyfin: 'Jellyfin' };
-const EMPTY = { tmdbKey: '', indexerName: '', indexerUrl: '', indexerKey: '', tmdbLanguage: '', tmdbRegion: '', qbitUrl: '', qbitUser: '', qbitPass: '', qbitSavepath: '', qbitCategory: '', plexUrl: '', plexToken: '', jellyfinUrl: '', jellyfinKey: '', mediaServer: 'plex', speed: '', processingTime: '', publicUrl: '', gName: '', gPw: '', gDl: false };
+const EMPTY = { tmdbKey: '', indexerName: '', indexerUrl: '', indexerKey: '', tmdbLanguage: '', tmdbRegion: '', qbitUrl: '', qbitUser: '', qbitPass: '', qbitSavepath: '', qbitCategory: '', plexUrl: '', plexToken: '', jellyfinUrl: '', jellyfinKey: '', mediaServer: 'plex', speed: '', processingTime: '', releaseLang: 'fr', publicUrl: '', gName: '', gPw: '', gDl: false };
 
 function Field({ label, value, onChange, type = 'text', placeholder }) {
   return (
@@ -374,7 +374,7 @@ function App() {
         ...f, publicUrl: data.publicUrl || '', indexerName: data.indexerName, indexerUrl: data.indexerUrl, tmdbLanguage: data.tmdbLanguage, tmdbRegion: data.tmdbRegion, qbitUrl: data.qbitUrl, qbitUser: data.qbitUser,
         qbitSavepath: data.qbitSavepath, qbitCategory: data.qbitCategory, plexUrl: data.plexUrl, jellyfinUrl: data.jellyfinUrl,
         mediaServer: data.mediaServer || data.server || 'plex',
-        speed: String(data.speed ?? ''), processingTime: String(data.processingTime ?? '')
+        speed: String(data.speed ?? ''), processingTime: String(data.processingTime ?? ''), releaseLang: data.releaseLang || 'fr'
       }));
       if (data.lang !== getLang()) axios.post('/api/lang', { lang: getLang() }).catch(() => {});
       return data;
@@ -425,6 +425,7 @@ function App() {
         indexer: { name: form.indexerName, url: form.indexerUrl, key: form.indexerKey },
         qbittorrent: { url: form.qbitUrl, user: form.qbitUser, pass: form.qbitPass, savepath: form.qbitSavepath, category: form.qbitCategory },
         mediaServer: form.mediaServer,
+        releaseLang: form.releaseLang,
         publicUrl: form.publicUrl.trim(),
         plex: { url: form.plexUrl, token: form.plexToken },
         jellyfin: { url: form.jellyfinUrl, key: form.jellyfinKey },
@@ -869,6 +870,16 @@ function App() {
               <Field label={t('URL Plex')} value={form.plexUrl} onChange={set('plexUrl')} placeholder="http://host.docker.internal:32400" />
               <Field label={t('Token Plex') + (status?.plexTokenSet ? t(' (déjà enregistré)') : '')} type="password" value={form.plexToken} onChange={set('plexToken')} placeholder={status?.plexTokenSet ? t('•••••• (laisser vide pour garder)') : ''} />
             </>}
+          </Group>
+          <Group title={t('Versions proposées')} hint={t('Détermine quelle version passe en premier (★ MEILLEURE VERSION) et laquelle est téléchargée automatiquement pour les titres suivis. Les autres restent dans la liste.')}>
+            <div>
+              <label htmlFor="release-lang">{t('Langue préférée des versions')}</label>
+              <select id="release-lang" value={form.releaseLang} onChange={e => set('releaseLang')(e.target.value)}>
+                <option value="fr">{t('Français d\'abord (VF, MULTI), puis VOSTFR')}</option>
+                <option value="vostfr">{t('VOSTFR d\'abord (sous-titres), puis français')}</option>
+                <option value="any">{t('Peu importe : le codec et les sources décident')}</option>
+              </select>
+            </div>
           </Group>
           <Group title={t('Estimation du délai')} hint={t('Servent uniquement à afficher « dispo dans ~X ».')}>
             <Field label={t('Vitesse de connexion (Mbps)')} type="number" value={form.speed} onChange={set('speed')} />

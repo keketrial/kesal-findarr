@@ -309,6 +309,7 @@ async fn get_config(State(st): S, Extension(me): Me) -> Response {
     }
     let set = |p: &str| !st.c(p).is_empty();
     let category = { let c = st.c("qbittorrent.category"); if c.is_empty() { "arr".to_string() } else { c } };
+    let release_lang = { let l = st.c("releaseLang").to_lowercase(); if l == "vostfr" || l == "any" { l } else { "fr".to_string() } };
     let (speed, processing) = {
         let cfg = st.config.read().unwrap();
         (cfg.get("downloadSpeedMbps").cloned().unwrap_or(Value::Null), cfg.get("processingTimeSeconds").cloned().unwrap_or(Value::Null))
@@ -321,6 +322,7 @@ async fn get_config(State(st): S, Extension(me): Me) -> Response {
         "qbitPassSet": set("qbittorrent.pass"), "qbitSavepath": st.c("qbittorrent.savepath"), "qbitCategory": category,
         "plexUrl": st.c("plex.url"), "plexTokenSet": set("plex.token"),
         "jellyfinUrl": st.c("jellyfin.url"), "jellyfinKeySet": set("jellyfin.key"), "mediaServer": st.c("mediaServer"), "server": st.active_server(),
+        "releaseLang": release_lang,
         "tmdbKeySet": set("tmdb.key"), "lang": i18n::get_lang(),
         "speed": speed, "processingTime": processing
     }))

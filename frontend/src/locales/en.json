@@ -319,5 +319,11 @@
  "👤 Acteurs et réalisateurs": "👤 Actors and directors",
  "Connexion automatique": "Stay signed in",
  "Vous restez connecté 30 jours sur cet appareil.": "You stay signed in for 30 days on this device.",
- "Vous serez déconnecté en fermant le navigateur.": "You will be signed out when you close the browser."
+ "Vous serez déconnecté en fermant le navigateur.": "You will be signed out when you close the browser.",
+ "Versions proposées": "Suggested versions",
+ "Détermine quelle version passe en premier (★ MEILLEURE VERSION) et laquelle est téléchargée automatiquement pour les titres suivis. Les autres restent dans la liste.": "Decides which version comes first (★ BEST VERSION) and which one is downloaded automatically for followed titles. The others stay in the list.",
+ "Langue préférée des versions": "Preferred language of releases",
+ "Français d'abord (VF, MULTI), puis VOSTFR": "French first (VF, MULTI), then VOSTFR",
+ "VOSTFR d'abord (sous-titres), puis français": "VOSTFR first (subtitles), then French",
+ "Peu importe : le codec et les sources décident": "Don't care: codec and seeders decide"
 }
