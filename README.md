@@ -6,6 +6,8 @@
 
 Une seule petite application web (un conteneur, un port), qui parle à **TMDB**, à votre **indexeur Torznab** (Prowlarr, Jackett ou un tracker compatible), à **Plex** ou **Jellyfin** (facultatif) et à **qBittorrent**. Aucun serveur tiers, aucune télémétrie, aucune vérification de mise à jour.
 
+Un **gestionnaire de demandes et de téléchargements** léger et auto-hébergé pour **Plex** et **Jellyfin**, écrit en **Rust** (image Docker d'environ 24 Mo, ~2 Mo de mémoire au repos). Une petite alternative à Sonarr/Radarr et Overseerr pour une famille : téléchargement automatique des nouveaux épisodes, calendrier des sorties des plateformes, comptes invités qui peuvent faire des demandes.
+
 > Elle ne renomme ni ne range rien : les fichiers arrivent dans le dossier de téléchargement de qBittorrent. Pour le rangement, voir [kesal-rangeur](https://github.com/keketrial/kesal-rangeur).
 
 <p align="center">
