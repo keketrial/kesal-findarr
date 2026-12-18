@@ -375,3 +375,20 @@ fn demandes_conservees_apres_un_redemarrage() {
     assert_eq!(again.list().len(), 1);
     assert_eq!(again.pending_count(), 1);
 }
+
+// ── langue : le français avant le VOSTFR, quel que soit le codec ─────────────
+
+#[test]
+fn langue_vff_h264_avant_vostfr_h265() {
+    use kesal_findarr::release::{best_of, lang_rank};
+    let vostfr_h265 = r("Le.Film.2024.VOSTFR.1080p.WEB.x265-GRP");
+    let vff_h264 = r("Le.Film.2024.FRENCH.1080p.WEB.x264-GRP");
+    let multi_h264 = r("Le.Film.2024.MULTi.1080p.WEB.x264-GRP");
+    let sans_mention = r("Le.Film.2024.1080p.WEB.x265-GRP");
+    assert!(lang_rank(&vff_h264.name) < lang_rank(&sans_mention.name));
+    assert!(lang_rank(&sans_mention.name) < lang_rank(&vostfr_h265.name));
+    assert_eq!(best_of(&[vostfr_h265.clone(), vff_h264.clone()]).unwrap().name, vff_h264.name);
+    assert!(!best_of(&[vostfr_h265.clone(), multi_h264.clone(), vff_h264.clone()]).unwrap().name.contains("VOSTFR"));
+    // Seul le VOSTFR existe : on le garde.
+    assert_eq!(best_of(&[vostfr_h265.clone()]).unwrap().name, vostfr_h265.name);
+}

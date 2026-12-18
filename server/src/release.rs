@@ -74,6 +74,16 @@ pub fn detect_lang(name: &str) -> &'static str {
     }
 }
 
+/// Langue d'abord : une version en français (MULTI, VF…) passe avant une version sans mention,
+/// elle-même avant une version sous-titrée seule (VOSTFR), quel que soit le codec.
+pub fn lang_rank(name: &str) -> i32 {
+    match detect_lang(name) {
+        "MULTI" | "VF" => 0,
+        "VOSTFR" => 2,
+        _ => 1,
+    }
+}
+
 pub fn resolution_score(name: &str) -> i32 {
     if has(name, &RE_1080) {
         2
@@ -94,7 +104,8 @@ pub fn format_duration(seconds: f64) -> String {
     }
 }
 
-/// Meilleure release selon vos règles : 1080p (sinon 4K), puis AV1 > H265 > H264, puis sources.
+/// Meilleure release selon vos règles : 1080p (sinon 4K), puis la langue (français avant VOSTFR),
+/// puis AV1 > H265 > H264, puis sources.
 pub fn best_of(list: &[Release]) -> Option<Release> {
     let mut r: Vec<&Release> = list.iter().collect();
     if r.iter().any(|x| has(&x.name, &RE_1080)) {
@@ -102,7 +113,7 @@ pub fn best_of(list: &[Release]) -> Option<Release> {
     } else if r.iter().any(|x| has(&x.name, &RE_4K)) {
         r.retain(|x| has(&x.name, &RE_4K));
     }
-    r.sort_by(|a, b| codec_rank(&b.name).cmp(&codec_rank(&a.name)).then_with(|| b.seeders.partial_cmp(&a.seeders).unwrap_or(std::cmp::Ordering::Equal)));
+    r.sort_by(|a, b| lang_rank(&a.name).cmp(&lang_rank(&b.name)).then_with(|| codec_rank(&b.name).cmp(&codec_rank(&a.name))).then_with(|| b.seeders.partial_cmp(&a.seeders).unwrap_or(std::cmp::Ordering::Equal)));
     r.first().map(|x| (*x).clone())
 }
 

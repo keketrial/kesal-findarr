@@ -798,9 +798,10 @@ async fn search_inner(st: &AppState, q: &Q, title: &str) -> Res<Value> {
         releases.retain(|r| has(&r.name, &RE_4K));
     }
     let is_pack = |r: &Release| whole_season && !RE_S_E.is_match(&r.name);
-    // Saison demandée : les packs complets d'abord. Puis AV1 > H265 > H264, puis sources actives.
+    // Saison demandée : les packs complets d'abord. Puis la langue (français avant VOSTFR),
+    // puis AV1 > H265 > H264, puis sources actives.
     releases.sort_by(|a, b| {
-        (is_pack(b) as i32).cmp(&(is_pack(a) as i32)).then_with(|| codec_rank(&b.name).cmp(&codec_rank(&a.name))).then_with(|| b.seeders.partial_cmp(&a.seeders).unwrap_or(std::cmp::Ordering::Equal))
+        (is_pack(b) as i32).cmp(&(is_pack(a) as i32)).then_with(|| lang_rank(&a.name).cmp(&lang_rank(&b.name))).then_with(|| codec_rank(&b.name).cmp(&codec_rank(&a.name))).then_with(|| b.seeders.partial_cmp(&a.seeders).unwrap_or(std::cmp::Ordering::Equal))
     });
     let results: Vec<Value> = releases
         .iter()

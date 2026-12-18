@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.1
+
+- **Le français passe avant le VOSTFR dans les versions proposées.** Avant, « ★ MEILLEURE VERSION » ne regardait que le codec (AV1 > H265 > H264) : un film en VOSTFR H265 était proposé avant sa version française en H264. Désormais, à résolution égale, l'ordre est : version en français (MULTI, VF, FRENCH…), puis sans mention de langue, puis VOSTFR seul ; le codec et les sources ne départagent qu'ensuite. La version VOSTFR reste dans la liste, et reste choisie s'il n'y en a pas d'autre. Même règle pour le téléchargement automatique des titres suivis.
+
 ## 2.0.0
 
 - **Le serveur est réécrit en Rust.** Même interface, mêmes adresses d'API, mêmes fichiers dans `data/` : on remplace simplement l'image, sans rien reconfigurer. Les mots de passe, les sessions ouvertes, les comptes invités, les demandes, les listes et les titres suivis sont conservés tels quels. Un seul programme (l'interface est dedans), une image de 24 Mo au lieu de 211 Mo, et environ 2 Mo de mémoire au repos au lieu de 28 Mo. Les tests du serveur sont portés (84, dont l'authentification, les comptes invités, le suivi automatique, les alertes, Plex et Jellyfin simulés).
