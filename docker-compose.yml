@@ -27,8 +27,14 @@ services:
       - TRUST_PROXY=${TRUST_PROXY:-}
       - PUBLIC_URL=${PUBLIC_URL:-}
       - RELEASE_LANG=${RELEASE_LANG:-}
+      - RANGEMENT=${RANGEMENT:-}          # off = pas d'onglet Rangement
     volumes:
       - ./data:/data
+      # Onglet Rangement (facultatif) : donnez accès aux dossiers, à la même adresse que dans qBittorrent si possible.
+      # Le dossier de téléchargement et la bibliothèque doivent être sur le même disque pour une copie instantanée (sans doubler l'espace).
+      # - /chemin/vers/telechargements:/downloads
+      # - /chemin/vers/films:/media/films
+      # - /chemin/vers/series:/media/series
     # Plex, Jellyfin ou qBittorrent installés sur la machine hôte : http://host.docker.internal:PORT
     extra_hosts:
       - "host.docker.internal:host-gateway"

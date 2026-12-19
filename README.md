@@ -80,6 +80,14 @@ Tout est dans ⚙️ Réglages ; les variables d'environnement ne servent que de
 
 Plex, Jellyfin ou qBittorrent sur la machine hôte : utilisez `http://host.docker.internal:PORT`. Un fichier `docker-compose.override.yml` (ignoré par git) permet d'ajouter vos réseaux Docker ou un DNS.
 
+### Rangement des téléchargements (facultatif)
+
+L'onglet **🗂️ Rangement** (propriétaire seulement) range ce que qBittorrent a téléchargé dans votre bibliothèque : il reconnaît chaque titre avec TMDB, choisit le bon dossier (films, séries, dessins animés, téléréalité, documentaires, spectacles), nomme les fichiers proprement, copie (sans doubler l'espace quand le système de fichiers le permet), puis prévient Plex ou Jellyfin. Il repère les doublons, remplace une version par une meilleure, regroupe les saisons d'une série dans un seul dossier, et tout se défait depuis l'historique. C'est l'ancienne application kesal-rangeur, désormais intégrée.
+
+- **Rien n'est écrit au départ** : il démarre en *simulation* (il propose, il ne touche à rien). Passez en *Manuel* (vous validez chaque élément) ou *Auto* quand le résultat vous convient.
+- Il reprend tout seul vos connexions TMDB, Plex/Jellyfin et qBittorrent. Il faut seulement lui donner accès aux dossiers : décommentez les volumes dans `docker-compose.yml` (dossier de téléchargement, dossiers de la bibliothèque), puis réglez-les dans 🗂️ Rangement → Réglages. Les chemins sont ceux **vus depuis le conteneur**.
+- Réglages gardés dans `data/rangement/`. `RANGEMENT=off` désactive l'onglet.
+
 ### Invités (famille, amis)
 
 Dans ⚙️ Réglages → **Invités**, créez **un compte par personne** : un nom d'utilisateur et un mot de passe. À la connexion, un champ « Nom d'utilisateur » apparaît (le propriétaire le laisse vide). Un invité peut chercher films, séries et acteurs, voir ce qui est déjà sur Plex ou Jellyfin et consulter le calendrier des sorties. Les réglages, l'historique, les titres suivis, la watchlist, les alertes et les téléchargements en cours lui sont fermés **côté serveur** (pas seulement masqués), et l'indexeur n'est pas interrogé pour lui.
@@ -128,4 +136,4 @@ Cet outil automatise des recherches et l'envoi de fichiers .torrent à *votre* c
 
 ## Licence
 
-[MIT](LICENSE)
+[GPL v3](LICENSE) depuis la 2.1.0 (le rangement vient de kesal-rangeur, sous GPL). Les versions jusqu'à la 2.0.1 restent sous licence MIT.

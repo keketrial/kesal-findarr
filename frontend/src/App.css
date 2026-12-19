@@ -193,3 +193,4 @@ textarea { width: 100%; background: #0f1117; border: 1px solid var(--line); colo
 .amain img, .amain .noimg { width: 46px; aspect-ratio: 2/3; object-fit: cover; border-radius: 6px; flex: none; }
 .atxt { min-width: 0; overflow-wrap: anywhere; }
 .astate.plex { color: var(--ok); } .astate.sent { color: var(--accent); } .astate.wait { color: var(--warn); }
+.rgframe { width: 100%; height: calc(100vh - 150px); min-height: 520px; border: 0; background: transparent; color-scheme: dark; }

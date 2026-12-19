@@ -80,6 +80,14 @@ Everything is in ⚙️ Settings; environment variables are only starting values
 
 Plex, Jellyfin or qBittorrent on the Docker host: use `http://host.docker.internal:PORT`. A `docker-compose.override.yml` file (git-ignored) lets you add your Docker networks or a DNS.
 
+### Organizing downloads (optional)
+
+The **🗂️ Library organizer** tab (owner only) files what qBittorrent downloaded into your library: it identifies each title with TMDB, picks the right folder (movies, shows, cartoons, reality TV, documentaries, stand-up), names the files cleanly, copies them (without doubling the disk usage when the file system allows it), then tells Plex or Jellyfin. It spots duplicates, replaces a version with a better one, groups a show's seasons into one folder, and everything can be undone from the history. This is the former kesal-rangeur application, now built in.
+
+- **Nothing is written at first**: it starts in *simulation* (it proposes, it touches nothing). Switch to *Manual* (you approve each item) or *Auto* once you like the result.
+- It reuses your TMDB, Plex/Jellyfin and qBittorrent connections. You only need to give it access to the folders: uncomment the volumes in `docker-compose.yml` (download folder, library folders), then set them in 🗂️ Library organizer → Settings. Paths are the ones **seen from inside the container**.
+- Settings are kept in `data/rangement/`. `RANGEMENT=off` disables the tab.
+
 ### Guests (family, friends)
 
 In ⚙️ Settings → **Guests**, create **one account per person**: a username and a password. A “Username” field appears on the login page (the owner leaves it empty). A guest can search movies, shows and actors, see what is already on Plex or Jellyfin and browse the release calendar. Settings, history, followed titles, the watchlist, alerts and running downloads are closed to them **on the server** (not just hidden), and the indexer is not queried for them.
@@ -128,4 +136,4 @@ This tool automates searches and sends .torrent files to *your* client. It provi
 
 ## License
 
-[MIT](LICENSE)
+[GPL v3](LICENSE) since 2.1.0 (the organizer comes from kesal-rangeur, which is GPL). Versions up to 2.0.1 remain under the MIT license.

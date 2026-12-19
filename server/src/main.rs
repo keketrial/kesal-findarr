@@ -6,6 +6,7 @@ async fn main() {
     dotenvy::dotenv().ok();
     let state = kesal_findarr::from_env();
     state.watcher().start();
+    kesal_findarr::rangement::init(&state).await;
     let app = kesal_findarr::routes::router(state.clone()).into_make_service_with_connect_info::<SocketAddr>();
     let port: u16 = std::env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(3085);
     let listener = match tokio::net::TcpListener::bind(SocketAddr::from(([0u16; 8], port))).await {

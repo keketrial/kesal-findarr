@@ -16,6 +16,8 @@ pub struct Opts {
     pub trust: Option<Trust>,
     pub dir: Option<PathBuf>,
     pub config: Option<Value>,
+    /// Monte aussi le rangement (réglages dans `<dossier>/rangement`).
+    pub rangement: bool,
 }
 
 pub struct Server {
@@ -78,6 +80,12 @@ pub async fn start(o: Opts) -> Server {
     let auth = Auth::new(dir.join("auth.json"), o.env_password, o.disabled);
     std::fs::write(dir.join("index.html"), "<html>ok</html>").ok();
     let state = AppState::new(config, dir.join("config.json"), &dir, auth, o.trust.unwrap_or(Trust::None), Some(dir.clone()));
+    if o.rangement {
+        let rdir = dir.join("rangement");
+        let rg = kesal_findarr::rangement::api::build(rdir.join("config.toml"), rdir).await.unwrap();
+        kesal_findarr::rangement::reprendre(&state, &rg).await;
+        let _ = state.rangement.set(rg);
+    }
     let app = kesal_findarr::routes::router(state.clone());
     let (base, handle) = serve(app).await;
     Server { base, state, dir, _tmp: tmp, handle }

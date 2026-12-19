@@ -131,7 +131,7 @@ pub async fn gate(State(st): S, ConnectInfo(peer): ConnectInfo<SocketAddr>, mut 
 // ------------------------------------------------------------------ routes
 
 pub fn router(st: Arc<AppState>) -> Router {
-    Router::new()
+    let app = Router::new()
         // identification
         .route("/api/auth/status", get(auth_status))
         .route("/api/auth/setup", post(auth_setup))
@@ -180,7 +180,13 @@ pub fn router(st: Arc<AppState>) -> Router {
         .route("/api/mylist/:type/:id", delete(mylist_remove))
         .route("/api", axum::routing::any(not_found))
         .route("/api/*rest", axum::routing::any(not_found))
-        .fallback(crate::web::serve)
+        .fallback(crate::web::serve);
+    // Rangement : propriétaire seulement (la garde refuse tout /api non listé pour les invités).
+    let app = match st.rangement.get() {
+        Some(rg) => app.nest_service("/api/rangement", crate::rangement::api::router(rg.clone())).nest_service("/rangement", crate::rangement::api::static_router()),
+        None => app,
+    };
+    app
         .layer(axum::middleware::from_fn_with_state(st.clone(), gate))
         .layer(axum::extract::DefaultBodyLimit::max(1024 * 1024))
         .with_state(st)
@@ -295,7 +301,12 @@ async fn post_config(State(st): S, Body(mut body): Body) -> Response {
     *st.health.lock().unwrap() = None;
     st.apply_settings();
     match st.save_config() {
-        Ok(()) => json_res(json!({ "status": "ok" })),
+        Ok(()) => {
+            if let Some(rg) = st.rangement.get() {
+                crate::rangement::reprendre(&st, rg).await;
+            }
+            json_res(json!({ "status": "ok" }))
+        }
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, tf("Écriture de la configuration impossible : {msg}", &[("msg", &e)])),
     }
 }
@@ -323,6 +334,7 @@ async fn get_config(State(st): S, Extension(me): Me) -> Response {
         "plexUrl": st.c("plex.url"), "plexTokenSet": set("plex.token"),
         "jellyfinUrl": st.c("jellyfin.url"), "jellyfinKeySet": set("jellyfin.key"), "mediaServer": st.c("mediaServer"), "server": st.active_server(),
         "releaseLang": release_lang,
+        "rangement": st.rangement.get().is_some(),
         "tmdbKeySet": set("tmdb.key"), "lang": i18n::get_lang(),
         "speed": speed, "processingTime": processing
     }))

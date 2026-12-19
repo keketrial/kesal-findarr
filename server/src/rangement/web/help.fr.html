@@ -1,0 +1,103 @@
+<h3 id="debut">Démarrer</h3>
+<p>L'appli surveille un <b>dossier d'arrivée</b> (ex. Resilio), reconnaît chaque film ou série avec <b>TMDB</b> et le range dans votre bibliothèque, avec les titres dans votre langue.</p>
+<ol>
+  <li>Collez votre <a href="#" data-help="tmdb">clé TMDB</a> (Réglages).</li>
+  <li>Choisissez le <a href="#" data-help="arrivee">dossier d'arrivée</a> et les <a href="#" data-help="destinations">destinations</a>.</li>
+  <li>Cliquez <b>Analyser maintenant</b>, puis ouvrez <b>Simulation</b>.</li>
+  <li>Tout vous convient ? Choisissez le <a href="#" data-help="simulation">mode</a>.</li>
+</ol>
+<div class="note">Au moindre doute, l'appli ne range pas : l'élément va dans <b>À trier</b>.</div>
+
+<h3 id="simulation">Simulation et modes</h3><span id="essai"></span><span id="auto"></span><span id="fonctionnement"></span>
+<p>Le sélecteur en haut choisit le mode :</p>
+<ul>
+  <li>🛡️ <b>Simulation</b> (défaut) : rien n'est écrit. L'onglet <b>Simulation</b> montre tout ce qui serait fait (fichiers, volume, dossiers, renommages, doublons). Sur chaque élément, <b>Essayer sur cet élément</b> en copie un seul, annulable, pour voir le résultat sans toucher au reste.</li>
+  <li>✋ <b>Manuel</b> : vous validez chaque élément (<b>Valider et ranger</b>) et pouvez changer son dossier de destination avant.</li>
+  <li>⚡ <b>Auto</b> : l'appli surveille le dossier d'arrivée toutes les N minutes et range seule ce qui est sûr. Un doublon nettement de meilleure qualité remplace l'ancien (voir <b>Doublons</b>). Les doutes ne sont jamais traités seuls.</li>
+</ul>
+<p>Chaque rangement est annulable (Historique). Passer en Manuel ou Auto demande une analyse déjà faite et une confirmation.</p>
+
+<h3 id="tmdb">Clé TMDB</h3><span id="langue"></span>
+<ol>
+  <li>Compte gratuit sur <a href="https://www.themoviedb.org/signup" target="_blank" rel="noopener">themoviedb.org</a>.</li>
+  <li><a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">Paramètres → API</a> → <b>Créer</b> → Developer, usage non commercial.</li>
+  <li>Copiez la <b>Clé API</b> ou le <b>Jeton d'accès</b> (<code>eyJ…</code>), collez-le dans Réglages, puis <b>Tester</b>.</li>
+</ol>
+<p>La <b>langue</b> des titres se choisit dans Réglages. Ne partagez jamais votre clé.</p>
+
+<h3 id="arrivee">Dossiers</h3><span id="destinations"></span><span id="modes"></span><span id="action"></span><span id="calme"></span><span id="regles"></span><span id="doublons"></span>
+<ul>
+  <li><b>Arrivée</b> : là où tombent vos téléchargements (avec Docker, le chemin vu <i>du conteneur</i>).</li>
+  <li><b>Destinations</b> : un dossier par catégorie. Une série existante reçoit la nouvelle saison ; sinon un dossier « Titre (année) » est créé.</li>
+  <li><b>Copier</b> : l'original reste (ex. votre dossier Téléchargements surveillé : les nouveaux films et séries sont copiés au bon endroit). <b>Déplacer</b> : l'original disparaît après vérification de la copie (ex. dossier d'arrivée d'une seedbox).</li>
+  <li><b>Attendre avant de ranger</b> : un élément n'est rangé que si aucun fichier temporaire (<code>.!sync</code>…) n'est présent <i>et</i> si rien de nouveau n'est arrivé depuis N minutes (utile pour une saison dont les épisodes arrivent un par un).</li>
+  <li><b>Règles</b> : forcent une catégorie (« Pékin Express → télé »).</li>
+  <li><b>Doublons</b> : ce qui est déjà dans la bibliothèque n'est pas recopié. Si une saison entière arrive alors que vous avez déjà certains épisodes, seuls les épisodes manquants sont rangés.</li>
+  <li><b>Remplacer par une meilleure qualité</b> : sur un doublon, comparez les deux versions puis cliquez sur <b>Remplacer</b> (mode Manuel ou Auto). En <b>Auto</b>, c'est fait seul uniquement si la nouvelle est <i>sûrement</i> meilleure : résolution plus haute (ou meilleure source), résolution connue des deux côtés, aucune langue perdue, pas de version filmée en salle, fichier pas deux fois plus petit, titre et année sûrs. La qualité est lue <b>dans les noms</b> : l'appli n'ouvre pas les vidéos. L'ancienne version part dans le dossier caché <code>.kesal-corbeille</code>, vidé après <b>7 jours</b> ; jusque-là, l'Historique permet d'annuler. La place n'est libérée qu'au vidage. Les épisodes sont remplacés un par un, les films contenus dans un même dossier (saga) ne sont jamais touchés. Indisponible avec le nommage personnalisé.</li>
+</ul>
+
+<h3 id="masquer">Garder les fichiers sources (partage) sans les revoir</h3>
+<p>Avec l'action <b>Copier</b>, l'original reste dans le dossier d'arrivée : c'est ce qu'il faut pour continuer à <b>partager le torrent</b> avec qBittorrent. L'action <b>Déplacer</b> supprime au contraire l'original après avoir vérifié la copie. Pour que ce qui est déjà rangé ne revienne pas à chaque analyse (comme « Doublon »), cochez <b>« Ne plus afficher ce qui est déjà rangé »</b> sur le dossier d'arrivée (coché par défaut). L'élément reste dans l'Historique ; il revient si vous annulez le rangement ou si la copie disparaît de la bibliothèque. L'appli ne supprime jamais l'original en mode Copier.</p>
+
+<h3 id="methode">Méthode de copie</h3>
+<p><b>Automatique</b> : reflink (instantané, sans place en plus, Btrfs/XFS), sinon lien physique (même volume), sinon copie normale. Avec Docker, utilisez <b>un seul montage</b> pour tout.</p>
+
+<h3 id="nommage">Noms des fichiers</h3>
+<p>Par défaut, les <b>noms d'origine sont gardés</b> (résolution, codec… restent visibles). Vous pouvez aussi <b>cocher ce que vous voulez dans le nom</b> (année, résolution, source, codec vidéo, audio, HDR, langue, groupe), ou choisir le style <b>Plex</b> (un dossier par film, dossiers de saison). Un aperçu avant → après est affiché.</p>
+
+<h3 id="attente">Les onglets</h3><span id="trier"></span><span id="historique"></span><span id="bibliotheque"></span>
+<ul>
+  <li><b>Détail</b> : chaque élément, ce qui sera fait.</li>
+  <li><b>À trier</b> : choisissez la bonne fiche, l'appli s'en souvient.</li>
+  <li><b>Historique</b> : annuler un rangement.</li>
+  <li><b>Bibliothèque</b> : ce que l'appli a compris de vos dossiers.</li>
+</ul>
+
+<h3 id="services">Plex, Jellyfin, Home Assistant</h3>
+<p>Après un rangement, le dossier concerné est rafraîchi (facultatif). <b>Plex</b> : adresse <code>:32400</code> + jeton (<code>X-Plex-Token</code>). <b>Jellyfin</b> : <code>:8096</code> + clé (Tableau de bord → Avancé → Clés API). <b>Home Assistant</b> : <code>:8123</code> + jeton longue durée. Bouton <b>Tester</b> dans Réglages.</p>
+
+<h3 id="qbittorrent">qBittorrent : savoir quand un téléchargement est terminé</h3>
+<p><b>À quoi ça sert.</b> Par défaut, l'appli devine qu'un téléchargement est fini quand plus rien n'a changé dans le dossier depuis le délai réglé (« minutes de calme »). C'est correct mais approximatif : un gros torrent qui ralentit, ou qui est mis en pause, peut sembler fini alors qu'il ne l'est pas. Avec cette option, <b>l'appli interroge qBittorrent</b> à chaque analyse et lui demande l'état de chaque torrent :</p>
+<ul>
+  <li><b>100 % et en partage (ou en pause après partage)</b> : fini. L'élément est rangeable <b>tout de suite</b>, sans attendre le délai de calme.</li>
+  <li><b>Pas à 100 %, en pause, en vérification des fichiers ou en déplacement</b> : l'élément reste « En attente » avec la raison (« téléchargement en cours (42 %) »), même si ses fichiers sont déjà sur le disque.</li>
+  <li><b>qBittorrent ne connaît pas l'élément</b> (fichier posé à la main) <b>ou ne répond pas</b> : l'appli revient au délai de calme habituel. Rien ne se bloque.</li>
+</ul>
+<p>Le partage (seed) n'est pas gêné : avec l'action « Copier », l'original reste là où qBittorrent le garde.</p>
+<p><b>Comment la régler</b> (Réglages → Plex, Jellyfin, Home Assistant → qBittorrent) :</p>
+<ol>
+  <li><b>Interface Web de qBittorrent</b> : dans qBittorrent, Outils → Options → Interface Web, elle doit être activée. Notez son adresse et son port (souvent <code>http://adresse-de-la-machine:8080</code>).</li>
+  <li><b>Adresse, identifiant, mot de passe</b> : ceux de cette interface Web. Le mot de passe est rangé dans <code>secrets.json</code> (lisible par vous seul), jamais dans le fichier de réglages.</li>
+  <li><b>Correspondance des dossiers</b> : qBittorrent donne des chemins <i>tels qu'il les voit</i>. S'il tourne dans Docker, ce n'est pas le chemin de votre machine. Écrivez une ligne par dossier, « chemin vu par qBittorrent = chemin sur la machine de l'appli », par exemple <code>/downloads = /run/media/moi/Disque/Torrents</code>. Si qBittorrent et l'appli voient les mêmes chemins, laissez vide.</li>
+  <li><b>Tester les services</b> : doit répondre « qBittorrent répond : N torrent(s), M terminé(s) ».</li>
+</ol>
+<p>Le dossier d'arrivée de l'appli doit être le dossier de téléchargement de qBittorrent (ou un dossier dedans). Si l'identifiant est refusé plusieurs fois, qBittorrent bloque l'adresse quelques minutes : attendez avant de réessayer.</p>
+
+<h3 id="regroupement">Regroupement des séries</h3>
+<p>Une saison posée telle quelle à la racine de la bibliothèque (<code>Titre.S01.MULTi.1080p-GROUPE</code>) n'est pas dans un dossier de série. Quand une saison suivante arrive, elle va dans un vrai dossier <code>Titre (Année)/</code> créé à côté. L'onglet <b>Regroupement</b> prépare, <b>en essai à blanc</b>, le déplacement des anciennes saisons dans ce même dossier, avec l'arborescence exacte. Vous validez série par série (mode Manuel). Rien n'est renommé ni supprimé, et chaque regroupement s'annule d'un clic. Plex ou Jellyfin relisent ensuite la série : leur historique de lecture peut être perdu pour ces épisodes.</p>
+
+<h3 id="docker">Docker</h3>
+<pre><code>services:
+  rangeur:
+    image: ghcr.io/keketrial/kesal-rangeur:latest
+    ports: ["3050:3050"]
+    user: "1026:100"
+    volumes:
+      - ./config:/config
+      - /volume1/MEDIAS:/media   # un seul montage
+    environment:
+      KESAL_CONFIG: /config/config.toml</code></pre>
+
+<h3 id="securite">Sécurité et assistant IA</h3><span id="mcp"></span>
+<ul>
+  <li><code>KESAL_PASSWORD</code> : mot de passe de l'interface (conseillé hors réseau de confiance).</li>
+  <li>Nom de domaine : à ajouter dans <code>KESAL_ALLOWED_HOSTS</code>.</li>
+  <li>Assistant IA : <code>claude mcp add kesal-rangeur -- kesal-rangeur mcp</code>. Il ne désactive jamais la simulation sans votre accord.</li>
+</ul>
+
+<h3 id="faq">Dépannage</h3>
+<ul>
+  <li><b>Aucune fiche trouvée / mauvais titre</b> : « Corriger la fiche… ».</li>
+  <li><b>Reste « Transfert en cours »</b> : le transfert n'est pas fini ou un fichier est arrivé il y a moins de N minutes ; réessayez plus tard.</li>
+  <li><b>Doublon inattendu</b> : la ligne indique le chemin existant.</li>
+</ul>

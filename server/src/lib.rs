@@ -11,6 +11,7 @@ pub mod mylist;
 pub mod net;
 pub mod plex;
 pub mod qbit;
+pub mod rangement;
 pub mod release;
 pub mod requests;
 pub mod routes;

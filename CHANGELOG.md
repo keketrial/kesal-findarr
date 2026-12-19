@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.1.0
+
+- **Nouvel onglet « 🗂️ Rangement »** : l'ancienne application kesal-rangeur est intégrée. Elle range ce que qBittorrent a téléchargé dans la bibliothèque (reconnaissance TMDB, dossier par type, noms propres, copie sans doubler l'espace, doublons, meilleure version, saisons regroupées, annulation depuis l'historique) et prévient Plex ou Jellyfin. **Simulation par défaut : rien n'est écrit tant qu'on n'est pas passé en Manuel ou Auto.** Reprend les connexions TMDB, Plex/Jellyfin et qBittorrent de findarr ; réservé au propriétaire (les invités n'y ont pas accès) ; réglages dans `data/rangement/` ; `RANGEMENT=off` pour le désactiver. Les dossiers de téléchargement et de bibliothèque doivent être montés dans le conteneur (voir `docker-compose.yml`).
+- **Licence : GPL v3** à partir de cette version (le moteur de rangement vient de kesal-rangeur, sous GPL v3). Les versions jusqu'à la 2.0.1 restent sous licence MIT.
+
 ## 2.0.1
 
 - **Le français passe avant le VOSTFR dans les versions proposées.** Avant, « ★ MEILLEURE VERSION » ne regardait que le codec (AV1 > H265 > H264) : un film en VOSTFR H265 était proposé avant sa version française en H264. Désormais, à résolution égale, l'ordre est : version en français (MULTI, VF, FRENCH…), puis sans mention de langue, puis VOSTFR seul ; le codec et les sources ne départagent qu'ensuite. La version VOSTFR reste dans la liste, et reste choisie s'il n'y en a pas d'autre. Même règle pour le téléchargement automatique des titres suivis.

@@ -34,8 +34,8 @@ function Group({ title, hint, h, children }) {
 }
 
 // Écrans de l'appli et leur adresse (#...) : on peut recharger la page ou la mettre en favori.
-const HASH = { search: '#search', cal: '#calendar', req: '#requests', hist: '#history', settings: '#settings' };
-const viewFromHash = h => ({ '#calendar': 'cal', '#requests': 'req', '#history': 'hist', '#settings': 'settings' }[h] || 'search');
+const HASH = { search: '#search', cal: '#calendar', req: '#requests', hist: '#history', rg: '#library', settings: '#settings' };
+const viewFromHash = h => ({ '#calendar': 'cal', '#requests': 'req', '#history': 'hist', '#library': 'rg', '#settings': 'settings' }[h] || 'search');
 const NO_PEOPLE = { items: [], first: false }; // acteurs trouvés par la recherche ; first : on a tapé leur nom entier, ils passent avant les titres
 const BLANK = { view: 'search', title: '', year: '', results: null, people: NO_PEOPLE, onPlex: {}, selected: null, overview: null, season: null, episode: '', plex: null, summary: null, bundle: null, releases: [], cast: [], person: null, personPlex: {}, fromPerson: null };
 // Ce qu'on garde de chaque écran pour le retrouver tel quel au retour (un chargement interrompu n'est pas gardé).
@@ -977,11 +977,13 @@ function App() {
         <button className={'tab' + (view === 'cal' ? ' on' : '')} onClick={() => openTab('cal')}>{t('📅 Calendrier')}</button>
         {!isGuest && <button className={'tab' + (view === 'req' ? ' on' : '')} onClick={() => openTab('req')}>{t('🙋 Demandes')}{pendingReqs.length > 0 && <span className="badgen">{pendingReqs.length}</span>}</button>}
         {!isGuest && <button className={'tab' + (view === 'hist' ? ' on' : '')} onClick={() => openTab('hist')}>{t('🕘 Historique')}</button>}
+        {!isGuest && status?.rangement && <button className={'tab' + (view === 'rg' ? ' on' : '')} onClick={() => openTab('rg')}>{t('🗂️ Rangement')}</button>}
       </div>
 
       {view === 'cal' && <Calendar onOpen={openFromCalendar} listed={isGuest ? listedKeys : null} onList={toggleMyList} />}
       {view === 'req' && !isGuest && <Requests items={reqs} onOpen={openFromCalendar} onStatus={setReqStatus} onRemove={removeReq} />}
       {view === 'hist' && !isGuest && <History />}
+      {view === 'rg' && !isGuest && <iframe className="rgframe" title={t('🗂️ Rangement')} src="/rangement/?embed=1" />}
 
       <div style={{ display: view === 'search' ? 'block' : 'none' }}>
       <form className="search card" onSubmit={handleSearch}>

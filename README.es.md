@@ -80,6 +80,14 @@ Todo está en ⚙️ Ajustes; las variables de entorno solo dan valores iniciale
 
 Si Plex, Jellyfin o qBittorrent están en la máquina anfitriona: usa `http://host.docker.internal:PUERTO`. Un archivo `docker-compose.override.yml` (ignorado por git) permite añadir tus redes Docker o un DNS.
 
+### Organizar las descargas (opcional)
+
+La pestaña **🗂️ Organizar biblioteca** (solo el propietario) coloca lo que qBittorrent ha descargado en su biblioteca: reconoce cada título con TMDB, elige la carpeta adecuada (películas, series, dibujos animados, telerrealidad, documentales, espectáculos), nombra bien los archivos, los copia (sin duplicar el espacio cuando el sistema de archivos lo permite) y avisa a Plex o Jellyfin. Detecta duplicados, sustituye una versión por una mejor, reúne las temporadas de una serie en una sola carpeta, y todo se puede deshacer desde el historial. Es la antigua aplicación kesal-rangeur, ahora integrada.
+
+- **Al principio no se escribe nada**: arranca en *simulación* (propone, no toca nada). Pase a *Manual* (usted valida cada elemento) o *Auto* cuando el resultado le convenza.
+- Reutiliza sus conexiones de TMDB, Plex/Jellyfin y qBittorrent. Solo hay que darle acceso a las carpetas: descomente los volúmenes de `docker-compose.yml` (carpeta de descargas, carpetas de la biblioteca) y configúrelos en 🗂️ Organizar biblioteca → Ajustes. Las rutas son las **vistas desde el contenedor**.
+- Los ajustes se guardan en `data/rangement/`. `RANGEMENT=off` desactiva la pestaña.
+
 ### Invitados (familia, amigos)
 
 En ⚙️ Ajustes → **Invitados**, crea **una cuenta por persona**: un nombre de usuario y una contraseña. En la página de acceso aparece un campo «Nombre de usuario» (el propietario lo deja vacío). Un invitado puede buscar películas, series y actores, ver lo que ya está en Plex o Jellyfin y consultar el calendario de estrenos. Los ajustes, el historial, los títulos seguidos, la watchlist, las alertas y las descargas en curso les están cerrados **en el servidor** (no solo ocultos), y el indexador no se consulta para ellos.
@@ -128,4 +136,4 @@ Esta herramienta automatiza búsquedas y envía archivos .torrent a *tu* cliente
 
 ## Licencia
 
-[MIT](LICENSE)
+[GPL v3](LICENSE) desde la 2.1.0 (el organizador procede de kesal-rangeur, bajo GPL). Las versiones hasta la 2.0.1 siguen bajo licencia MIT.
