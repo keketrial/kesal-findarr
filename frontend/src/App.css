@@ -195,3 +195,5 @@ textarea { width: 100%; background: #0f1117; border: 1px solid var(--line); colo
 .atxt { min-width: 0; overflow-wrap: anywhere; }
 .astate.plex { color: var(--ok); } .astate.sent { color: var(--accent); } .astate.wait { color: var(--warn); }
 .rgframe { width: 100%; height: calc(100vh - 150px); min-height: 520px; border: 0; background: transparent; color-scheme: dark; }
+
+.rgsettings { width: 100%; border: 0; background: transparent; color-scheme: dark; display: block; margin-top: 8px; }

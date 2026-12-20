@@ -2,13 +2,13 @@
 
 [🇫🇷 Français](README.md) · 🇬🇧 English · [🇪🇸 Español](README.es.md)
 
-**Search for a movie or a show, see what you already have on Plex, and send the best version to qBittorrent in one click.** Follow streaming releases: what comes out is grabbed automatically, in the version you asked for.
+**Search for a movie or a show, see what you already have on Plex, and send the best version to your download client in one click.** Follow streaming releases: what comes out is grabbed automatically, in the version you asked for.
 
-One small web app (one container, one port) that talks to **TMDB**, to your **Torznab indexer** (Prowlarr, Jackett or a compatible tracker), to **Plex** or **Jellyfin** (optional) and to **qBittorrent**. No third-party server, no telemetry, no update check.
+One small web app (one container, one port) that talks to **TMDB**, to your **Torznab indexer** (Prowlarr, Jackett or a compatible tracker), to **Plex** or **Jellyfin** (optional) and to your **download client** (qBittorrent, Transmission, Deluge, or a watched folder). No third-party server, no telemetry, no update check.
 
 A lightweight, self-hosted **media request and download manager** for **Plex** and **Jellyfin**, written in **Rust** (a ~24 MB Docker image, ~2 MB of RAM at rest). Think of it as a small alternative to Sonarr/Radarr plus Overseerr for a household: automatic download of new episodes, a calendar of streaming releases, and guest accounts that can request titles.
 
-> It does not rename or sort anything: files land in qBittorrent's download folder. For sorting, see [kesal-rangeur](https://github.com/keketrial/kesal-rangeur).
+> It does not rename or sort anything: files land in your download client's folder. For sorting, see [kesal-rangeur](https://github.com/keketrial/kesal-rangeur).
 
 <p align="center">
   <img src="docs/saisons.jpg" alt="Saisons" width="49%">
@@ -34,7 +34,7 @@ A lightweight, self-hosted **media request and download manager** for **Plex** a
 **Follow releases**
 - Release calendar (new movies, new shows, new seasons, upcoming episodes) for Netflix, Prime Video, Disney+, Apple TV+, Canal+ and Paramount+, from TMDB.
 - Click "＋ Follow": the title is downloaded as soon as it shows up at your indexer, if it is not already on Plex.
-- **Alerts on the home page**: a new episode, a new season or the release of a followed movie appears under the search box for 14 days (or until you hit ✕), with its status: already on Plex, sent to qBittorrent or not downloaded yet.
+- **Alerts on the home page**: a new episode, a new season or the release of a followed movie appears under the search box for 14 days (or until you hit ✕), with its status: already on Plex, sent to the download client or not downloaded yet.
 - You require the version you want: language (MULTI VFF, MULTI, French, any) and codec (H265, H265 or AV1, AV1, any). Nothing is sent until it exists.
 - Safeguards: CAM/TS releases ignored, 48 h wait before accepting 720p, at most 6 downloads per pass, never the same title twice.
 
@@ -44,7 +44,7 @@ User guide: [docs/guide.en.md](docs/guide.en.md)
 
 ## Install
 
-You need Docker, a free **TMDB** API key ([themoviedb.org → Settings → API](https://www.themoviedb.org/settings/api)), a **qBittorrent** client with its web UI, and a Torznab indexer.
+You need Docker, a free **TMDB** API key ([themoviedb.org → Settings → API](https://www.themoviedb.org/settings/api)), a download client (**qBittorrent**, **Transmission** or **Deluge** with their web UI; any other client through a *watched folder*), and a Torznab indexer.
 
 ```bash
 git clone https://github.com/keketrial/kesal-findarr.git
@@ -53,7 +53,7 @@ cp .env.example .env        # optional: everything can be set in the UI too
 docker compose up -d --build
 ```
 
-Open **http://localhost:3085**, choose your password, then fill in ⚙️ Settings: TMDB, indexer, qBittorrent, Plex or Jellyfin. Each connection is tested when you save. From outside your own network (Internet, proxy), a setup code shown by `docker compose logs app` is also required.
+Open **http://localhost:3085**, choose your password, then fill in ⚙️ Settings: TMDB, indexer, download client, Plex or Jellyfin. Each connection is tested when you save. From outside your own network (Internet, proxy), a setup code shown by `docker compose logs app` is also required.
 
 The image is also published with each release: `ghcr.io/keketrial/kesal-findarr:latest` (replace `build: .` with `image:` in `docker-compose.yml`).
 
@@ -67,8 +67,10 @@ Everything is in ⚙️ Settings; environment variables are only starting values
 | `INDEXER_NAME`, `INDEXER_URL`, `INDEXER_KEY` | Your Torznab indexer (e.g. `http://prowlarr:9696/1/`) |
 | `TMDB_KEY`, `TMDB_LANGUAGE`, `TMDB_REGION` | TMDB key, title language (`fr-FR`, `en-US`…), streaming country (`FR`, `US`…); by default they follow the interface language |
 | `APP_LANG` | Language of server messages before the first visit (`fr`, `en`, `es`); afterwards it follows the interface language |
-| `QBIT_URL`, `QBIT_USER`, `QBIT_PASS` | qBittorrent (web UI) |
-| `QBIT_SAVEPATH`, `QBIT_CATEGORY` | Destination folder as seen by qBittorrent, category (`arr`) |
+| `DOWNLOADER` | Download client: `qbittorrent` (default), `transmission`, `deluge` or `folder` (drops the .torrent files in `DOWNLOAD_FOLDER`) |
+| `QBIT_URL`, `QBIT_USER`, `QBIT_PASS` | Address and credentials of the chosen client (the `QBIT_*` name is kept for existing installs; Deluge only has a password) |
+| `QBIT_SAVEPATH`, `QBIT_CATEGORY` | Destination folder as seen by the client, category or label (`arr`) |
+| `DOWNLOAD_PATHS` | Optional: “path seen by the client = path here” mapping, one per line (for Library organizer) |
 | `PLEX_URL`, `PLEX_TOKEN` | Plex, optional |
 | `JELLYFIN_URL`, `JELLYFIN_KEY` | Jellyfin, optional (API key: Dashboard → API Keys) |
 | `MEDIA_SERVER` | `plex` or `jellyfin`; empty = whichever is filled in |
@@ -78,20 +80,20 @@ Everything is in ⚙️ Settings; environment variables are only starting values
 | `RELEASE_LANG` | `fr` (default: French first, VOSTFR last), `vostfr` or `any` (codec and seeders only); also in ⚙️ Settings |
 | `AUTH=off` | Disables the password (only if an authenticating proxy is in front) |
 
-Plex, Jellyfin or qBittorrent on the Docker host: use `http://host.docker.internal:PORT`. A `docker-compose.override.yml` file (git-ignored) lets you add your Docker networks or a DNS.
+Plex, Jellyfin or your download client on the Docker host: use `http://host.docker.internal:PORT`. A `docker-compose.override.yml` file (git-ignored) lets you add your Docker networks or a DNS.
 
 ### Organizing downloads (optional)
 
-The **🗂️ Library organizer** tab (owner only) files what qBittorrent downloaded into your library: it identifies each title with TMDB, picks the right folder (movies, shows, cartoons, reality TV, documentaries, stand-up), names the files cleanly, copies them (without doubling the disk usage when the file system allows it), then tells Plex or Jellyfin. It spots duplicates, replaces a version with a better one, groups a show's seasons into one folder, and everything can be undone from the history. This is the former kesal-rangeur application, now built in.
+The **🗂️ Library organizer** tab (owner only) files what your download client downloaded into your library: it identifies each title with TMDB, picks the right folder (movies, shows, cartoons, reality TV, documentaries, stand-up), names the files cleanly, copies them (without doubling the disk usage when the file system allows it), then tells Plex or Jellyfin. It spots duplicates, replaces a version with a better one, groups a show's seasons into one folder, and everything can be undone from the history. This is the former kesal-rangeur application, now built in.
 
 - **Nothing is written at first**: it starts in *simulation* (it proposes, it touches nothing). Switch to *Manual* (you approve each item) or *Auto* once you like the result.
-- It reuses your TMDB, Plex/Jellyfin and qBittorrent connections. You only need to give it access to the folders: uncomment the volumes in `docker-compose.yml` (download folder, library folders), then set them in 🗂️ Library organizer → Settings. Paths are the ones **seen from inside the container**.
+- **Everything is set in one place: ⚙️ Settings.** The connections (TMDB, Plex/Jellyfin, download client) are entered once, and the “🗂️ Library organizer” block on the same page sets the folders, the file names and the mode. You only need to give it access to the folders: uncomment the volumes in `docker-compose.yml` (download folder, library folders). Paths are the ones **seen from inside the container**.
 - **Delete** (on "To file" and "To sort"): the item leaves the list and the arrival folder, but goes to a trash (`.kesal-corbeille`, inside that folder) first and is only erased after 7 days. The download folder must be mounted **writable** for this; the library is never touched.
 - Settings are kept in `data/rangement/`. `RANGEMENT=off` disables the tab.
 
 ### AI assistant (MCP, optional)
 
-`kesal-findarr mcp` is an [MCP](https://modelcontextprotocol.io) server: Claude Code, Claude Desktop or any MCP client can, **when you ask**, look a title up, check whether it is already on Plex or Jellyfin, pick a release and send it to qBittorrent, manage the automatic follow-up, the alerts and the guests' requests, and run Rangement. It is off by default: set the `MCP_TOKEN` variable (32 characters minimum, for example `openssl rand -hex 24`) to turn it on. The token acts as the owner but only on a fixed list of routes: it does not open the settings (keys, URLs), the guest accounts or the password. Rangement stays in simulation until you explicitly say otherwise. Setup and the list of tools: [docs/mcp.md](docs/mcp.md).
+`kesal-findarr mcp` is an [MCP](https://modelcontextprotocol.io) server: Claude Code, Claude Desktop or any MCP client can, **when you ask**, look a title up, check whether it is already on Plex or Jellyfin, pick a release and send it to your download client, manage the automatic follow-up, the alerts and the guests' requests, and run Rangement. It is off by default: set the `MCP_TOKEN` variable (32 characters minimum, for example `openssl rand -hex 24`) to turn it on. The token acts as the owner but only on a fixed list of routes: it does not open the settings (keys, URLs), the guest accounts or the password. Rangement stays in simulation until you explicitly say otherwise. Setup and the list of tools: [docs/mcp.md](docs/mcp.md).
 
 ```sh
 claude mcp add kesal-findarr -- docker exec -i <container-name> kesal-findarr mcp
@@ -101,7 +103,7 @@ claude mcp add kesal-findarr -- docker exec -i <container-name> kesal-findarr mc
 
 In ⚙️ Settings → **Guests**, create **one account per person**: a username and a password. A “Username” field appears on the login page (the owner leaves it empty). A guest can search movies, shows and actors, see what is already on Plex or Jellyfin and browse the release calendar. Settings, history, followed titles, the watchlist, alerts and running downloads are closed to them **on the server** (not just hidden), and the indexer is not queried for them.
 
-By default, **a guest cannot download**. Tick “Can download” on their account to let them look for a version and send it to qBittorrent; their sends are marked with their name in the history. The right applies immediately. Changing a guest's password or deleting the account signs that guest out, without touching the others.
+By default, **a guest cannot download**. Tick “Can download” on their account to let them look for a version and send it to your download client; their sends are marked with their name in the history. The right applies immediately. Changing a guest's password or deleting the account signs that guest out, without touching the others.
 
 **Invitation message.** After you create an account (or change its password), the app shows a ready-to-send message — site address, username, password — with a **📋 Copy the message** button (and **📤 Share** on a phone). The password is only stored hashed: this is the one moment it can be copied. The 🎲 button suggests a readable password. The “Site address to give to guests” field (or `PUBLIC_URL`) sets the address written in the message; without it, the address you are browsing from is used, and a warning tells you that a local-network address will not work for guests at home.
 
@@ -117,13 +119,13 @@ By default, **a guest cannot download**. Tick “Can download” on their accoun
 
 ## Privacy
 
-The app only contacts: TMDB (your searches and title IDs), and the indexer, Plex or Jellyfin and qBittorrent you configured. Your browser loads posters from `image.tmdb.org`. Nothing else: no install counter, no update check.
+The app only contacts: TMDB (your searches and title IDs), and the indexer, Plex or Jellyfin and download client you configured. Your browser loads posters from `image.tmdb.org`. Nothing else: no install counter, no update check.
 
 ## Limitations
 
 - The interface is available in French, English and Spanish (pick it in ⚙️ Settings; the browser language by default). Platform and release names stay as they are.
 - The release language tags the filters know (MULTI, VFF…) are those of French-language releases. "Any" turns the filter off.
-- Plex or Jellyfin, one at a time (no Emby); qBittorrent only. With Jellyfin, matching relies on the TMDB IDs of your items, so movies and shows must be identified there (Movies / Shows library types).
+- Plex or Jellyfin, one at a time (no Emby); qBittorrent, Transmission, Deluge or a watched folder for downloading (Library organizer knows a download is finished with the first three). With Jellyfin, matching relies on the TMDB IDs of your items, so movies and shows must be identified there (Movies / Shows library types).
 - The indexer should support search by TMDB id (`tmdbid`) for good results; otherwise search falls back to the title.
 - Movie dates are TMDB's (theatrical release), not the date a title reaches a platform.
 - For shows, TMDB knows what is in a platform's catalogue but not which episode is there: the calendar only lists shows from the platform's own network or its direct partners (Hulu/ABC/FX for Disney+, CBS for Paramount+…). A show licensed from another network can therefore be missing.

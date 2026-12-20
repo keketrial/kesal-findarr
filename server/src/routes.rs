@@ -295,9 +295,20 @@ async fn post_config(State(st): S, Body(mut body): Body) -> Response {
             None => return err(StatusCode::BAD_REQUEST, t("Adresse du site invalide (elle doit commencer par http:// ou https://).")),
         }
     }
+    if let Some(p) = body["downloadPaths"].as_str() {
+        if let Err(e) = crate::rangement::api::parse_paths(p) {
+            return err(StatusCode::BAD_REQUEST, tf("Correspondance des dossiers invalide : {msg}", &[("msg", &e)]));
+        }
+    }
     {
         let mut cfg = st.config.write().unwrap();
         merge_defined(&mut cfg, &body);
+        // Ces deux réglages sont du texte libre qu'on peut vouloir vider : le formulaire envoie « vide » pour les effacer.
+        for k in ["downloadPaths", "downloadFolder"] {
+            if let Some(v) = body[k].as_str() {
+                cfg[k] = json!(v.trim());
+            }
+        }
     }
     *st.health.lock().unwrap() = None;
     st.apply_settings();
@@ -317,7 +328,7 @@ async fn get_config(State(st): S, Extension(me): Me) -> Response {
     // Un invité ne reçoit que de quoi afficher l'interface : ni adresses, ni indicateurs de clés.
     if let Some(g) = me.as_ref().and_then(|w| w.guest.as_ref()) {
         let can = g.download;
-        return json_res(json!({ "version": env!("CARGO_PKG_VERSION"), "guest": true, "canDownload": can, "server": st.active_server(), "mediaServer": st.c("mediaServer"), "lang": i18n::get_lang(), "indexerName": if can { st.c("indexer.name") } else { String::new() } }));
+        return json_res(json!({ "version": env!("CARGO_PKG_VERSION"), "guest": true, "canDownload": can, "client": if can { st.dl_conf().kind.label() } else { "" }, "server": st.active_server(), "mediaServer": st.c("mediaServer"), "lang": i18n::get_lang(), "indexerName": if can { st.c("indexer.name") } else { String::new() } }));
     }
     let set = |p: &str| !st.c(p).is_empty();
     let category = { let c = st.c("qbittorrent.category"); if c.is_empty() { "arr".to_string() } else { c } };
@@ -331,6 +342,7 @@ async fn get_config(State(st): S, Extension(me): Me) -> Response {
         "publicUrl": st.c("publicUrl"),
         "indexerName": st.c("indexer.name"), "indexerUrl": st.c("indexer.url"), "indexerKeySet": set("indexer.key"),
         "tmdbLanguage": st.c("tmdb.language"), "tmdbRegion": st.c("tmdb.region"),
+        "downloader": st.dl_conf().kind.id(), "downloadFolder": st.c("downloadFolder"), "downloadPaths": st.c("downloadPaths"),
         "qbitUrl": st.c("qbittorrent.url"), "qbitUser": st.c("qbittorrent.user"),
         "qbitPassSet": set("qbittorrent.pass"), "qbitSavepath": st.c("qbittorrent.savepath"), "qbitCategory": category,
         "plexUrl": st.c("plex.url"), "plexTokenSet": set("plex.token"),
@@ -363,16 +375,14 @@ async fn check_connections(st: &AppState) -> Value {
         let n = st.c("indexer.name");
         Ok(tf("{site} répond.", &[("site", &if n.is_empty() { t("Indexeur") } else { n })]))
     });
-    let qb = one(!st.c("qbittorrent.url").is_empty(), async {
-        let v = st.qbit.ping(&st.c("qbittorrent.url"), &st.c("qbittorrent.user"), &st.c("qbittorrent.pass")).await?;
-        Ok(tf("qBittorrent {version} connecté", &[("version", &v)]))
-    });
+    let dlc = st.dl_conf();
+    let qb = one(dlc.configured(), async { st.dl.ping(&dlc).await });
     let md = one(srv.is_some(), async {
         let detail = if srv == Some("plex") { st.plex.ping(&st.c("plex.url"), &st.c("plex.token")).await? } else { st.jellyfin.ping(&st.c("jellyfin.url"), &st.c("jellyfin.key")).await? };
         Ok(tf("{srv} connecté : {detail}", &[("detail", &detail)]))
     });
     let (tm, ix, qb, md) = futures::join!(tm, ix, qb, md);
-    json!({ "tmdb": tm, "indexer": ix, "qbit": qb, "media": md, "server": srv })
+    json!({ "tmdb": tm, "indexer": ix, "qbit": qb, "media": md, "server": srv, "client": dlc.kind.label(), "clientId": dlc.kind.id() })
 }
 
 /// Gardé 60 s : l'en-tête interroge à chaque ouverture de la page ; ?fresh=1 (bouton « Tester ») force une vraie vérification.
@@ -857,8 +867,8 @@ async fn download(State(st): S, Extension(me): Me, Body(b): Body) -> Response {
     let (url, key) = st.indexer();
     let r: Res<Value> = async {
         let buf = st.torznab.get_release_file(&url, &key, &id).await?;
-        let ok = st.qbit.add_item(&st.c("qbittorrent.url"), &st.c("qbittorrent.user"), &st.c("qbittorrent.pass"), &buf, &format!("release-{id}.torrent"), &st.c("qbittorrent.savepath"), &st.c("qbittorrent.category")).await?;
-        let Some(ok) = ok else { return Err(AppError::new(t("qBittorrent a refusé le fichier"))) };
+        let ok = st.dl.add(&st.dl_conf(), &buf, &format!("release-{id}.torrent")).await?;
+        let Some(ok) = ok else { return Err(AppError::new(tf("{client} a refusé le fichier", &[("client", &st.dl_conf().kind.label())]))) };
         let (name, size) = st.torznab.release_info(&id);
         let mut entry = json!({ "name": name, "size": num(size), "source": if is_guest(&me) { "invité" } else { "manuel" }, "status": if ok == crate::qbit::Added::Duplicate { "duplicate" } else { "added" } });
         if let Some(g) = me.as_ref().and_then(|w| w.guest.as_ref()) {
@@ -873,7 +883,7 @@ async fn download(State(st): S, Extension(me): Me, Body(b): Body) -> Response {
 }
 
 async fn qbit_status(State(st): S) -> Response {
-    match st.qbit.active_items(&st.c("qbittorrent.url"), &st.c("qbittorrent.user"), &st.c("qbittorrent.pass"), &st.c("qbittorrent.category")).await {
+    match st.dl.active(&st.dl_conf()).await {
         Ok(items) => json_res(json!({ "torrents": items })),
         Err(e) => e500(e),
     }

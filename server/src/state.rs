@@ -8,7 +8,8 @@ use crate::jellyfin::Jellyfin;
 use crate::matching::Query;
 use crate::mylist::MyList;
 use crate::plex::{Plex, SeasonsOnServer};
-use crate::qbit::{Added, Qbit};
+use crate::downloader::{Conf as DlConf, Downloader, Kind as DlKind};
+use crate::qbit::Added;
 use crate::release;
 use crate::requests::Requests;
 use crate::store::*;
@@ -28,7 +29,7 @@ pub struct AppState {
     pub config_file: PathBuf,
     pub tmdb: Tmdb,
     pub torznab: Torznab,
-    pub qbit: Qbit,
+    pub dl: &'static Downloader,
     pub plex: Plex,
     pub jellyfin: Jellyfin,
     pub history: Arc<History>,
@@ -72,6 +73,15 @@ pub fn config_from_env() -> Value {
             ("category", Some(env("QBIT_CATEGORY").unwrap_or_else(|| "arr".into()))),
         ]),
     );
+    if let Some(d) = env("DOWNLOADER") {
+        cfg.insert("downloader".into(), json!(d)); // 'qbittorrent' (défaut) | 'transmission' | 'deluge' | 'folder'
+    }
+    if let Some(p) = env("DOWNLOAD_PATHS") {
+        cfg.insert("downloadPaths".into(), json!(p)); // « chemin vu par le client = chemin sur cette machine », un par ligne
+    }
+    if let Some(f) = env("DOWNLOAD_FOLDER") {
+        cfg.insert("downloadFolder".into(), json!(f)); // client « folder » : dossier où déposer les .torrent
+    }
     if let Some(m) = env("MEDIA_SERVER") {
         cfg.insert("mediaServer".into(), json!(m)); // 'plex' | 'jellyfin' ; vide = celui qui est renseigné
     }
@@ -120,7 +130,7 @@ impl AppState {
             config_file,
             tmdb: Tmdb::new(),
             torznab: Torznab::new(),
-            qbit: Qbit::new(),
+            dl: &crate::downloader::SHARED,
             plex: Plex::new(),
             jellyfin: Jellyfin::new(),
             history: Arc::new(History::new(dir("history.json", "HISTORY_FILE"))),
@@ -158,6 +168,20 @@ impl AppState {
     // ---- réglages
 
     /// Valeur d'un réglage (« indexer.url ») : texte, ou chaîne vide s'il n'est pas renseigné.
+    /// Réglages du client de téléchargement choisi (les champs sont les mêmes pour tous : clés `qbittorrent.*`).
+    pub fn dl_conf(&self) -> DlConf {
+        let category = self.c("qbittorrent.category");
+        DlConf {
+            kind: DlKind::parse(&self.c("downloader")),
+            url: self.c("qbittorrent.url"),
+            user: self.c("qbittorrent.user"),
+            pass: self.c("qbittorrent.pass"),
+            savepath: self.c("qbittorrent.savepath"),
+            category: if category.is_empty() { "arr".into() } else { category },
+            folder: self.c("downloadFolder"),
+        }
+    }
+
     pub fn c(&self, path: &str) -> String {
         self.cfg(path).unwrap_or_default()
     }
@@ -300,7 +324,7 @@ impl Deps for LiveDeps {
     }
     async fn qbit_add(&self, buf: &[u8], filename: &str) -> Res<Option<Added>> {
         let s = &self.state;
-        s.qbit.add_item(&s.c("qbittorrent.url"), &s.c("qbittorrent.user"), &s.c("qbittorrent.pass"), buf, filename, &s.c("qbittorrent.savepath"), &s.c("qbittorrent.category")).await
+        s.dl.add(&s.dl_conf(), buf, filename).await
     }
     async fn media_presence(&self, items: &[Value]) -> Res<Vec<Value>> {
         self.state.media_presence(items).await

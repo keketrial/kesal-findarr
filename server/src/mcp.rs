@@ -177,7 +177,7 @@ async fn dispatch(api: &Api, method: &str, params: &Value) -> Result<Value, (i64
                 "protocolVersion": version,
                 "capabilities": {"tools": {"listChanged": false}, "resources": {"listChanged": false, "subscribe": false}, "prompts": {"listChanged": false}},
                 "serverInfo": {"name": "kesal-findarr", "version": env!("CARGO_PKG_VERSION")},
-                "instructions": "Operate a running kesal-findarr (find a movie/series on TMDB, check what is already on Plex/Jellyfin, send the best release to qBittorrent, automatic follow-up, guest requests) and its Rangement feature (automatic media organizer: arrival folder -> TMDB identification -> library; tools prefixed rangement_). Downloads: only start one when the user asked for that title. Rangement: keep dry-run (Simulation) ON until the user explicitly agrees to real copies. Start with `findarr_status`; for the first setup of Rangement use the `setup_rangement` prompt."
+                "instructions": "Operate a running kesal-findarr (find a movie/series on TMDB, check what is already on Plex/Jellyfin, send the best release to the download client, automatic follow-up, guest requests) and its Rangement feature (automatic media organizer: arrival folder -> TMDB identification -> library; tools prefixed rangement_). Downloads: only start one when the user asked for that title. Rangement: keep dry-run (Simulation) ON until the user explicitly agrees to real copies. Start with `findarr_status`; for the first setup of Rangement use the `setup_rangement` prompt."
             }))
         }
         "ping" => Ok(json!({})),
@@ -251,7 +251,7 @@ pub fn setup_prompt(lang: Option<&str>) -> String {
 Ground rules\n\
 - Keep DRY-RUN mode ON (the default) the whole time. In dry-run nothing is copied, moved, renamed or deleted. Only disable it at the very end, after the user has reviewed the dry-run results and clearly said they want real copies. Never disable it on your own initiative, and never enable `auto_range` before that.\n\
 - Secrets (TMDB key, Plex token, Jellyfin key, Home Assistant token): prefer asking the user to type them in the web UI (Settings) at the app's address, so they never appear in this chat. If the user insists on pasting one here, accept it and pass it to the `rangement_configure` tool (tmdb_key, plex_token, jellyfin_key, ha_token). Never repeat a secret back.\n\
-- The TMDB key, Plex/Jellyfin and qBittorrent connections are inherited from kesal-findarr's own settings when the Rangement ones are empty: check `rangement_status` before asking for them again.\n\
+- The TMDB key, Plex/Jellyfin and download-client connections are those of kesal-findarr's own settings (Rangement copies them on every save): never ask for them again, they cannot be changed through this server.\n\
 - Change only what the user asked for; `rangement_configure` is a partial update.\n\
 \n\
 Checklist (do it step by step, confirming each step with the user before moving on)\n\
@@ -367,8 +367,8 @@ fn rangement_tools() -> Vec<Value> {
                     {"type": "string", "enum": ["keep", "simple", "plex", "custom"]},
                     {"type": "object", "properties": {"preset": {"type": "string", "enum": ["keep", "simple", "plex", "custom"]}, "movie": {"type": "string"}, "episode": {"type": "string"}, "season_folder": {"type": "string"}, "series_folder": {"type": "string"}}}
                 ]},
-                "plex_url": {"type": "string", "description": "e.g. http://host:32400 (empty to disable)."},
-                "jellyfin_url": {"type": "string", "description": "e.g. http://host:8096 (empty to disable)."},
+                "plex_url": {"type": "string", "description": "e.g. http://host:32400. Owned by the app's own Settings (the web UI copies it here on every save): a change made here is overwritten the next time those are saved - prefer leaving it alone."},
+                "jellyfin_url": {"type": "string", "description": "e.g. http://host:8096. Owned by the app's own Settings, like plex_url: leave it alone."},
                 "ha_url": {"type": "string", "description": "Home Assistant URL, e.g. http://host:8123 (empty to disable)."},
                 "ha_service": {"type": "string", "description": "Home Assistant notify service, e.g. notify.mobile_app_phone."},
                 "copy_method": {"type": "string", "enum": ["auto", "reflink", "hardlink", "copy"], "description": "auto = reflink, then hard link, then plain copy."},
@@ -1057,7 +1057,7 @@ fn findarr_tools() -> Vec<Value> {
         })
     };
     vec![
-        tool("findarr_status", "Overview of kesal-findarr: connections (TMDB, indexer, qBittorrent, Plex/Jellyfin) with their state, whether the Rangement feature is on, automatic follow-up (on/off, number of followed titles), pending alerts, pending guest requests and active qBittorrent downloads. Call this first.", json!({}), &[], true),
+        tool("findarr_status", "Overview of kesal-findarr: connections (TMDB, indexer, download client, Plex/Jellyfin) with their state, whether the Rangement feature is on, automatic follow-up (on/off, number of followed titles), pending alerts, pending guest requests and active qBittorrent downloads. Call this first.", json!({}), &[], true),
         tool("findarr_search_title", "Search a movie or TV series on TMDB (in the app's language). Returns tmdb_id, type, title, original title, year and a short overview. Use the tmdb_id with the other findarr_* tools.", json!({"q": {"type": "string", "description": "Title to search."}, "year": {"type": "string", "description": "Optional year, to rank matching results first."}}), &["q"], true),
         tool("findarr_check_library", "Is this title already on the media server (Plex or Jellyfin)? For a series, with `season` it tells which episodes are there. Read-only.", title_props(), &["title"], true),
         tool("findarr_series_overview", "For a TV series: each season with what the indexer offers (complete pack / separate episodes / nothing), what is already on the media server and what is upcoming. Read-only.", json!({"tmdb_id": {"type": "integer"}, "title": {"type": "string"}, "original_title": {"type": "string"}}), &["tmdb_id"], true),
@@ -1066,9 +1066,9 @@ fn findarr_tools() -> Vec<Value> {
             p["limit"] = json!({"type": "integer", "minimum": 1, "maximum": 60, "description": "Max releases returned (default 10)."});
             p
         }, &["title"], true),
-        tool("findarr_download", "Send ONE release to qBittorrent (starts a real download on the user's server and adds it to the download history). Only use it when the user asked for this title, with a release_id from `findarr_find_releases`. If several releases are needed (episodes of a season without pack), call it once per release. Answers duplicate=true if qBittorrent already had it.", json!({"release_id": {"type": "string", "description": "release_id from `findarr_find_releases`."}}), &["release_id"], false),
-        tool("findarr_downloads", "Active qBittorrent downloads of the app's category (name, progress, speed, state). Read-only.", json!({}), &[], true),
-        tool("findarr_download_history", "What the app sent to qBittorrent (newest first): date, name, size, source (manual / auto / guest), who, added or duplicate.", json!({"limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Default 15."}}), &[], true),
+        tool("findarr_download", "Send ONE release to the download client (qBittorrent, Transmission, Deluge or a watched folder) (starts a real download on the user's server and adds it to the download history). Only use it when the user asked for this title, with a release_id from `findarr_find_releases`. If several releases are needed (episodes of a season without pack), call it once per release. Answers duplicate=true if qBittorrent already had it.", json!({"release_id": {"type": "string", "description": "release_id from `findarr_find_releases`."}}), &["release_id"], false),
+        tool("findarr_downloads", "Active downloads of the app's category in the download client (name, progress, speed, state). Read-only.", json!({}), &[], true),
+        tool("findarr_download_history", "What the app sent to the download client (newest first): date, name, size, source (manual / auto / guest), who, added or duplicate.", json!({"limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Default 15."}}), &[], true),
         tool("findarr_watch_list", "Automatic follow-up: the followed titles (the app looks for them regularly and downloads new releases by itself), global on/off switch, quality preferences and the latest log lines.", json!({}), &[], true),
         tool("findarr_watch_add", "Follow a title automatically: the app will check regularly and download it as soon as a suitable release exists (it can start downloads later, by itself). For a series only the latest season (or `season`) and the following ones are followed. Ask the user first.", json!({"tmdb_id": {"type": "integer"}, "type": kind.clone(), "title": {"type": "string"}, "original_title": {"type": "string"}, "year": {"type": "string"}, "season": {"type": "integer", "minimum": 1, "description": "TV only: first season to follow (default: the latest one)."}}), &["tmdb_id", "type", "title"], false),
         tool("findarr_watch_remove", "Stop following a title. `key` is the type followed by the TMDB id, as listed by `findarr_watch_list` (e.g. tv1399, movie603).", json!({"key": {"type": "string", "description": "e.g. tv1399 or movie603."}}), &["key"], false),
@@ -1168,7 +1168,7 @@ pub async fn findarr_call(api: &Api, name: &str, args: &Map<String, Value>) -> R
             let qb = api.get("/api/qbit/status", &[]).await.ok();
             let pending = reqs.as_ref().and_then(|r| r["items"].as_array()).map(|a| a.iter().filter(|x| x["status"] == "pending").count());
             let mut hints = Vec::new();
-            for (k, label) in [("tmdb", "TMDB key"), ("indexer", "Torznab indexer"), ("qbit", "qBittorrent"), ("media", "Plex/Jellyfin")] {
+            for (k, label) in [("tmdb", "TMDB key"), ("indexer", "Torznab indexer"), ("qbit", "download client"), ("media", "Plex/Jellyfin")] {
                 match health[k]["ok"] {
                     Value::Bool(false) => hints.push(format!("{label} does not answer: {}", health[k]["msg"].as_str().unwrap_or(""))),
                     Value::Null => hints.push(format!("{label} is not configured (Settings of the web UI).")),
@@ -1229,7 +1229,7 @@ pub async fn findarr_call(api: &Api, name: &str, args: &Map<String, Value>) -> R
         "findarr_download" => {
             let id = need_str(args, "release_id")?;
             let r = api.post("/api/download", &json!({"releaseId": id})).await?;
-            Ok(if r["duplicate"] == true { "qBittorrent already had this release (duplicate): nothing new started.".into() } else { "Sent to qBittorrent: the download started.".to_string() })
+            Ok(if r["duplicate"] == true { "The download client already had this release (duplicate): nothing new started.".into() } else { "Sent to the download client: the download started.".to_string() })
         }
         "findarr_downloads" => {
             let r = api.get("/api/qbit/status", &[]).await?;

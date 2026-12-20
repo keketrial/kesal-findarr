@@ -28,14 +28,17 @@ services:
       - PUBLIC_URL=${PUBLIC_URL:-}
       - RELEASE_LANG=${RELEASE_LANG:-}
       - RANGEMENT=${RANGEMENT:-}          # off = pas d'onglet Rangement
+      - DOWNLOADER=${DOWNLOADER:-}        # qbittorrent (défaut) | transmission | deluge | folder
+      - DOWNLOAD_FOLDER=${DOWNLOAD_FOLDER:-}  # client « folder » : dossier où déposer les .torrent
+      - DOWNLOAD_PATHS=${DOWNLOAD_PATHS:-}    # facultatif : « chemin vu par le client = chemin ici » (Rangement)
       - MCP_TOKEN=${MCP_TOKEN:-}          # active le serveur MCP (assistant IA) : 32 caractères au moins, voir docs/mcp.md
     volumes:
       - ./data:/data
-      # Onglet Rangement (facultatif) : donnez accès aux dossiers, à la même adresse que dans qBittorrent si possible.
+      # Onglet Rangement (facultatif) : donnez accès aux dossiers, à la même adresse que dans le client de téléchargement si possible.
       # Le dossier de téléchargement et la bibliothèque doivent être sur le même disque pour une copie instantanée (sans doubler l'espace).
       # - /chemin/vers/telechargements:/downloads
       # - /chemin/vers/films:/media/films
       # - /chemin/vers/series:/media/series
-    # Plex, Jellyfin ou qBittorrent installés sur la machine hôte : http://host.docker.internal:PORT
+    # Plex, Jellyfin ou le client de téléchargement installés sur la machine hôte : http://host.docker.internal:PORT
     extra_hosts:
       - "host.docker.internal:host-gateway"

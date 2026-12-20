@@ -8,6 +8,12 @@ use std::sync::Mutex;
 
 const DEFAULT_CATEGORY: &str = "arr";
 
+/// Durée (ms) pendant laquelle un téléchargement fini reste affiché (FINISHED_VISIBLE_MIN, 15 min par défaut).
+pub fn finished_visible_ms() -> i64 {
+    let min = std::env::var("FINISHED_VISIBLE_MIN").ok().and_then(|v| v.parse::<f64>().ok()).filter(|v| *v != 0.0).unwrap_or(15.0);
+    (min * 60_000.0) as i64
+}
+
 pub struct Qbit {
     sid: Mutex<Option<String>>,
     finished_visible_ms: i64,

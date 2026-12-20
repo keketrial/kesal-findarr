@@ -22,8 +22,8 @@ export const setLang = lang => { localStorage.setItem('lang', lang); };
 
 // Valeurs par défaut des {variables} (ex. {srv} = Plex ou Jellyfin), valables pour tous les textes.
 // Le dernier serveur connu est gardé pour éviter un « Plex » furtif au chargement chez un utilisateur Jellyfin.
-const vars = { srv: localStorage.getItem('srv') || 'Plex' };
-export const setVars = v => { Object.assign(vars, v); if (v.srv) localStorage.setItem('srv', v.srv); };
+const vars = { srv: localStorage.getItem('srv') || 'Plex', client: localStorage.getItem('client') || 'qBittorrent' };
+export const setVars = v => { Object.assign(vars, v); if (v.srv) localStorage.setItem('srv', v.srv); if (v.client) localStorage.setItem('client', v.client); };
 
 export function t(key, params) {
   const s = (DICT[current] && DICT[current][key]) || key;

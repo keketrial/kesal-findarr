@@ -241,9 +241,9 @@ impl Watcher {
     async fn grab(&self, rel: &Release, label: &str) -> Res<()> {
         let buf = self.deps.get_file(&rel.id).await?;
         let ok = self.deps.qbit_add(&buf, &format!("release-{}.torrent", rel.id)).await?;
-        let Some(ok) = ok else { return Err(AppError::new(t("qBittorrent a refusé le fichier"))) };
+        let Some(ok) = ok else { return Err(AppError::new(t("Le client de téléchargement a refusé le fichier"))) };
         self.deps.history_add(json!({ "name": rel.name, "size": rel.size, "source": "auto", "status": if ok == Added::Duplicate { "duplicate" } else { "added" }, "label": label }));
-        self.log(if ok == Added::Duplicate { tf("ℹ️ {label} : déjà dans qBittorrent ({name})", &[("label", &label), ("name", &rel.name)]) } else { format!("📥 {label} : {}", rel.name) });
+        self.log(if ok == Added::Duplicate { tf("ℹ️ {label} : déjà dans le client de téléchargement ({name})", &[("label", &label), ("name", &rel.name)]) } else { format!("📥 {label} : {}", rel.name) });
         Ok(())
     }
 

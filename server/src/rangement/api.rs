@@ -527,8 +527,10 @@ struct SettingsIn {
     destinations: BTreeMap<Category, PathBuf>,
     film_libraries: Vec<PathBuf>,
     rules: Vec<Rule>,
-    plex_url: String,
-    jellyfin_url: String,
+    #[serde(default)]
+    plex_url: Option<String>,
+    #[serde(default)]
+    jellyfin_url: Option<String>,
     ha_url: String,
     #[serde(default)]
     ha_service: String,
@@ -548,17 +550,17 @@ struct SettingsIn {
     #[serde(default)]
     ha_token: String,
     #[serde(default)]
-    qbittorrent_url: String,
+    qbittorrent_url: Option<String>,
     #[serde(default)]
-    qbittorrent_user: String,
+    qbittorrent_user: Option<String>,
     /// Une correspondance par ligne : « chemin vu par qBittorrent = chemin sur cette machine ».
     #[serde(default)]
-    qbittorrent_paths: String,
+    qbittorrent_paths: Option<String>,
     #[serde(default)]
     qbittorrent_password: String,
 }
 
-fn parse_paths(t: &str) -> Result<BTreeMap<String, String>, String> {
+pub(crate) fn parse_paths(t: &str) -> Result<BTreeMap<String, String>, String> {
     let mut m = BTreeMap::new();
     for (n, l) in t.lines().enumerate() {
         let l = l.trim();
@@ -614,8 +616,8 @@ async fn api_settings_set(State(st): State<S>, Json(s): Json<SettingsIn>) -> R<V
     if let Some(f) = s.naming.formats() {
         naming::preview(&f).map_err(|e| bad(format!("format de nom invalide : {e}")))?;
     }
-    for (nom, u) in [("Plex", &s.plex_url), ("Jellyfin", &s.jellyfin_url), ("Home Assistant", &s.ha_url), ("qBittorrent", &s.qbittorrent_url)] {
-        let u = u.trim();
+    for (nom, u) in [("Plex", s.plex_url.as_deref()), ("Jellyfin", s.jellyfin_url.as_deref()), ("Home Assistant", Some(s.ha_url.as_str())), ("client de téléchargement", s.qbittorrent_url.as_deref())] {
+        let u = u.unwrap_or("").trim();
         if !u.is_empty() && !(u.starts_with("http://") || u.starts_with("https://")) {
             return Err(bad(format!("adresse de {nom} invalide : elle doit commencer par http:// ou https://")));
         }
@@ -628,13 +630,24 @@ async fn api_settings_set(State(st): State<S>, Json(s): Json<SettingsIn>) -> R<V
     cfg.destinations = s.destinations;
     cfg.film_libraries = s.film_libraries;
     cfg.rules = s.rules;
-    cfg.integrations.plex_url = s.plex_url.trim().to_string();
-    cfg.integrations.jellyfin_url = s.jellyfin_url.trim().to_string();
+    // Les connexions viennent des réglages de l'appli : un champ absent (cas de l'interface) laisse la valeur telle quelle.
+    if let Some(u) = &s.plex_url {
+        cfg.integrations.plex_url = u.trim().to_string();
+    }
+    if let Some(u) = &s.jellyfin_url {
+        cfg.integrations.jellyfin_url = u.trim().to_string();
+    }
     cfg.integrations.ha_url = s.ha_url.trim().to_string();
     cfg.integrations.ha_service = s.ha_service.trim().to_string();
-    cfg.integrations.qbittorrent_url = s.qbittorrent_url.trim().to_string();
-    cfg.integrations.qbittorrent_user = s.qbittorrent_user.trim().to_string();
-    cfg.integrations.qbittorrent_paths = parse_paths(&s.qbittorrent_paths).map_err(bad)?;
+    if let Some(u) = &s.qbittorrent_url {
+        cfg.integrations.qbittorrent_url = u.trim().to_string();
+    }
+    if let Some(u) = &s.qbittorrent_user {
+        cfg.integrations.qbittorrent_user = u.trim().to_string();
+    }
+    if let Some(p) = &s.qbittorrent_paths {
+        cfg.integrations.qbittorrent_paths = parse_paths(p).map_err(bad)?;
+    }
     if cfg.essai != s.essai {
         let msg = if s.essai { "Mode essai à blanc ACTIVÉ" } else { "Mode essai à blanc DÉSACTIVÉ : les rangements seront réels" };
         drop(cfg);
@@ -1419,15 +1432,15 @@ mod tests_masquer {
     }
 }
 
-/// Reprend les connexions déjà saisies dans findarr (TMDB, Plex, Jellyfin, qBittorrent) pour ne rien ressaisir.
-/// Ne remplit que ce qui est vide : ce qui a été réglé à la main dans l'onglet Rangement n'est jamais écrasé.
+/// Les connexions (TMDB, Plex, Jellyfin, client de téléchargement) se règlent à UN seul endroit : les réglages de findarr.
+/// Le Rangement les recopie à chaque enregistrement ; une valeur vide chez findarr n'efface rien chez lui.
 pub async fn inherit(st: &S, get: &(dyn Fn(&str) -> String + Sync)) {
     let mut cfg = st.cfg.write().await;
     let mut sec = Secrets::load(&cfg.data_dir);
     let mut changed = false;
     let mut fill = |dst: &mut String, v: String| {
         let v = v.trim().to_string();
-        if dst.trim().is_empty() && !v.is_empty() {
+        if *dst != v && !v.is_empty() {
             *dst = v;
             changed = true;
         }
@@ -1437,10 +1450,33 @@ pub async fn inherit(st: &S, get: &(dyn Fn(&str) -> String + Sync)) {
     fill(&mut sec.jellyfin, get("jellyfin.key"));
     fill(&mut sec.qbittorrent, get("qbittorrent.pass"));
     // une adresse reprise sans son jeton n'enverrait rien : on reprend l'adresse seulement si le service est configuré dans findarr
+    // Une adresse qui change emmène son secret : celui de l'appli, ou rien s'il est vide (l'ancien jeton ne part jamais vers un autre hôte).
+    let same = |a: &str, b: &str| a.trim_end_matches('/') == b.trim().trim_end_matches('/');
+    if !get("plex.url").trim().is_empty() && !same(&cfg.integrations.plex_url, &get("plex.url")) && get("plex.token").trim().is_empty() {
+        sec.plex.clear();
+    }
+    if !get("jellyfin.url").trim().is_empty() && !same(&cfg.integrations.jellyfin_url, &get("jellyfin.url")) && get("jellyfin.key").trim().is_empty() {
+        sec.jellyfin.clear();
+    }
+    if !get("qbittorrent.url").trim().is_empty() && !same(&cfg.integrations.qbittorrent_url, &get("qbittorrent.url")) && get("qbittorrent.pass").trim().is_empty() {
+        sec.qbittorrent.clear();
+    }
     fill(&mut cfg.integrations.plex_url, get("plex.url"));
     fill(&mut cfg.integrations.jellyfin_url, get("jellyfin.url"));
     fill(&mut cfg.integrations.qbittorrent_url, get("qbittorrent.url"));
     fill(&mut cfg.integrations.qbittorrent_user, get("qbittorrent.user"));
+    let kind = crate::downloader::Kind::parse(&get("downloader")).id().to_string();
+    if cfg.integrations.downloader != kind {
+        cfg.integrations.downloader = kind;
+        changed = true;
+    }
+    if let Ok(map) = parse_paths(&get("downloadPaths")) {
+        // une table vide est une vraie valeur : l'utilisateur l'a vidée dans les réglages de l'appli (la migration, elle, est faite avant)
+        if cfg.integrations.qbittorrent_paths != map {
+            cfg.integrations.qbittorrent_paths = map;
+            changed = true;
+        }
+    }
     if !changed {
         return;
     }

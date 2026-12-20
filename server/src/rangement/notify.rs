@@ -144,17 +144,32 @@ pub async fn test_all(cfg: &Config, sec: &Secrets) -> Value {
     };
     res.insert("ha".into(), ha);
     // qBittorrent
-    let qb = if cfg.integrations.qbittorrent_url.is_empty() || sec.qbittorrent.is_empty() {
+    let conf = download_conf(&cfg.integrations, &sec.qbittorrent);
+    let qb = if conf.kind == crate::downloader::Kind::Folder || conf.url.is_empty() {
         serde_json::json!({"ok": null, "message": "non configuré"})
     } else {
-        match crate::rangement::qbit::fetch(&cfg.integrations.qbittorrent_url, &cfg.integrations.qbittorrent_user, &sec.qbittorrent).await {
+        match crate::downloader::SHARED.torrents(&conf).await {
             Ok(l) => {
                 let done = l.iter().filter(|t| t.progress >= 1.0).count();
-                serde_json::json!({"ok": true, "message": format!("qBittorrent répond : {} torrent(s), {} terminé(s)", l.len(), done)})
+                serde_json::json!({"ok": true, "message": format!("{} répond : {} torrent(s), {} terminé(s)", conf.kind.label(), l.len(), done)})
             }
             Err(e) => serde_json::json!({"ok": false, "message": e}),
         }
     };
     res.insert("qbittorrent".into(), qb);
+    res.insert("client".into(), conf.kind.label().into());
     Value::Object(res)
+}
+
+/// Réglages du client de téléchargement tels que le Rangement les connaît (recopiés depuis les réglages de l'appli).
+pub fn download_conf(i: &crate::rangement::config::Integrations, pass: &str) -> crate::downloader::Conf {
+    crate::downloader::Conf {
+        kind: crate::downloader::Kind::parse(&i.downloader),
+        url: i.qbittorrent_url.trim().to_string(),
+        user: i.qbittorrent_user.clone(),
+        pass: pass.to_string(),
+        savepath: String::new(),
+        category: String::new(),
+        folder: String::new(),
+    }
 }

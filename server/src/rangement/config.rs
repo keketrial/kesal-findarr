@@ -117,6 +117,9 @@ pub struct Integrations {
     /// qBittorrent (API Web) : sert à savoir qu'un téléchargement est terminé. Le mot de passe est dans `secrets.json`.
     #[serde(default)]
     pub qbittorrent_url: String,
+    /// Client de téléchargement choisi dans les réglages de l'appli : qbittorrent (défaut), transmission, deluge, folder.
+    #[serde(default)]
+    pub downloader: String,
     #[serde(default)]
     pub qbittorrent_user: String,
     /// Chemin vu par qBittorrent → chemin sur cette machine (ex. « /downloads » → « /run/media/kev/Sauvegarde/Torrents »).

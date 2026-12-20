@@ -2,7 +2,7 @@
 
 `kesal-findarr mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server that lets an AI assistant
 (Claude Code, Claude Desktop, any MCP client) use kesal-findarr for you: look a title up, check what is already on
-Plex/Jellyfin, pick a release and send it to qBittorrent, manage the automatic follow-up, the alerts and the guests'
+Plex/Jellyfin, pick a release and send it to the download client (qBittorrent, Transmission, Deluge…), manage the automatic follow-up, the alerts and the guests'
 requests, and run the **Rangement** tab (identify, simulate, file, undo).
 
 It speaks MCP over **stdio** (newline-delimited JSON-RPC 2.0) and relays to the HTTP API of a kesal-findarr instance
@@ -29,7 +29,7 @@ revokes the access.
 **What the token opens.** It acts as the owner, but only on a fixed list of routes: search, library check, releases,
 download, follow-up, alerts, guest requests, download history, connection status and the Rangement API. It does **not**
 open the settings (keys, URLs, passwords), the guest accounts, the owner password or the language. A leaked token cannot
-read your TMDB/Plex/qBittorrent secrets or create accounts, but it can start downloads and (with the confirmation
+read your TMDB/Plex/download-client secrets or create accounts, but it can start downloads and (with the confirmation
 phrase) real file operations: keep it as private as a password, and never put it in a shared file.
 
 ## 2. Register it
@@ -74,12 +74,12 @@ answers with an error that explains what to fix.
 
 | Tool | What it does |
 |---|---|
-| `findarr_status` | Connections (TMDB, indexer, qBittorrent, Plex/Jellyfin), Rangement on/off, follow-up, alerts, pending requests, active downloads, hints. |
+| `findarr_status` | Connections (TMDB, indexer, download client, Plex/Jellyfin), Rangement on/off, follow-up, alerts, pending requests, active downloads, hints. |
 | `findarr_search_title` | TMDB search (movies and series): tmdb_id, type, title, year, overview. |
 | `findarr_check_library` | Is it already on Plex/Jellyfin? Which episodes of a season? |
 | `findarr_series_overview` | Per season: what the indexer offers (pack / episodes), what is on the server, what is upcoming. |
 | `findarr_find_releases` | Releases for a movie, a season or an episode, ranked like the web UI. Read-only. |
-| `findarr_download` | Send one release to qBittorrent. |
+| `findarr_download` | Send one release to the download client. |
 | `findarr_downloads`, `findarr_download_history` | Active downloads; what the app sent (newest first). |
 | `findarr_watch_list`, `_add`, `_remove`, `_configure`, `_run` | Automatic follow-up: list, follow a title, stop, switch/quality preferences, run now. |
 | `findarr_alerts`, `findarr_dismiss_alert` | Pending alerts; dismiss one or all. |

@@ -36,7 +36,7 @@ const TIPS = {
   simulation: "Tout ce qui serait fait : fichiers, volume, dossiers créés, renommages, doublons. Rien n'est écrit.",
   auto: "Analyse seule toutes les N minutes, range ce qui est sûr et remplace les versions nettement moins bonnes. Les doutes attendent votre choix.",
   services: "Après un rangement, Plex / Jellyfin rafraîchissent seulement le dossier concerné. Facultatif.",
-  qbittorrent: "Facultatif. L'appli demande à qBittorrent si le téléchargement est terminé (100 %) au lieu de deviner avec un délai. Il faut l'adresse de son interface Web, l'identifiant, le mot de passe, et la correspondance entre ses dossiers et les vôtres.",
+  qbittorrent: "Facultatif. L'appli demande à votre client de téléchargement (réglé dans ⚙️ Réglages de l'appli) si le téléchargement est terminé (100 %) au lieu de deviner avec un délai. Il faut l'adresse de son interface Web, l'identifiant, le mot de passe, et la correspondance entre ses dossiers et les vôtres.",
   attente: "Chaque élément arrivé et ce que l'appli en ferait. Rien n'est exécuté en simulation.",
   trier: "Quand l'appli hésite, elle ne range pas : vous choisissez la bonne fiche, elle s'en souvient.",
   historique: "Les rangements effectués. Chacun peut être annulé : seuls les fichiers créés sont retirés.",
@@ -47,10 +47,17 @@ const helpBtn = (a) => `<button class="help-btn" type="button" data-tip-for="${a
 const short = (p, n = 70) => { p = String(p); return p.length > n ? "…" + p.slice(-n) : p; };
 
 // ---------- navigation ----------
-const TABS = [
+const Q = new URLSearchParams(location.search);
+const EMBED = Q.has("embed");
+const ONLY_SETTINGS = Q.has("reglages"); // affiché DANS les réglages de l'appli : seule la vue Réglages, sans en-tête ni onglets
+const toParent = (m) => { try { parent.postMessage(Object.assign({ kesalRangement: true }, m), location.origin); } catch (e) {} };
+if (ONLY_SETTINGS) document.documentElement.classList.add("only-settings");
+const TABS_ALL = [
   ["accueil", "tab_home"], ["simulation", "tab_sim"], ["plan", "tab_plan"], ["trier", "tab_sort"], ["historique", "tab_history"],
   ["bibliotheque", "tab_library"], ["regroupement", "tab_regroup"], ["reglages", "tab_settings"], ["journal", "tab_log"], ["apropos", "tab_about"],
 ];
+// Intégré à l'appli, les réglages ne sont plus un onglet d'ici : ils sont dans ⚙️ Réglages de l'appli (un seul endroit).
+const TABS = EMBED && !ONLY_SETTINGS ? TABS_ALL.filter((x) => x[0] !== "reglages") : TABS_ALL;
 const VIEWS = {}; // rempli plus bas : id → fonction qui dessine l'onglet
 const dirty = new Set(); // onglets à redessiner la prochaine fois qu'on les ouvre
 const scrollOf = {};
@@ -58,7 +65,7 @@ function invalidate(...ids) { (ids.length ? ids : Object.keys(VIEWS)).forEach((i
 function route() {
   scrollOf[S.view] = window.scrollY;
   const v = (location.hash || "#/accueil").replace("#/", "").split("?")[0];
-  S.view = TABS.some((x) => x[0] === v) ? v : "accueil";
+  S.view = ONLY_SETTINGS ? "reglages" : TABS.some((x) => x[0] === v) ? v : "accueil";
   render();
 }
 // ---------- sélecteur de mode (en haut) ----------
@@ -87,7 +94,8 @@ function renderTabs() {
   const c = counts();
   const badge = { plan: (c.ranger || 0) + (c.doublon || 0) + (c.attendre || 0), trier: c.a_trier || 0 };
   $("#tabs").innerHTML = TABS.map(([id, k]) =>
-    `<a href="#/${id}" class="${S.view === id ? "on" : ""}">${t(k)}${badge[id] ? `<span class="n">${badge[id]}</span>` : ""}</a>`).join("");
+    `<a href="#/${id}" class="${S.view === id ? "on" : ""}">${t(k)}${badge[id] ? `<span class="n">${badge[id]}</span>` : ""}</a>`).join("")
+    + (EMBED && !ONLY_SETTINGS ? `<a href="#/reglages" data-app-settings>⚙️ ${t("tab_settings")}</a>` : "");
 }
 async function refreshStatus() {
   let fresh; try { fresh = await api("/api/rangement/status"); } catch (e) { return; }
@@ -557,11 +565,10 @@ async function vLibrary(v, cached) {
 async function vSettings(v) {
   const s = S.settings = await api("/api/rangement/settings");
   const secTag = (x) => x.ok ? `<span class="tag ok">enregistrée</span>` : `<span class="tag warn">non renseignée</span>`;
-  v.innerHTML = `<h2>Réglages</h2><p class="lead">Tout se règle ici. Le bouton <b>?</b> à côté de chaque réglage explique à quoi il sert.</p>
+  v.innerHTML = `<h2>Réglages</h2><p class="lead">Dossiers, noms des fichiers et fonctionnement du rangement. Le bouton <b>?</b> à côté de chaque réglage explique à quoi il sert.</p>
   ${s.dossiers_introuvables.length ? `<div class="banner"><span>⚠️</span><span>Dossiers introuvables sur cette machine : ${s.dossiers_introuvables.map((p) => `<span class="mono">${esc(p)}</span>`).join(", ")}</span></div>` : ""}
-  <div class="card"><h3 style="margin-top:0">TMDB — titres et affiches ${helpBtn("tmdb")}</h3>
-    <label class="field"><span>Clé API ou jeton d'accès ${secTag(s.secrets.tmdb)}</span>
-      <div class="inline"><input id="s_tmdb" type="password" autocomplete="off" placeholder="Coller ici pour la remplacer (laisser vide = inchangée)"><button class="btn" id="b_tmdbtest" type="button">${t("test")}</button></div></label>
+  <div class="banner info"><span>ℹ️</span><span>Les <b>connexions</b> (clé TMDB, Plex ou Jellyfin, client de téléchargement) se règlent plus haut, dans les réglages de l'appli : elles servent aussi au Rangement.</span></div>
+  <div class="card"><h3 style="margin-top:0">Titres et affiches ${helpBtn("tmdb")}</h3>
     <label class="field"><span>Langue des titres ${helpBtn("langue")}</span>
       <select id="s_lang">${[["fr-FR", "Français"], ["es-ES", "Español"], ["en-US", "English"], ["de-DE", "Deutsch"], ["it-IT", "Italiano"], ["pt-PT", "Português"]].map(([c, n]) => `<option value="${c}" ${s.language === c ? "selected" : ""}>${n} (${c})</option>`).join("")}</select></label></div>
 
@@ -602,22 +609,11 @@ async function vSettings(v) {
       <label class="field"><span>Analyse automatique toutes les (min) ${helpBtn("auto")}</span><input id="s_interval" type="number" min="0" value="${s.scan_interval_min}"></label></div>
     <label class="field" style="display:flex;gap:10px;align-items:center"><input id="s_auto" type="checkbox" style="width:auto;min-height:0" ${s.auto_range ? "checked" : ""}><span>Ranger seul ce qui est sûr après chaque analyse (hors essai à blanc)</span></label></div>
 
-  <div class="card"><h3 style="margin-top:0">Plex, Jellyfin, Home Assistant ${helpBtn("services")}</h3>
-    <div class="banner info"><span>ℹ️</span><span>Après un rangement réel, Plex et Jellyfin sont prévenus pour rafraîchir leur bibliothèque. « Tester » ne fait que lire, rien n'est modifié chez eux.</span></div>
-    <div class="two"><label class="field"><span>Adresse de Plex</span><input id="s_plexurl" value="${esc(s.plex_url)}" placeholder="http://192.168.1.10:32400"></label>
-      <label class="field"><span>Jeton Plex ${secTag(s.secrets.plex)}</span><input id="s_plextok" type="password" autocomplete="off" placeholder="vide = inchangé"></label></div>
-    <div class="two"><label class="field"><span>Adresse de Jellyfin</span><input id="s_jfurl" value="${esc(s.jellyfin_url)}" placeholder="http://192.168.1.10:8096"></label>
-      <label class="field"><span>Clé API Jellyfin ${secTag(s.secrets.jellyfin)}</span><input id="s_jftok" type="password" autocomplete="off" placeholder="vide = inchangée"></label></div>
+  <div class="card"><h3 style="margin-top:0">Notifications Home Assistant (facultatif) ${helpBtn("services")}</h3>
     <div class="two"><label class="field"><span>Adresse de Home Assistant</span><input id="s_haurl" value="${esc(s.ha_url)}" placeholder="http://192.168.1.20:8123"></label>
       <label class="field"><span>Jeton Home Assistant ${secTag(s.secrets.ha)}</span><input id="s_hatok" type="password" autocomplete="off" placeholder="vide = inchangé"></label></div>
     <label class="field"><span>Service de notification Home Assistant (facultatif)</span><input id="s_haserv" value="${esc(s.ha_service)}" placeholder="notify.mobile_app_mon_iphone"></label>
-    <h4 style="margin:14px 0 4px">qBittorrent : savoir quand un téléchargement est terminé ${helpBtn("qbittorrent")}</h4>
-    <div class="banner info"><span>ℹ️</span><span>Sans cette option, l'appli devine qu'un fichier est fini quand il n'a plus changé depuis un moment. Avec elle, <b>qBittorrent le dit lui-même</b> : le fichier est rangeable dès qu'il est à 100 %, et jamais avant, même si le téléchargement ralentit ou se met en pause.</span></div>
-    <div class="two"><label class="field"><span>Adresse de qBittorrent</span><input id="s_qburl" value="${esc(s.qbittorrent_url)}" placeholder="http://192.168.1.40:8085"></label>
-      <label class="field"><span>Identifiant qBittorrent</span><input id="s_qbuser" value="${esc(s.qbittorrent_user)}" placeholder="admin" autocomplete="off"></label></div>
-    <label class="field"><span>Mot de passe qBittorrent ${secTag(s.secrets.qbittorrent)}</span><input id="s_qbpass" type="password" autocomplete="off" placeholder="vide = inchangé"></label>
-    <label class="field"><span>Correspondance des dossiers (une ligne par dossier : « vu par qBittorrent = sur ce PC »)</span><textarea id="s_qbpaths" rows="3" spellcheck="false" placeholder="/downloads = /run/media/kev/Sauvegarde/Torrents">${esc(s.qbittorrent_paths)}</textarea></label>
-    <button class="btn" id="b_svctest" type="button">Tester les services</button> <span id="svcres" class="muted"></span></div>
+    <button class="btn" id="b_svctest" type="button">Tester les connexions</button> <span id="svcres" class="muted"></span></div>
   <div class="save-bar"><span class="muted" id="saveInfo"></span><button class="btn primary" id="saveBtn" type="button">${t("save")}</button></div>`;
   drawInputs(); drawFilmLibs(); drawRules();
   // cases à cocher ⇄ formats (les formats restent modifiables à la main dans « Formats avancés »)
@@ -658,17 +654,12 @@ async function vSettings(v) {
   v.querySelectorAll("[data-pickdest]").forEach((b) => b.onclick = async () => {
     const inp = v.querySelector(`[data-dest="${b.dataset.pickdest}"]`); const p = await pickFolder(inp.value, catName(b.dataset.pickdest)); if (p) inp.value = p;
   });
-  $("#b_tmdbtest").onclick = async () => {
-    const key = $("#s_tmdb").value.trim();
-    if (key) { await save(true); }
-    const r = await api("/api/rangement/tmdb/test", { method: "POST" }); toast(r.message);
-  };
   $("#saveBtn").onclick = () => save(false);
   $("#b_svctest").onclick = async () => {
     await save(true); $("#svcres").textContent = "Test en cours…";
     const r = await api("/api/rangement/services/test", { method: "POST" });
     const f = (n, x) => `${n} : ${x.ok === null ? "non configuré" : (x.ok ? "✓ " : "✗ ") + x.message}`;
-    $("#svcres").innerHTML = [f("Plex", r.plex), f("Jellyfin", r.jellyfin), f("Home Assistant", r.ha), f("qBittorrent", r.qbittorrent)].map(esc).join("<br>");
+    $("#svcres").innerHTML = [f("Plex", r.plex), f("Jellyfin", r.jellyfin), f("Home Assistant", r.ha), f(r.client || "Client de téléchargement", r.qbittorrent)].map(esc).join("<br>");
   };
 }
 function drawInputs() {
@@ -714,14 +705,13 @@ function collect() {
 async function save(quiet) {
   collect(); const s = S.settings;
   const body = { language: s.language, inputs: s.inputs.filter((i) => i.path), destinations: s.destinations, film_libraries: s.film_libraries, rules: s.rules,
-    plex_url: $("#s_plexurl").value, jellyfin_url: $("#s_jfurl").value, ha_url: $("#s_haurl").value, ha_service: $("#s_haserv").value,
+    ha_url: $("#s_haurl").value, ha_service: $("#s_haserv").value,
     naming: { preset: $("#n_preset").value, movie: $("#n_movie").value, episode: $("#n_episode").value, season_folder: $("#n_season").value, series_folder: $("#n_series").value },
     essai: $("#s_essai").checked, copy_method: $("#s_method").value, scan_interval_min: Math.max(0, +$("#s_interval").value || 0), auto_range: $("#s_auto").checked,
-    tmdb_key: $("#s_tmdb").value, plex_token: $("#s_plextok").value, jellyfin_key: $("#s_jftok").value, ha_token: $("#s_hatok").value,
-    qbittorrent_url: $("#s_qburl").value, qbittorrent_user: $("#s_qbuser").value, qbittorrent_paths: $("#s_qbpaths").value, qbittorrent_password: $("#s_qbpass").value };
+    ha_token: $("#s_hatok").value };
   if (S.status && S.status.essai && !body.essai &&
       !confirm("Vous allez DÉSACTIVER l'essai à blanc.\n\nÀ partir de maintenant, « Ranger » copiera réellement dans votre bibliothèque (chaque rangement reste annulable depuis l'Historique).\n\nContinuer ?")) { $("#s_essai").checked = true; return; }
-  try { const res = await api("/api/rangement/settings", { method: "POST", body }); if (res.jetons_effaces && res.jetons_effaces.length) toast("Adresse modifiée : saisissez à nouveau le jeton de " + res.jetons_effaces.join(", "));  if (!quiet) toast(t("saved")); invalidate("accueil", "plan", "trier", "historique", "bibliotheque"); await refreshStatus(); if (!quiet) vSettings(pane("reglages")); }
+  try { const res = await api("/api/rangement/settings", { method: "POST", body }); if (res.jetons_effaces && res.jetons_effaces.length) toast("Adresse modifiée : saisissez à nouveau le jeton de " + res.jetons_effaces.join(", "));  if (!quiet) { toast(t("saved")); toParent({ saved: true }); } invalidate("accueil", "plan", "trier", "historique", "bibliotheque"); await refreshStatus(); if (!quiet) vSettings(pane("reglages")); }
   catch (e) { toast("Erreur : " + e.message); }
 }
 
@@ -810,4 +800,16 @@ $("#btnScan").onclick = async () => {
   try { await api("/api/rangement/scan", { method: "POST" }); wasScanning = true; await refreshStatus(); } catch (e) { toast("Erreur : " + e.message); }
 };
 window.addEventListener("hashchange", route);
-(async () => { await refreshStatus(); await loadPlan(); route(); setInterval(tick, 2000); setTimeout(prewarm, 400); })();
+// Intégré à l'appli : « Réglages » ouvre les réglages de l'appli (un seul endroit pour tout régler).
+document.addEventListener("click", (e) => {
+  const a = e.target.closest && e.target.closest('a[href="#/reglages"]');
+  if (a && EMBED && !ONLY_SETTINGS) { e.preventDefault(); toParent({ goto: "settings" }); }
+});
+// Panneau dans les réglages de l'appli : le parent donne la hauteur du cadre (pas de défilement dans le cadre).
+if (ONLY_SETTINGS) {
+  let last = 0;
+  const report = () => { const h = document.documentElement.scrollHeight; if (Math.abs(h - last) > 2) { last = h; toParent({ height: h }); } };
+  new ResizeObserver(report).observe(document.body);
+  setInterval(report, 1000);
+}
+(async () => { await refreshStatus(); await loadPlan(); route(); setInterval(tick, 2000); if (!ONLY_SETTINGS) setTimeout(prewarm, 400); })();

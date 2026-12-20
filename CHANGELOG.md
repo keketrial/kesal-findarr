@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.3.0
+
+- **Le client de téléchargement se choisit** : qBittorrent (comme avant, par défaut), **Transmission**, **Deluge**, ou un **dossier surveillé** (le .torrent y est déposé ; rTorrent, aria2, Synology Download Station… le prennent de là). Choix dans ⚙️ Réglages ou par `DOWNLOADER` ; le test de connexion, l'envoi, la détection des doublons et le suivi des téléchargements en cours marchent avec chacun (testés contre de vrais Transmission 4 et Deluge 2). Rien à changer pour une installation existante : sans choix, c'est qBittorrent.
+- **Un seul endroit pour les réglages** : les connexions (TMDB, Plex/Jellyfin, client de téléchargement) ne se saisissent plus qu'une fois, dans ⚙️ Réglages ; le Rangement les reprend à chaque enregistrement (avant, il en gardait une copie qu'il fallait régler à part). Les réglages propres au rangement (dossiers d'arrivée et de destination, règles, noms de fichiers, mode Simulation/Manuel/Auto) sont dans un bloc « 🗂️ Rangement » de la même page ; l'onglet Rangement ne garde que le travail (accueil, plan, à trier, historique…) et renvoie vers ⚙️ Réglages.
+- Le Rangement sait qu'un téléchargement est fini avec qBittorrent, Transmission et Deluge. La correspondance des dossiers (« chemin vu par le client = chemin ici ») passe dans ⚙️ Réglages ; une correspondance déjà réglée dans le Rangement y est reprise toute seule.
+- Les textes qui disaient « qBittorrent » nomment maintenant le client choisi.
+- Corrections trouvées à la relecture : le cadre Rangement ne renvoie plus d'anciennes adresses de connexion ; une adresse qui change n'emporte plus l'ancien jeton vers un autre hôte ; sans étiquettes (Transmission 3, Deluge sans module Label) la liste des téléchargements montre tout au lieu de rien ; un refus d'ajout par Deluge n'est plus compté comme « déjà présent » ; la correspondance des dossiers peut être vidée et est vérifiée à l'enregistrement ; un invité autorisé à télécharger voit le bon nom de client.
+
 ## 2.2.1
 
 - **La version du serveur s'affiche en bas de l'interface** (« kesal-findarr v2.2.1 », avec un lien vers les notes de version), pour le propriétaire comme pour les invités. Elle vient du serveur (`version` dans `/api/config`) : c'est bien celle du programme qui tourne, pas celle de la page restée en cache.

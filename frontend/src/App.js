@@ -11,7 +11,9 @@ import { t, LANGS, getLang, setLang, setVars, date } from './i18n';
 import './App.css';
 
 const SERVER_NAMES = { plex: 'Plex', jellyfin: 'Jellyfin' };
-const EMPTY = { tmdbKey: '', indexerName: '', indexerUrl: '', indexerKey: '', tmdbLanguage: '', tmdbRegion: '', qbitUrl: '', qbitUser: '', qbitPass: '', qbitSavepath: '', qbitCategory: '', plexUrl: '', plexToken: '', jellyfinUrl: '', jellyfinKey: '', mediaServer: 'plex', speed: '', processingTime: '', releaseLang: 'fr', publicUrl: '', gName: '', gPw: '', gDl: false };
+const CLIENT_NAMES = { qbittorrent: 'qBittorrent', transmission: 'Transmission', deluge: 'Deluge', folder: 'Dossier surveillé' };
+const CLIENT_PLACEHOLDERS = { qbittorrent: 'http://host.docker.internal:8080', transmission: 'http://host.docker.internal:9091', deluge: 'http://host.docker.internal:8112' };
+const EMPTY = { tmdbKey: '', indexerName: '', indexerUrl: '', indexerKey: '', tmdbLanguage: '', tmdbRegion: '', qbitUrl: '', qbitUser: '', qbitPass: '', qbitSavepath: '', qbitCategory: '', downloader: 'qbittorrent', dlFolder: '', dlPaths: '', plexUrl: '', plexToken: '', jellyfinUrl: '', jellyfinKey: '', mediaServer: 'plex', speed: '', processingTime: '', releaseLang: 'fr', publicUrl: '', gName: '', gPw: '', gDl: false };
 
 function Field({ label, value, onChange, type = 'text', placeholder }) {
   return (
@@ -23,6 +25,20 @@ function Field({ label, value, onChange, type = 'text', placeholder }) {
 }
 
 // Un bloc de réglages avec le résultat du dernier test de connexion.
+// Les réglages propres au rangement (dossiers, noms, mode) : la page du Rangement, sans son en-tête, dans un cadre qui prend sa hauteur.
+function RangementSettings() {
+  const [h, setH] = useState(640);
+  useEffect(() => {
+    const on = e => {
+      if (e.origin !== window.location.origin || !e.data || !e.data.kesalRangement) return;
+      if (e.data.height) setH(Math.min(6000, Math.max(300, Math.ceil(e.data.height) + 6)));
+    };
+    window.addEventListener('message', on);
+    return () => window.removeEventListener('message', on);
+  }, []);
+  return <iframe className="rgsettings" title={t('🗂️ Rangement')} src="/rangement/?embed=1&reglages=1" style={{ height: h }} />;
+}
+
 function Group({ title, hint, h, children }) {
   return (
     <section className="group">
@@ -51,7 +67,7 @@ function Alerts({ items, onOpen, onDismiss, onDismissAll }) {
   const label = a => a.kind === 'movie' ? t('🎬 Le film est sorti')
     : a.kind === 'season' ? (a.count > 1 ? t('🆕 Nouvelle saison : saison {s} ({n} épisodes)', { s: a.season, n: a.count }) : t('🆕 Nouvelle saison : saison {s}', { s: a.season }))
     : t('🆕 Nouvel épisode : saison {s}, épisode {e}', { s: a.season, e: a.episode });
-  const state = a => a.state === 'plex' ? t('✅ Déjà sur {srv}') : a.state === 'sent' ? t('📥 Envoyé à qBittorrent') : t('🔎 Pas encore récupéré');
+  const state = a => a.state === 'plex' ? t('✅ Déjà sur {srv}') : a.state === 'sent' ? t('📥 Envoyé à {client}') : t('🔎 Pas encore récupéré');
   return (
     <div className="alerts">
       <div className="pfhead">
@@ -355,6 +371,16 @@ function App() {
   const dismissAlert = key => { setAlerts(a => a.filter(x => x.key !== key)); axios.post('/api/alerts/dismiss', { key }).catch(() => {}); };
   const dismissAllAlerts = () => { setAlerts([]); axios.post('/api/alerts/dismiss', { all: true }).catch(() => {}); };
   const openTab = v => { if (v !== live.current.view) go(v); };
+  // Depuis l'onglet Rangement, « Réglages » ouvre les réglages de l'appli (un seul endroit pour tout régler).
+  useEffect(() => {
+    const on = e => {
+      if (e.origin !== window.location.origin || !e.data || !e.data.kesalRangement || e.data.goto !== 'settings') return;
+      if (live.current.view !== 'settings') go('settings');
+      setTimeout(() => document.getElementById('rg-settings')?.scrollIntoView({ behavior: 'smooth' }), 400);
+    };
+    window.addEventListener('message', on);
+    return () => window.removeEventListener('message', on);
+  }, [go]);
   const leaveSettings = () => goBack(() => go('search', true));
   useEffect(() => {
     if (!notice) return;
@@ -367,12 +393,12 @@ function App() {
   const loadConfig = useCallback(async () => {
     try {
       const { data } = await axios.get('/api/config');
-      setVars({ srv: SERVER_NAMES[data.server || data.mediaServer] || 'Plex' });
+      setVars({ srv: SERVER_NAMES[data.server || data.mediaServer] || 'Plex', ...(data.guest ? (data.client ? { client: data.client === 'Dossier surveillé' ? t('Dossier surveillé') : data.client } : {}) : { client: data.downloader === 'folder' ? t('Dossier surveillé') : (CLIENT_NAMES[data.downloader] || 'qBittorrent') }) });
       setStatus(data);
       if (isGuest) return data; // un invité ne reçoit pas les réglages
       setForm(f => ({
         ...f, publicUrl: data.publicUrl || '', indexerName: data.indexerName, indexerUrl: data.indexerUrl, tmdbLanguage: data.tmdbLanguage, tmdbRegion: data.tmdbRegion, qbitUrl: data.qbitUrl, qbitUser: data.qbitUser,
-        qbitSavepath: data.qbitSavepath, qbitCategory: data.qbitCategory, plexUrl: data.plexUrl, jellyfinUrl: data.jellyfinUrl,
+        qbitSavepath: data.qbitSavepath, qbitCategory: data.qbitCategory, downloader: data.downloader || 'qbittorrent', dlFolder: data.downloadFolder || '', dlPaths: data.downloadPaths || '', plexUrl: data.plexUrl, jellyfinUrl: data.jellyfinUrl,
         mediaServer: data.mediaServer || data.server || 'plex',
         speed: String(data.speed ?? ''), processingTime: String(data.processingTime ?? ''), releaseLang: data.releaseLang || 'fr'
       }));
@@ -423,6 +449,7 @@ function App() {
       await axios.post('/api/config', {
         tmdb: { key: form.tmdbKey, language: form.tmdbLanguage, region: form.tmdbRegion },
         indexer: { name: form.indexerName, url: form.indexerUrl, key: form.indexerKey },
+        downloader: form.downloader, downloadFolder: form.dlFolder.trim(), downloadPaths: form.dlPaths.trim(),
         qbittorrent: { url: form.qbitUrl, user: form.qbitUser, pass: form.qbitPass, savepath: form.qbitSavepath, category: form.qbitCategory },
         mediaServer: form.mediaServer,
         releaseLang: form.releaseLang,
@@ -779,7 +806,7 @@ function App() {
     return (
       <div className="grab">
         <button onClick={() => handleDownload(r)} disabled={s === 'busy' || done}>
-          {s === 'busy' ? t('⏳ Envoi…') : s === 'added' ? t('✅ Envoyé') : s === 'duplicate' ? t('✅ Déjà dans qBittorrent') : t('📥 Récupérer')}
+          {s === 'busy' ? t('⏳ Envoi…') : s === 'added' ? t('✅ Envoyé') : s === 'duplicate' ? t('✅ Déjà dans {client}') : t('📥 Récupérer')}
         </button>
         {s === 'added' && <div className="small">{t('Sur {srv} dans ~{eta}', { eta: r.estimatedLabel })}</div>}
         {s && s !== 'busy' && !done && <div className="small graberr">{t('Erreur : {msg}', { msg: s })}</div>}
@@ -815,7 +842,7 @@ function App() {
             <span className="small">TMDB {dot(status.tmdbKeySet, health?.tmdb)}</span>
             <span className="small">{site} {dot(status.indexerKeySet, health?.indexer)}</span>
             <span className="small">{SERVER_NAMES[status.server || status.mediaServer] || 'Plex'} {dot(!!status.server, health?.media)}</span>
-            <span className="small">qBit {dot(status.qbitPassSet, health?.qbit)}</span>
+            <span className="small">{CLIENT_NAMES[status.downloader] || 'qBit'} {dot(status.downloader === 'folder' ? !!status.downloadFolder : !!status.qbitUrl, health?.qbit)}</span>
           </>}
           {!isGuest && <button className={'ghost' + (view === 'settings' ? ' on' : '')} aria-current={view === 'settings' ? 'page' : undefined}
             onClick={() => (view === 'settings' ? leaveSettings() : go('settings'))}>{t('⚙️ Réglages')}</button>}
@@ -835,7 +862,7 @@ function App() {
           {smsg && <div className={'banner ' + smsg.type} style={{ marginTop: 0 }}>{smsg.text}</div>}
           {status && !status.indexerKeySet && (
             <div className="banner warn" style={{ marginTop: 0 }}>
-              {t('Pour commencer, renseignez ci-dessous : la clé TMDB, l\'adresse et la clé API de votre indexeur Torznab (Prowlarr, Jackett ou un tracker compatible), puis qBittorrent. Plex ou Jellyfin est facultatif. Cliquez sur Enregistrer : chaque connexion est testée.')}
+              {t('Pour commencer, renseignez ci-dessous : la clé TMDB, l\'adresse et la clé API de votre indexeur Torznab (Prowlarr, Jackett ou un tracker compatible), puis votre client de téléchargement (qBittorrent, Transmission, Deluge…). Plex ou Jellyfin est facultatif. Cliquez sur Enregistrer : chaque connexion est testée.')}
             </div>
           )}
           <Group title={t('TMDB (recherche)')} hint={t('Pour chercher les films et séries. La clé est gratuite.')} h={health?.tmdb}>
@@ -848,12 +875,27 @@ function App() {
             <Field label={t('URL de l\'indexeur (Torznab)')} value={form.indexerUrl} onChange={set('indexerUrl')} placeholder="http://prowlarr:9696/1/" />
             <Field label={t('Clé API de l\'indexeur') + (status?.indexerKeySet ? t(' (déjà enregistrée)') : '')} type="password" value={form.indexerKey} onChange={set('indexerKey')} placeholder={status?.indexerKeySet ? t('•••••• (laisser vide pour garder)') : t('Collez la clé ici')} />
           </Group>
-          <Group title="qBittorrent" hint={t('Le dossier est celui que qBittorrent voit ; la catégorie sert à retrouver vos téléchargements.')} h={health?.qbit}>
-            <Field label={t('URL qBittorrent')} value={form.qbitUrl} onChange={set('qbitUrl')} placeholder="http://host.docker.internal:8080" />
-            <Field label={t('Utilisateur qBittorrent')} value={form.qbitUser} onChange={set('qbitUser')} />
-            <Field label={t('Mot de passe qBittorrent') + (status?.qbitPassSet ? t(' (déjà enregistré)') : '')} type="password" value={form.qbitPass} onChange={set('qbitPass')} placeholder={status?.qbitPassSet ? t('•••••• (laisser vide pour garder)') : ''} />
-            <Field label={t('Dossier de téléchargement (chemin vu par qBittorrent)')} value={form.qbitSavepath} onChange={set('qbitSavepath')} placeholder="/downloads" />
-            <Field label={t('Catégorie qBittorrent')} value={form.qbitCategory} onChange={set('qbitCategory')} placeholder="arr" />
+          <Group title={t('Client de téléchargement')} hint={t('Là où partent les téléchargements. Choisissez celui que vous utilisez ; avec « Dossier surveillé », le fichier .torrent est simplement déposé dans un dossier (rTorrent, aria2, Synology Download Station… le prennent de là).')} h={health?.qbit}>
+            <div>
+              <label htmlFor="dl-client">{t('Client de téléchargement')}</label>
+              <select id="dl-client" value={form.downloader} onChange={e => set('downloader')(e.target.value)}>
+                {Object.entries(CLIENT_NAMES).map(([k, n]) => <option key={k} value={k}>{k === 'folder' ? t('Dossier surveillé') : n}</option>)}
+              </select>
+            </div>
+            {form.downloader === 'folder' ? <>
+              <Field label={t('Dossier où déposer les .torrent')} value={form.dlFolder} onChange={set('dlFolder')} placeholder="/watch" />
+            </> : <>
+              <Field label={t('Adresse de {client}', { client: CLIENT_NAMES[form.downloader] })} value={form.qbitUrl} onChange={set('qbitUrl')} placeholder={CLIENT_PLACEHOLDERS[form.downloader]} />
+              {form.downloader !== 'deluge' && <Field label={t('Utilisateur')} value={form.qbitUser} onChange={set('qbitUser')} />}
+              <Field label={t('Mot de passe') + (status?.qbitPassSet ? t(' (déjà enregistré)') : '')} type="password" value={form.qbitPass} onChange={set('qbitPass')} placeholder={status?.qbitPassSet ? t('•••••• (laisser vide pour garder)') : ''} />
+              <Field label={t('Dossier de téléchargement (chemin vu par {client})', { client: CLIENT_NAMES[form.downloader] })} value={form.qbitSavepath} onChange={set('qbitSavepath')} placeholder="/downloads" />
+              <Field label={form.downloader === 'qbittorrent' ? t('Catégorie') : t('Étiquette')} value={form.qbitCategory} onChange={set('qbitCategory')} placeholder="arr" />
+              <div>
+                <label htmlFor="dl-paths">{t('Correspondance des dossiers (facultatif)')}</label>
+                <textarea id="dl-paths" rows="2" spellCheck="false" value={form.dlPaths} onChange={e => set('dlPaths')(e.target.value)} placeholder="/downloads = /mnt/torrents" />
+                <span className="small" style={{ display: 'block' }}>{t('Seulement si {client} voit un autre chemin que cette appli (Docker, NAS…) : une ligne « chemin vu par {client} = chemin ici ». Sert au rangement, qui sait ainsi qu\'un téléchargement est fini.', { client: CLIENT_NAMES[form.downloader] })}</span>
+              </div>
+            </>}
           </Group>
           <Group title={t('Serveur de médias')} hint={t('Facultatif : sert à savoir ce que vous avez déjà.')} h={health?.media}>
             <div>
@@ -871,6 +913,13 @@ function App() {
               <Field label={t('Token Plex') + (status?.plexTokenSet ? t(' (déjà enregistré)') : '')} type="password" value={form.plexToken} onChange={set('plexToken')} placeholder={status?.plexTokenSet ? t('•••••• (laisser vide pour garder)') : ''} />
             </>}
           </Group>
+          {status?.rangement && (
+            <section className="group" id="rg-settings">
+              <div className="ghead"><h3>{t('🗂️ Rangement')}</h3></div>
+              <div className="small">{t('Où arrivent les téléchargements, où les ranger, comment nommer les fichiers, et le mode (Simulation, Manuel ou Auto). Ce bloc a son propre bouton Enregistrer. Les connexions (TMDB, serveur de médias, client de téléchargement) sont celles du dessus.')}</div>
+              <RangementSettings />
+            </section>
+          )}
           <Group title={t('Versions proposées')} hint={t('Détermine quelle version passe en premier (★ MEILLEURE VERSION) et laquelle est téléchargée automatiquement pour les titres suivis. Les autres restent dans la liste.')}>
             <div>
               <label htmlFor="release-lang">{t('Langue préférée des versions')}</label>
@@ -936,7 +985,7 @@ function App() {
                   <input type="checkbox" checked={!!form.gDl} onChange={e => set('gDl')(e.target.checked)} />
                   <span>
                     <b>{t('Peut télécharger')}</b>
-                    <span className="small" style={{ display: 'block' }}>{t('Décoché : il voit seulement ce qui est déjà sur {srv}. Coché : il peut aussi chercher une version et l\'envoyer à qBittorrent ; ses envois sont marqués à son nom dans l\'historique.')}</span>
+                    <span className="small" style={{ display: 'block' }}>{t('Décoché : il voit seulement ce qui est déjà sur {srv}. Coché : il peut aussi chercher une version et l\'envoyer à {client} ; ses envois sont marqués à son nom dans l\'historique.')}</span>
                   </span>
                 </label>
                 <div className="row" style={{ gridColumn: '1 / -1' }}>

@@ -40,6 +40,14 @@ pub async fn init(app: &Arc<crate::state::AppState>) {
 
 /// Reprend (sans rien écraser) les connexions de findarr : à appeler au démarrage et après chaque enregistrement des réglages.
 pub async fn reprendre(app: &Arc<crate::state::AppState>, st: &Arc<api::AppState>) {
+    // Migration : la correspondance des dossiers du client de téléchargement était réglée dans le Rangement ; elle passe dans les
+    // réglages de l'appli (un seul endroit). On la remonte une fois, si l'appli n'en a pas encore.
+    // Fait une seule fois : la clé existe ensuite (même vide), ce qui permet de la vider plus tard sans que l'ancienne revienne.
+    if app.cfg("downloadPaths").is_none() {
+        let old = st.cfg.read().await.integrations.qbittorrent_paths.iter().map(|(a, b)| format!("{a} = {b}")).collect::<Vec<_>>().join("\n");
+        app.config.write().unwrap()["downloadPaths"] = serde_json::json!(old);
+        let _ = app.save_config();
+    }
     let a = app.clone();
     api::inherit(st, &move |k| a.c(k)).await;
 }

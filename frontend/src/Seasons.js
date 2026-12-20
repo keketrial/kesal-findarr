@@ -60,7 +60,7 @@ export default function Seasons({ seasons, sent, busy, grabAll, onOpen, readOnly
         {s.plexHave > 0 && <div className="plexb mid">{t('{srv} : {have}/{total} épisodes', { have: s.plexHave, total: s.aired })}</div>}
         {p.missing.length > 0 && <div className="small graberr">{t(p.missing.length > 1 ? '⚠️ Incomplète : {list} introuvables' : '⚠️ Incomplète : {list} introuvable', { list: eps(p.missing) })}</div>}
         {p.upcoming > 0 && <div className="small">{t(p.upcoming > 1 ? '⏳ {n} épisodes pas encore diffusés' : '⏳ {n} épisode pas encore diffusé', { n: p.upcoming })}</div>}
-        {sentCount > 0 && <div className="plexb ok">{sentCount === p.items.length ? t('✅ Envoyée à qBittorrent') : t('Envoi {a}/{b}', { a: sentCount, b: p.items.length })}</div>}
+        {sentCount > 0 && <div className="plexb ok">{sentCount === p.items.length ? t('✅ Envoyée à {client}') : t('Envoi {a}/{b}', { a: sentCount, b: p.items.length })}</div>}
         {p.items.some(r => sent[r.id] === 'busy') && <div className="small">{t('⏳ Envoi…')}</div>}
       </>
     );

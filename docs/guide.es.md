@@ -9,7 +9,7 @@
 3. En ⚙️ Ajustes, rellena:
    - **TMDB**: la clave API gratuita (themoviedb.org → Ajustes → API);
    - **Indexador**: su nombre, su dirección Torznab y su clave (Prowlarr: `http://prowlarr:9696/1/`, la clave está en sus ajustes);
-   - **qBittorrent**: dirección, credenciales y la carpeta de destino *tal como la ve qBittorrent*;
+   - **Cliente de descargas** (qBittorrent, Transmission, Deluge o carpeta vigilada): dirección, credenciales y la carpeta de destino *tal como la ve el cliente*;
    - **Plex** o **Jellyfin** (opcional): dirección y token (Jellyfin: clave API), para detectar lo que ya tienes.
 
 Los puntos de arriba se ponen en verde cuando cada servicio está configurado. El **idioma de la interfaz** (Français, English, Español) se elige en el mismo sitio; por defecto es el de tu navegador.

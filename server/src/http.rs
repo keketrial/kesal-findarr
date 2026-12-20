@@ -124,6 +124,16 @@ pub async fn send(rb: reqwest::RequestBuilder, timeout_ms: u64) -> Res<Resp> {
     Ok(Resp { status, headers, body })
 }
 
+/// Comme `send`, mais sans transformer un statut hors 2xx en erreur (le client veut lire la réponse : 409 de Transmission, 401…).
+/// Seules les pannes réseau sont des erreurs.
+pub async fn send_any(rb: reqwest::RequestBuilder, timeout_ms: u64) -> Res<Resp> {
+    let resp = rb.timeout(Duration::from_millis(timeout_ms)).send().await.map_err(|e| net_error(e, timeout_ms))?;
+    let status = resp.status().as_u16();
+    let headers = resp.headers().clone();
+    let body = resp.bytes().await.map_err(|e| net_error(e, timeout_ms))?.to_vec();
+    Ok(Resp { status, headers, body })
+}
+
 /// Adresses injoignables : refus de connexion, nom inconnu, délai, hôte inaccessible.
 pub fn is_unreachable(e: &AppError) -> bool {
     matches!(e.code, Some("ECONNREFUSED") | Some("ENOTFOUND") | Some("ETIMEDOUT") | Some("ECONNABORTED") | Some("EHOSTUNREACH"))

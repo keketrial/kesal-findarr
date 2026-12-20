@@ -2,13 +2,13 @@
 
 [🇫🇷 Français](README.md) · [🇬🇧 English](README.en.md) · 🇪🇸 Español
 
-**Busca una película o una serie, mira qué tienes ya en Plex y envía la mejor versión a qBittorrent con un clic.** Sigue los estrenos de las plataformas: lo que sale se descarga solo, en la versión que hayas elegido.
+**Busca una película o una serie, mira qué tienes ya en Plex y envía la mejor versión a tu cliente de descargas con un clic.** Sigue los estrenos de las plataformas: lo que sale se descarga solo, en la versión que hayas elegido.
 
-Una pequeña aplicación web (un contenedor, un puerto) que habla con **TMDB**, con tu **indexador Torznab** (Prowlarr, Jackett o un tracker compatible), con **Plex** o **Jellyfin** (opcional) y con **qBittorrent**. Sin servidor de terceros, sin telemetría, sin comprobación de actualizaciones.
+Una pequeña aplicación web (un contenedor, un puerto) que habla con **TMDB**, con tu **indexador Torznab** (Prowlarr, Jackett o un tracker compatible), con **Plex** o **Jellyfin** (opcional) y con tu **cliente de descargas** (qBittorrent, Transmission, Deluge o una carpeta vigilada). Sin servidor de terceros, sin telemetría, sin comprobación de actualizaciones.
 
 Un **gestor de solicitudes y descargas** ligero y autoalojado para **Plex** y **Jellyfin**, escrito en **Rust** (imagen Docker de unos 24 MB, ~2 MB de memoria en reposo). Una pequeña alternativa a Sonarr/Radarr y Overseerr para un hogar: descarga automática de los episodios nuevos, calendario de estrenos de las plataformas y cuentas de invitado que pueden pedir títulos.
 
-> No renombra ni ordena nada: los archivos llegan a la carpeta de descargas de qBittorrent. Para ordenarlos, mira [kesal-rangeur](https://github.com/keketrial/kesal-rangeur).
+> No renombra ni ordena nada: los archivos llegan a la carpeta de descargas de tu cliente. Para ordenarlos, mira [kesal-rangeur](https://github.com/keketrial/kesal-rangeur).
 
 <p align="center">
   <img src="docs/saisons.jpg" alt="Temporadas" width="49%">
@@ -34,7 +34,7 @@ Un **gestor de solicitudes y descargas** ligero y autoalojado para **Plex** y **
 **Seguir los estrenos**
 - Calendario de estrenos (películas nuevas, series nuevas, temporadas nuevas, próximos episodios) de Netflix, Prime Video, Disney+, Apple TV+, Canal+ y Paramount+, según TMDB.
 - Un clic en «＋ Seguir»: el título se descarga en cuanto aparece en tu indexador, si no está ya en Plex.
-- **Alertas en la página de inicio**: un episodio nuevo, una temporada nueva o el estreno de una película seguida aparece bajo el buscador durante 14 días (o hasta pulsar ✕), con su estado: ya en Plex, enviado a qBittorrent o aún sin descargar.
+- **Alertas en la página de inicio**: un episodio nuevo, una temporada nueva o el estreno de una película seguida aparece bajo el buscador durante 14 días (o hasta pulsar ✕), con su estado: ya en Plex, enviado al cliente de descargas o aún sin descargar.
 - Tú exiges la versión que quieres: idioma (MULTI VFF, MULTI, francés, cualquiera) y códec (H265, H265 o AV1, AV1, cualquiera). Mientras no exista, no se envía nada.
 - Salvaguardas: versiones CAM/TS ignoradas, 48 h de espera antes de aceptar 720p, 6 descargas como máximo por pasada, nunca el mismo título dos veces.
 
@@ -44,7 +44,7 @@ Guía de uso: [docs/guide.es.md](docs/guide.es.md)
 
 ## Instalación
 
-Necesitas Docker, una clave API de **TMDB** gratuita ([themoviedb.org → Ajustes → API](https://www.themoviedb.org/settings/api)), un cliente **qBittorrent** con su interfaz web y un indexador Torznab.
+Necesitas Docker, una clave API de **TMDB** gratuita ([themoviedb.org → Ajustes → API](https://www.themoviedb.org/settings/api)), un cliente de descargas (**qBittorrent**, **Transmission** o **Deluge** con su interfaz web; cualquier otro mediante una *carpeta vigilada*) y un indexador Torznab.
 
 ```bash
 git clone https://github.com/keketrial/kesal-findarr.git
@@ -53,7 +53,7 @@ cp .env.example .env        # opcional: todo se puede ajustar también en la int
 docker compose up -d --build
 ```
 
-Abre **http://localhost:3085**, elige tu contraseña y rellena ⚙️ Ajustes (TMDB, indexador, qBittorrent, Plex o Jellyfin): cada conexión se prueba al guardar. Desde fuera de tu red (Internet, proxy) se pide además un código de instalación que muestra `docker compose logs app`.
+Abre **http://localhost:3085**, elige tu contraseña y rellena ⚙️ Ajustes (TMDB, indexador, cliente de descargas, Plex o Jellyfin): cada conexión se prueba al guardar. Desde fuera de tu red (Internet, proxy) se pide además un código de instalación que muestra `docker compose logs app`.
 
 La imagen también se publica con cada versión: `ghcr.io/keketrial/kesal-findarr:latest` (sustituye `build: .` por `image:` en `docker-compose.yml`).
 
@@ -67,8 +67,10 @@ Todo está en ⚙️ Ajustes; las variables de entorno solo dan valores iniciale
 | `INDEXER_NAME`, `INDEXER_URL`, `INDEXER_KEY` | Tu indexador Torznab (p. ej. `http://prowlarr:9696/1/`) |
 | `TMDB_KEY`, `TMDB_LANGUAGE`, `TMDB_REGION` | Clave de TMDB, idioma de los títulos (`es-ES`, `en-US`…), país de las plataformas (`ES`, `US`…); por defecto siguen el idioma de la interfaz |
 | `APP_LANG` | Idioma de los mensajes del servidor antes de la primera visita (`fr`, `en`, `es`); después sigue el de la interfaz |
-| `QBIT_URL`, `QBIT_USER`, `QBIT_PASS` | qBittorrent (interfaz web) |
-| `QBIT_SAVEPATH`, `QBIT_CATEGORY` | Carpeta de destino vista por qBittorrent, categoría (`arr`) |
+| `DOWNLOADER` | Cliente de descargas: `qbittorrent` (por defecto), `transmission`, `deluge` o `folder` (deja los .torrent en `DOWNLOAD_FOLDER`) |
+| `QBIT_URL`, `QBIT_USER`, `QBIT_PASS` | Dirección y credenciales del cliente elegido (el nombre `QBIT_*` se conserva para las instalaciones existentes; Deluge solo tiene contraseña) |
+| `QBIT_SAVEPATH`, `QBIT_CATEGORY` | Carpeta de destino vista por el cliente, categoría o etiqueta (`arr`) |
+| `DOWNLOAD_PATHS` | Opcional: correspondencia «ruta vista por el cliente = ruta aquí», una por línea (para Organizar biblioteca) |
 | `PLEX_URL`, `PLEX_TOKEN` | Plex, opcional |
 | `JELLYFIN_URL`, `JELLYFIN_KEY` | Jellyfin, opcional (clave API: Panel de control → Claves API) |
 | `MEDIA_SERVER` | `plex` o `jellyfin`; vacío = el que esté rellenado |
@@ -78,20 +80,20 @@ Todo está en ⚙️ Ajustes; las variables de entorno solo dan valores iniciale
 | `RELEASE_LANG` | `fr` (por defecto: francés primero, VOSTFR al final), `vostfr` o `any` (solo códec y fuentes); también en ⚙️ Ajustes |
 | `AUTH=off` | Desactiva la contraseña (solo si delante hay un proxy que autentica) |
 
-Si Plex, Jellyfin o qBittorrent están en la máquina anfitriona: usa `http://host.docker.internal:PUERTO`. Un archivo `docker-compose.override.yml` (ignorado por git) permite añadir tus redes Docker o un DNS.
+Si Plex, Jellyfin o tu cliente de descargas están en la máquina anfitriona: usa `http://host.docker.internal:PUERTO`. Un archivo `docker-compose.override.yml` (ignorado por git) permite añadir tus redes Docker o un DNS.
 
 ### Organizar las descargas (opcional)
 
-La pestaña **🗂️ Organizar biblioteca** (solo el propietario) coloca lo que qBittorrent ha descargado en su biblioteca: reconoce cada título con TMDB, elige la carpeta adecuada (películas, series, dibujos animados, telerrealidad, documentales, espectáculos), nombra bien los archivos, los copia (sin duplicar el espacio cuando el sistema de archivos lo permite) y avisa a Plex o Jellyfin. Detecta duplicados, sustituye una versión por una mejor, reúne las temporadas de una serie en una sola carpeta, y todo se puede deshacer desde el historial. Es la antigua aplicación kesal-rangeur, ahora integrada.
+La pestaña **🗂️ Organizar biblioteca** (solo el propietario) coloca lo que tu cliente ha descargado en su biblioteca: reconoce cada título con TMDB, elige la carpeta adecuada (películas, series, dibujos animados, telerrealidad, documentales, espectáculos), nombra bien los archivos, los copia (sin duplicar el espacio cuando el sistema de archivos lo permite) y avisa a Plex o Jellyfin. Detecta duplicados, sustituye una versión por una mejor, reúne las temporadas de una serie en una sola carpeta, y todo se puede deshacer desde el historial. Es la antigua aplicación kesal-rangeur, ahora integrada.
 
 - **Al principio no se escribe nada**: arranca en *simulación* (propone, no toca nada). Pase a *Manual* (usted valida cada elemento) o *Auto* cuando el resultado le convenza.
-- Reutiliza sus conexiones de TMDB, Plex/Jellyfin y qBittorrent. Solo hay que darle acceso a las carpetas: descomente los volúmenes de `docker-compose.yml` (carpeta de descargas, carpetas de la biblioteca) y configúrelos en 🗂️ Organizar biblioteca → Ajustes. Las rutas son las **vistas desde el contenedor**.
+- **Todo se configura en un solo sitio: ⚙️ Ajustes.** Las conexiones (TMDB, Plex/Jellyfin, cliente de descargas) se introducen una vez, y el bloque «🗂️ Organizar biblioteca» de la misma página configura las carpetas, los nombres de archivo y el modo. Solo hay que darle acceso a las carpetas: descomente los volúmenes de `docker-compose.yml` (carpeta de descargas, carpetas de la biblioteca). Las rutas son las **vistas desde el contenedor**.
 - **Eliminar** (en «Por archivar» y «Por clasificar»): el elemento sale de la lista y de la carpeta de llegada, pero antes va a una papelera (`.kesal-corbeille`, dentro de esa carpeta) y solo se borra tras 7 días. Para ello la carpeta de descargas debe montarse **con escritura**; la biblioteca nunca se toca.
 - Los ajustes se guardan en `data/rangement/`. `RANGEMENT=off` desactiva la pestaña.
 
 ### Asistente de IA (MCP, opcional)
 
-`kesal-findarr mcp` es un servidor [MCP](https://modelcontextprotocol.io): Claude Code, Claude Desktop o cualquier cliente MCP puede, **cuando usted lo pide**, buscar un título, ver si ya está en Plex o Jellyfin, elegir una versión y enviarla a qBittorrent, gestionar el seguimiento automático, las alertas y las solicitudes de los invitados, y manejar el Rangement. Está desactivado por defecto: se activa con la variable `MCP_TOKEN` (32 caracteres como mínimo, por ejemplo `openssl rand -hex 24`). El token actúa como el propietario, pero solo en una lista fija de rutas: no abre los ajustes (claves, direcciones), las cuentas de invitado ni la contraseña. El Rangement sigue en simulación mientras usted no diga explícitamente lo contrario. Instalación y lista de herramientas: [docs/mcp.md](docs/mcp.md) (en inglés).
+`kesal-findarr mcp` es un servidor [MCP](https://modelcontextprotocol.io): Claude Code, Claude Desktop o cualquier cliente MCP puede, **cuando usted lo pide**, buscar un título, ver si ya está en Plex o Jellyfin, elegir una versión y enviarla a su cliente de descargas, gestionar el seguimiento automático, las alertas y las solicitudes de los invitados, y manejar el Rangement. Está desactivado por defecto: se activa con la variable `MCP_TOKEN` (32 caracteres como mínimo, por ejemplo `openssl rand -hex 24`). El token actúa como el propietario, pero solo en una lista fija de rutas: no abre los ajustes (claves, direcciones), las cuentas de invitado ni la contraseña. El Rangement sigue en simulación mientras usted no diga explícitamente lo contrario. Instalación y lista de herramientas: [docs/mcp.md](docs/mcp.md) (en inglés).
 
 ```sh
 claude mcp add kesal-findarr -- docker exec -i <nombre-del-contenedor> kesal-findarr mcp
@@ -101,7 +103,7 @@ claude mcp add kesal-findarr -- docker exec -i <nombre-del-contenedor> kesal-fin
 
 En ⚙️ Ajustes → **Invitados**, crea **una cuenta por persona**: un nombre de usuario y una contraseña. En la página de acceso aparece un campo «Nombre de usuario» (el propietario lo deja vacío). Un invitado puede buscar películas, series y actores, ver lo que ya está en Plex o Jellyfin y consultar el calendario de estrenos. Los ajustes, el historial, los títulos seguidos, la watchlist, las alertas y las descargas en curso les están cerrados **en el servidor** (no solo ocultos), y el indexador no se consulta para ellos.
 
-Por defecto, **un invitado no puede descargar**. Marca «Puede descargar» en su cuenta para que pueda buscar una versión y enviarla a qBittorrent; sus envíos aparecen con su nombre en el historial. El derecho se aplica al instante. Cambiar la contraseña de un invitado o borrar su cuenta cierra su sesión, sin tocar a los demás.
+Por defecto, **un invitado no puede descargar**. Marca «Puede descargar» en su cuenta para que pueda buscar una versión y enviarla al cliente de descargas; sus envíos aparecen con su nombre en el historial. El derecho se aplica al instante. Cambiar la contraseña de un invitado o borrar su cuenta cierra su sesión, sin tocar a los demás.
 
 **Mensaje de invitación.** Tras crear una cuenta (o cambiar su contraseña), la app muestra un mensaje listo para enviar — dirección del sitio, nombre de usuario, contraseña — con un botón **📋 Copiar el mensaje** (y **📤 Compartir** en el móvil). La contraseña solo se guarda cifrada: es el único momento en que se puede copiar. El botón 🎲 propone una contraseña legible. El campo «Dirección del sitio para los invitados» (o `PUBLIC_URL`) fija la dirección escrita en el mensaje; sin él se usa la dirección desde la que navegas, y un aviso indica que una dirección de la red local no funcionará para invitados en su casa.
 
@@ -117,13 +119,13 @@ Por defecto, **un invitado no puede descargar**. Marca «Puede descargar» en su
 
 ## Privacidad
 
-La aplicación solo contacta con: TMDB (tus búsquedas y los identificadores de los títulos) y con el indexador, Plex o Jellyfin y qBittorrent que hayas configurado. Tu navegador carga los pósteres desde `image.tmdb.org`. Nada más: sin contador de instalaciones, sin comprobación de actualizaciones.
+La aplicación solo contacta con: TMDB (tus búsquedas y los identificadores de los títulos) y con el indexador, Plex o Jellyfin y cliente de descargas que hayas configurado. Tu navegador carga los pósteres desde `image.tmdb.org`. Nada más: sin contador de instalaciones, sin comprobación de actualizaciones.
 
 ## Limitaciones
 
 - La interfaz está disponible en francés, inglés y español (se elige en ⚙️ Ajustes; por defecto, el idioma del navegador). Los nombres de plataformas y de versiones se quedan como están.
 - Las etiquetas de idioma que conocen los filtros (MULTI, VFF…) son las de las releases francófonas. «Cualquiera» desactiva el filtro.
-- Plex o Jellyfin, uno a la vez (no Emby); solo qBittorrent. Con Jellyfin, el reconocimiento usa los identificadores TMDB de tus fichas, así que las películas y series deben estar identificadas (bibliotecas de tipo Películas / Series).
+- Plex o Jellyfin, uno a la vez (no Emby); qBittorrent, Transmission, Deluge o una carpeta vigilada para descargar (Organizar biblioteca sabe que una descarga ha terminado con los tres primeros). Con Jellyfin, el reconocimiento usa los identificadores TMDB de tus fichas, así que las películas y series deben estar identificadas (bibliotecas de tipo Películas / Series).
 - El indexador debe admitir la búsqueda por identificador TMDB (`tmdbid`) para obtener buenos resultados; si no, la búsqueda recurre al título.
 - Las fechas de las películas son las de TMDB (estreno en cines), no la fecha en que llegan a una plataforma.
 - En las series, TMDB sabe qué hay en el catálogo de una plataforma pero no qué episodio: el calendario solo lista series de la cadena de la plataforma o de sus socios directos (Hulu/ABC/FX para Disney+, CBS para Paramount+…). Una serie con licencia de otra cadena puede por tanto faltar.

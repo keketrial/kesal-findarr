@@ -581,12 +581,15 @@ impl Planner {
     pub async fn refresh_qbit(&self) {
         let i = &self.cfg.integrations;
         let pass = crate::rangement::config::Secrets::load(&self.cfg.data_dir).qbittorrent;
-        if i.qbittorrent_url.trim().is_empty() || pass.is_empty() {
+        let conf = crate::rangement::notify::download_conf(i, &pass);
+        // Transmission peut n'avoir aucun mot de passe ; qBittorrent et Deluge en ont besoin.
+        let needs_pass = matches!(conf.kind, crate::downloader::Kind::Qbittorrent | crate::downloader::Kind::Deluge);
+        if conf.kind == crate::downloader::Kind::Folder || conf.url.trim().is_empty() || (needs_pass && pass.is_empty()) {
             *self.qb.lock().unwrap() = None;
             *self.qb_erreur.lock().unwrap() = None;
             return;
         }
-        match crate::rangement::qbit::fetch(&i.qbittorrent_url, &i.qbittorrent_user, &pass).await {
+        match crate::downloader::SHARED.torrents(&conf).await {
             Ok(list) => {
                 *self.qb.lock().unwrap() = Some(crate::rangement::qbit::Snapshot::from_torrents(list, &i.qbittorrent_paths));
                 *self.qb_erreur.lock().unwrap() = None;

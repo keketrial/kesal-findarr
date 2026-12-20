@@ -169,3 +169,9 @@ html.embed{color-scheme:dark;
   --accent:#6f8cff; --accent-ink:#0b1220; --ok:#4ade80; --okbg:#10291b; --warn:#fbbf24; --warnbg:#2f2410;
   --bad:#f87171; --badbg:#321616; --info:#8ab4ff; --infobg:#14223d; --dup:#c4b5fd; --dupbg:#241b3f; --shadow:none}
 html.embed .top{position:static;border-radius:12px;border:1px solid var(--line)}
+
+/* Dans les réglages de l'appli : seulement la vue Réglages, sans en-tête ni onglets ni pied de page */
+html.only-settings .top, html.only-settings .tabs, html.only-settings .foot { display: none; }
+html.only-settings #v-reglages > h2, html.only-settings #v-reglages > .lead { display: none; }
+html.only-settings body { padding-top: 0; }
+html.only-settings .save-bar { position: static; }

@@ -784,11 +784,12 @@ dependencies = [
 
 [[package]]
 name = "kesal-findarr"
-version = "2.2.1"
+version = "2.3.0"
 dependencies = [
  "anyhow",
  "async-trait",
  "axum",
+ "base64 0.22.1",
  "chrono",
  "deunicode",
  "dotenvy",
