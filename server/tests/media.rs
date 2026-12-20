@@ -175,3 +175,27 @@ async fn serveur_jellyfin_renseigne_utilise_nom_dans_les_messages_lien_et_infos(
     s.post("/api/config", json!({ "mediaServer": "jellyfin" })).await;
     assert_eq!(s.get("/api/config").await.json["server"], "jellyfin");
 }
+
+// Une demande d'invité dont le titre est déjà sur le serveur de médias sort de la liste « en attente » toute seule (fermée, marquée automatique).
+#[tokio::test]
+async fn demande_deja_sur_le_serveur_de_medias_est_fermee_toute_seule() {
+    use kesal_findarr::requests::NewRequest;
+    let _g = SERIAL.lock().await;
+    let jf = fake_jellyfin(Arc::default()).await;
+    let s = start(Opts { disabled: true, config: Some(json!({ "jellyfin": { "url": jf.base, "key": "KEY" } })), ..Default::default() }).await;
+    let nouvelle = |id: &str, titre: &str, an: &str| NewRequest { kind: "movie".into(), tmdb_id: id.into(), title: titre.into(), year: an.into(), poster: String::new(), note: String::new() };
+    s.state.requests.add(nouvelle("438631", "Dune", "2021"), "g1", "Sophie");
+    s.state.requests.add(nouvelle("999999", "Un film que personne n'a", "2030"), "g1", "Sophie");
+    let items = s.get("/api/requests").await.json["items"].clone();
+    let par_titre = |t: &str| items.as_array().unwrap().iter().find(|r| r["title"] == t).unwrap().clone();
+    assert_eq!(par_titre("Dune")["status"], "done", "déjà sur le serveur : fermée");
+    assert_eq!(par_titre("Dune")["auto"], true);
+    assert_eq!(par_titre("Un film que personne n'a")["status"], "pending", "absent : reste en attente");
+    assert_eq!(s.state.requests.pending_count(), 1);
+    // La rouvrir à la main la remet en attente (et n'est plus « automatique ») ; elle sera refermée au prochain balayage.
+    let id = par_titre("Dune")["id"].as_str().unwrap().to_string();
+    s.post(&format!("/api/requests/{id}"), json!({ "status": "pending" })).await;
+    let rouverte = s.state.requests.list().into_iter().find(|r| r.id == id).unwrap();
+    assert_eq!((rouverte.status.as_str(), rouverte.auto), ("pending", false));
+    assert_eq!(s.state.sweep_requests().await, 1);
+}

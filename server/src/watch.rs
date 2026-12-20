@@ -21,6 +21,7 @@ use std::time::Duration;
 const EVERY_MS: u64 = 30 * 60 * 1000; // une vérification toutes les 30 min
 const SAFETY_MS: i64 = 24 * 3600 * 1000; // même sans rien dans le flux, une vraie recherche par jour et par titre
 const MAX_PER_RUN: i64 = 6; // plafond de téléchargements par passage (garde-fou)
+const DAY_MS: i64 = 24 * 3600 * 1000;
 const LOW_QUALITY_WAIT_MS: i64 = 48 * 3600 * 1000; // pas de 1080p/4K ? on patiente 48 h avant d'accepter du 720p/SD
 
 static BAD_MOVIE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(cam|camrip|hdcam|ts|hdts|telesync|tc|hdtc|telecine|scr|screener|workprint)\b").unwrap());
@@ -39,6 +40,7 @@ struct Pref {
 static MULTI: LazyLock<Regex> = LazyLock::new(|| re(r"\bmulti\b"));
 static VFF: LazyLock<Regex> = LazyLock::new(|| re(r"\b(vff|vf2|truefrench)\b"));
 static VF_ANY: LazyLock<Regex> = LazyLock::new(|| re(r"\b(multi|vff|vf2|vfi|vfq|vof|truefrench|french)\b"));
+static VOSTFR: LazyLock<Regex> = LazyLock::new(|| re(r"\b(vostfr|subfrench)\b"));
 static H265: LazyLock<Regex> = LazyLock::new(|| re(r"[hx][ .]?265|hevc"));
 static H265_AV1: LazyLock<Regex> = LazyLock::new(|| re(r"[hx][ .]?265|hevc|\bav1\b"));
 static AV1: LazyLock<Regex> = LazyLock::new(|| re(r"\bav1\b"));
@@ -102,7 +104,19 @@ struct WState {
     items: Vec<It>,
     log: Vec<Value>,
     prefs: (String, String), // (lang, codec)
+    /// Jours à attendre la version française avant d'accepter une VOSTFR (0 = jamais : on n'en prend pas).
+    vostfr_days: i64,
     rss: i64,
+}
+
+/// Réponse de `vf_fallback` : quoi faire quand aucune version française n'est encore sortie.
+enum Fb {
+    /// Le délai est passé : ces VOSTFR conviennent maintenant.
+    Use(Vec<Release>),
+    /// Il y a une VOSTFR mais on attend encore la VF (jusqu'à cet instant en ms).
+    Wait(i64),
+    /// Rien à faire de plus (option coupée ou pas de VOSTFR) : l'attente habituelle.
+    No,
 }
 
 pub struct Watcher {
@@ -135,6 +149,7 @@ impl Watcher {
             items,
             log: raw["log"].as_array().cloned().unwrap_or_default(),
             prefs: (lang, codec),
+            vostfr_days: (js_num(&raw["prefs"]["vostfrDays"]) as i64).clamp(0, 60),
             rss: js_num(&raw["rss"]).max(0.0) as i64,
         };
         let pause = std::env::var("ASK_PAUSE_MS").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(2000);
@@ -143,7 +158,7 @@ impl Watcher {
 
     fn save(&self) {
         let s = self.state.lock().unwrap();
-        let v = json!({ "enabled": s.enabled, "items": s.items, "log": s.log, "prefs": { "lang": s.prefs.0, "codec": s.prefs.1 }, "rss": s.rss });
+        let v = json!({ "enabled": s.enabled, "items": s.items, "log": s.log, "prefs": { "lang": s.prefs.0, "codec": s.prefs.1, "vostfrDays": s.vostfr_days }, "rss": s.rss });
         drop(s);
         if let Err(e) = write_json(&self.file, &v, false) {
             eprintln!("watchlist : écriture impossible {e}");
@@ -159,6 +174,33 @@ impl Watcher {
     fn wanted_label(&self) -> String {
         let (l, c) = self.state.lock().unwrap().prefs.clone();
         [lang_pref(&l).unwrap().label, codec_pref(&c).unwrap().label].iter().filter(|x| !x.is_empty()).map(|x| t(x)).collect::<Vec<_>>().join(" ")
+    }
+
+    /// Aucune version française ne convient (encore). Si l'option est activée (réglage « VOSTFR après N jours », coupée par défaut) et qu'une
+    /// VOSTFR existe, on laisse N jours à la VF pour sortir (compté depuis la première fois où l'on voit autre chose), puis on prend la VOSTFR.
+    /// `key` distingue ce qu'on suit (« film » ou « S01E02 »).
+    fn vf_fallback(&self, it: &mut It, key: &str, all: &[Release]) -> Fb {
+        let (lang, codec, days) = { let s = self.state.lock().unwrap(); (s.prefs.0.clone(), s.prefs.1.clone(), s.vostfr_days) };
+        if days <= 0 || lang == "any" {
+            return Fb::No;
+        }
+        let cp = codec_pref(&codec).unwrap();
+        let vost: Vec<Release> = all.iter().filter(|r| VOSTFR.is_match(&r.name) && (cp.test)(&r.name)).cloned().collect();
+        if vost.is_empty() {
+            return Fb::No;
+        }
+        let mut since = it.get("vfSince").and_then(|v| v.as_object().cloned()).unwrap_or_default();
+        if !truthy(since.get(key)) {
+            since.insert(key.to_string(), json!(now_ms()));
+        }
+        let first = js_num(&since[key]) as i64;
+        it.insert("vfSince".into(), Value::Object(since));
+        let until = first + days * DAY_MS;
+        if now_ms() >= until {
+            Fb::Use(vost)
+        } else {
+            Fb::Wait(until)
+        }
     }
 
     /// Au moins 2 s entre deux demandes à l'indexeur (pas de rafale).
@@ -277,10 +319,20 @@ impl Watcher {
             it.insert("note".into(), json!(if early { self.early_note(it) } else { tf("🔎 Pas encore sur {site}", &[("site", &self.site())]) }));
             return Ok(0);
         }
-        let good = self.wanted(&rels);
+        let mut good = self.wanted(&rels);
         if good.is_empty() {
-            it.insert("note".into(), json!(tf("🔎 Sur {site}, mais pas encore en {want}", &[("site", &self.site()), ("want", &self.wanted_label())])));
-            return Ok(0);
+            match self.vf_fallback(it, "film", &rels) {
+                Fb::Use(v) => good = v,
+                Fb::Wait(at) => {
+                    it.insert("retryAt".into(), json!(at));
+                    it.insert("note".into(), json!(tf("🔎 Seulement en VOSTFR : j'attends la version française jusqu'au {date}", &[("date", &fr(&crate::util::day_of(at)))])));
+                    return Ok(0);
+                }
+                Fb::No => {
+                    it.insert("note".into(), json!(tf("🔎 Sur {site}, mais pas encore en {want}", &[("site", &self.site()), ("want", &self.wanted_label())])));
+                    return Ok(0);
+                }
+            }
         }
         let best = pick(&good).expect("liste non vide");
         if !has(&best.name, &RE_1080) && !has(&best.name, &RE_4K) {
@@ -417,10 +469,21 @@ impl Watcher {
             }
             let (mut got, mut wait): (Vec<i64>, Vec<i64>) = (vec![], vec![]);
             for e in &missing {
-                let list = self.wanted(eps.get(&s.number).and_then(|m| m.get(e)).map(|v| v.as_slice()).unwrap_or(&[]));
+                let all = eps.get(&s.number).and_then(|m| m.get(e)).map(|v| v.as_slice()).unwrap_or(&[]);
+                let mut list = self.wanted(all);
                 if list.is_empty() {
-                    wait.push(*e);
-                    continue;
+                    match self.vf_fallback(it, &format!("S{}E{}", s.number, e), all) {
+                        Fb::Use(v) => list = v,
+                        Fb::Wait(at) => {
+                            retry_at = if retry_at != 0 { retry_at.min(at) } else { at };
+                            wait.push(*e);
+                            continue;
+                        }
+                        Fb::No => {
+                            wait.push(*e);
+                            continue;
+                        }
+                    }
                 }
                 if budget - done < 1 {
                     wait.push(*e);
@@ -541,7 +604,7 @@ impl Watcher {
 
     pub fn list(&self) -> Value {
         let s = self.state.lock().unwrap();
-        json!({ "enabled": s.enabled, "prefs": { "lang": s.prefs.0, "codec": s.prefs.1 }, "lastRun": *self.last_run.lock().unwrap(), "running": self.running.load(Ordering::SeqCst), "items": s.items, "log": s.log })
+        json!({ "enabled": s.enabled, "prefs": { "lang": s.prefs.0, "codec": s.prefs.1, "vostfrDays": s.vostfr_days }, "lastRun": *self.last_run.lock().unwrap(), "running": self.running.load(Ordering::SeqCst), "items": s.items, "log": s.log })
     }
 
     pub fn items(&self) -> Vec<It> {
@@ -561,6 +624,9 @@ impl Watcher {
             }
             if let Some(c) = p["codec"].as_str().filter(|k| codec_pref(k).is_some()) {
                 s.prefs.1 = c.to_string();
+            }
+            if p.get("vostfrDays").is_some() {
+                s.vostfr_days = (js_num(&p["vostfrDays"]) as i64).clamp(0, 60);
             }
             for i in s.items.iter_mut() {
                 i.insert("hit".into(), json!(true)); // une version déjà en ligne peut convenir désormais

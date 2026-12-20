@@ -1072,7 +1072,7 @@ fn findarr_tools() -> Vec<Value> {
         tool("findarr_watch_list", "Automatic follow-up: the followed titles (the app looks for them regularly and downloads new releases by itself), global on/off switch, quality preferences and the latest log lines.", json!({}), &[], true),
         tool("findarr_watch_add", "Follow a title automatically: the app will check regularly and download it as soon as a suitable release exists (it can start downloads later, by itself). For a series only the latest season (or `season`) and the following ones are followed. Ask the user first.", json!({"tmdb_id": {"type": "integer"}, "type": kind.clone(), "title": {"type": "string"}, "original_title": {"type": "string"}, "year": {"type": "string"}, "season": {"type": "integer", "minimum": 1, "description": "TV only: first season to follow (default: the latest one)."}}), &["tmdb_id", "type", "title"], false),
         tool("findarr_watch_remove", "Stop following a title. `key` is the type followed by the TMDB id, as listed by `findarr_watch_list` (e.g. tv1399, movie603).", json!({"key": {"type": "string", "description": "e.g. tv1399 or movie603."}}), &["key"], false),
-        tool("findarr_watch_configure", "Change the automatic follow-up settings: global on/off switch and/or quality preferences. Only the fields passed change.", json!({"enabled": {"type": "boolean"}, "lang": {"type": "string", "enum": ["multivff", "multi", "vf", "any"], "description": "Language wanted: multivff (MULTI with French VFF), multi, vf (any French), any."}, "codec": {"type": "string", "enum": ["h265", "h265av1", "av1", "any"]}}), &[], false),
+        tool("findarr_watch_configure", "Change the automatic follow-up settings: global on/off switch and/or quality preferences. Only the fields passed change.", json!({"enabled": {"type": "boolean"}, "lang": {"type": "string", "enum": ["multivff", "multi", "vf", "any"], "description": "Language wanted: multivff (MULTI with French VFF), multi, vf (any French), any."}, "codec": {"type": "string", "enum": ["h265", "h265av1", "av1", "any"]}, "vostfr_after_days": {"type": "integer", "minimum": 0, "maximum": 60, "description": "Days to wait for a French version before accepting a VOSTFR (0 = never, the default: only French versions are taken)."}}), &[], false),
         tool("findarr_watch_run", "Run the automatic follow-up now (instead of waiting for the next check). It may START REAL DOWNLOADS of releases found for followed titles: only with the user's agreement. Returns the followed list with the new log.", json!({}), &[], false),
         tool("findarr_alerts", "Pending alerts (for example a followed title with no suitable release, or a download problem). Read-only.", json!({}), &[], true),
         tool("findarr_dismiss_alert", "Dismiss one alert (by `key` from `findarr_alerts`) or all of them (all=true).", json!({"key": {"type": "string"}, "all": {"type": "boolean"}}), &[], false),
@@ -1266,14 +1266,17 @@ pub async fn findarr_call(api: &Api, name: &str, args: &Map<String, Value>) -> R
             let enabled = arg_bool(args, "enabled")?;
             let lang = arg_str(args, "lang")?;
             let codec = arg_str(args, "codec")?;
-            if enabled.is_none() && lang.is_none() && codec.is_none() {
-                return Err("Pass at least one of enabled, lang, codec.".into());
+            let vost = arg_int(args, "vostfr_after_days")?;
+            if enabled.is_none() && lang.is_none() && codec.is_none() && vost.is_none() {
+                return Err("Pass at least one of enabled, lang, codec, vostfr_after_days.".into());
             }
+            if vost.map_or(false, |d| d > 60) { return Err("'vostfr_after_days' must be between 0 and 60".into()); }
             if let Some(l) = lang { if !["multivff", "multi", "vf", "any"].contains(&l) { return Err("'lang' must be multivff, multi, vf or any".into()); } }
             if let Some(c) = codec { if !["h265", "h265av1", "av1", "any"].contains(&c) { return Err("'codec' must be h265, h265av1, av1 or any".into()); } }
             let mut last = None;
-            if lang.is_some() || codec.is_some() {
+            if lang.is_some() || codec.is_some() || vost.is_some() {
                 let mut b = Map::new();
+                if let Some(d) = vost { b.insert("vostfrDays".into(), json!(d)); }
                 if let Some(l) = lang { b.insert("lang".into(), json!(l)); }
                 if let Some(c) = codec { b.insert("codec".into(), json!(c)); }
                 last = Some(api.post("/api/watch/prefs", &Value::Object(b)).await?);

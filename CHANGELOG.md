@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.3.3
+
+- **Demandes : un titre déjà sur Plex (ou Jellyfin) sort de la liste.** L'appli vérifie les demandes en attente à l'ouverture de l'onglet (au plus une fois par minute) et toutes les 10 minutes en arrière-plan ; celles dont le titre est arrivé sont fermées toutes seules et rangées sous « Traitées et refusées » (« Retirée : déjà sur Plex »), le compteur de l'onglet baisse. Rien n'est fermé si le serveur est injoignable. On peut les remettre en attente à la main.
+- **Suivi automatique : option « Si la version française tarde »** (dans le calendrier, à côté de « Langue exigée »). Par défaut rien ne change : seules les versions françaises sont prises, la VOSTFR est ignorée et le titre attend la VF. Si on choisit « Prendre la VOSTFR après N jours » (2, 3, 5, 7 ou 14), l'appli laisse ce délai à la version française (compté depuis la première fois où elle voit une VOSTFR pour ce film ou cet épisode), puis prend la VOSTFR ; si la VF sort pendant l'attente, c'est elle qui est prise. Épisode par épisode pour les séries, la date limite est écrite dans la note du titre. Réglable aussi par l'assistant IA (`vostfr_after_days`).
+
 ## 2.3.2
 
 - **Réglages du Rangement refaits dans la page ⚙️ Réglages elle-même** : ce n'est plus la page d'une autre appli affichée dans un cadre. Mêmes champs, mêmes aides, même langue (français, English, Español) et même bouton Enregistrer que le reste ; plus de second « Tester les connexions », plus de bandeau expliquant ce qui ne se règle pas là.

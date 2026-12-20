@@ -38,6 +38,9 @@ pub struct Request {
     pub at: String,
     pub updated: String,
     pub by: Vec<By>,
+    /// Fermée toute seule parce que le titre est arrivé sur le serveur de médias.
+    #[serde(default)]
+    pub auto: bool,
 }
 
 /// Ce qu'un invité a demandé : déjà validé par l'appelant.
@@ -58,12 +61,13 @@ pub enum Added {
 pub struct Requests {
     file: PathBuf,
     items: Mutex<Vec<Request>>,
+    last_sweep: Mutex<Option<std::time::Instant>>,
 }
 
 impl Requests {
     pub fn new(file: PathBuf) -> Self {
         let items = read_json(&file).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
-        Requests { file, items: Mutex::new(items) }
+        Requests { file, items: Mutex::new(items), last_sweep: Mutex::new(None) }
     }
 
     fn save(&self, items: &[Request]) {
@@ -74,6 +78,45 @@ impl Requests {
 
     pub fn list(&self) -> Vec<Request> {
         self.items.lock().unwrap().clone()
+    }
+
+    /// Vrai si le dernier balayage date de plus de `secs` secondes (et le compte comme fait maintenant).
+    pub fn sweep_due(&self, secs: u64) -> bool {
+        let mut last = self.last_sweep.lock().unwrap();
+        let due = last.map_or(true, |t| t.elapsed().as_secs() >= secs);
+        if due {
+            *last = Some(std::time::Instant::now());
+        }
+        due
+    }
+
+    /// Les demandes en attente (id de la demande, titre au format attendu par la recherche de présence), les plus récentes d'abord.
+    pub fn pending_items(&self, max: usize) -> Vec<(String, Value)> {
+        self.items
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| r.status == "pending")
+            .take(max)
+            .map(|r| (r.id.clone(), json!({ "id": r.tmdb_id, "type": r.kind, "title": r.title, "originalTitle": r.title, "year": r.year })))
+            .collect()
+    }
+
+    /// Ferme (« traitée », marquée automatique) les demandes dont le titre est déjà sur le serveur de médias. Renvoie leur nombre.
+    pub fn close_present(&self, ids: &[String]) -> usize {
+        let mut items = self.items.lock().unwrap();
+        let now = iso_now();
+        let mut n = 0;
+        for r in items.iter_mut().filter(|r| r.status == "pending" && ids.contains(&r.id)) {
+            r.status = "done".into();
+            r.auto = true;
+            r.updated = now.clone();
+            n += 1;
+        }
+        if n > 0 {
+            self.save(&items);
+        }
+        n
     }
 
     pub fn pending_count(&self) -> usize {
@@ -117,7 +160,7 @@ impl Requests {
                 rand::thread_rng().fill_bytes(&mut raw);
                 items.insert(
                     0,
-                    Request { id: hex::encode(raw), kind: it.kind, tmdb_id: it.tmdb_id, title: it.title, year: it.year, poster: it.poster, status: "pending".into(), at: at.clone(), updated: at, by: vec![mine] },
+                    Request { id: hex::encode(raw), kind: it.kind, tmdb_id: it.tmdb_id, title: it.title, year: it.year, poster: it.poster, status: "pending".into(), auto: false, at: at.clone(), updated: at, by: vec![mine] },
                 );
                 items.truncate(MAX);
             }
@@ -133,6 +176,7 @@ impl Requests {
             return false;
         }
         r.status = status.to_string();
+        r.auto = false;
         r.updated = iso_now();
         self.save(&items);
         true

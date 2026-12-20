@@ -114,7 +114,7 @@ async fn reglages_langue_et_codec_exiges_valeur_inconnue_refusee() {
     s.mock.w().movie = vec![rel("F.FRENCH.1080p.x264")];
     assert!(s.pass(false).await.1.is_empty());
     s.w.set_prefs(&json!({ "lang": "vf", "codec": "bidon" }));
-    assert_eq!(s.w.list()["prefs"], json!({ "lang": "vf", "codec": "h265" }));
+    assert_eq!(s.w.list()["prefs"], json!({ "lang": "vf", "codec": "h265", "vostfrDays": 0 }));
     s.w.set_prefs(&json!({ "codec": "any" }));
     assert_eq!(s.pass(false).await.1, vec!["F.FRENCH.1080p.x264"]);
 }
@@ -143,4 +143,75 @@ async fn suivi_conserve_sur_disque() {
     let again = Watcher::new(file, mock);
     assert_eq!(again.list()["items"][0]["title"], "Gardé");
     assert_eq!(again.list()["prefs"]["lang"], "multi");
+}
+
+// Option « VOSTFR après N jours » : coupée par défaut (que du français) ; activée, on laisse N jours à la VF, puis on prend la VOSTFR.
+#[tokio::test]
+async fn vostfr_jamais_par_defaut_et_apres_le_delai_si_l_option_est_activee() {
+    let s = setup(0, true);
+    s.w.set_prefs(&json!({ "lang": "multivff", "codec": "any" }));
+    assert_eq!(s.w.list()["prefs"]["vostfrDays"], 0, "coupée par défaut");
+    s.w.add(&json!({ "id": 1, "type": "movie", "title": "Film", "date": "2020-01-01" })).await.unwrap();
+    s.mock.w().movie = vec![rel("F.VOSTFR.1080p.H265")];
+    assert!(s.pass(false).await.1.is_empty());
+    assert!(s.w.list()["items"][0]["note"].as_str().unwrap().contains("pas encore en MULTI VFF"), "option coupée : la VOSTFR est ignorée");
+
+    // Option activée : 2 jours d'attente, annoncés dans la note, puis la VOSTFR est prise.
+    s.w.set_prefs(&json!({ "vostfrDays": 2 }));
+    assert!(s.pass(true).await.1.is_empty());
+    let note = s.w.list()["items"][0]["note"].as_str().unwrap().to_string();
+    assert!(note.contains("VOSTFR") && note.contains("version française"), "{note}");
+    // Le temps passe (on recule la date de première vue de 3 jours) : au passage suivant, la VOSTFR part.
+    let file = s._dir.path().join("watch.json");
+    let mut v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let vieux = v["items"][0]["vfSince"]["film"].as_i64().unwrap() - 3 * 24 * 3600 * 1000;
+    v["items"][0]["vfSince"]["film"] = json!(vieux);
+    std::fs::write(&file, serde_json::to_string(&v).unwrap()).unwrap();
+    let w2 = Watcher::new(file, s.mock.clone());
+    s.mock.w().taken.clear();
+    w2.run_once(true).await;
+    assert_eq!(s.mock.w().taken, vec!["F.VOSTFR.1080p.H265"]);
+    assert_eq!(w2.list()["items"][0]["done"], true);
+}
+
+// La VF qui sort pendant l'attente est prise, pas la VOSTFR.
+#[tokio::test]
+async fn la_vf_sortie_pendant_l_attente_est_prise_a_la_place_de_la_vostfr() {
+    let s = setup(0, true);
+    s.w.set_prefs(&json!({ "lang": "multivff", "codec": "any", "vostfrDays": 3 }));
+    s.w.add(&json!({ "id": 1, "type": "movie", "title": "Film", "date": "2020-01-01" })).await.unwrap();
+    s.mock.w().movie = vec![rel("F.VOSTFR.1080p.H265")];
+    assert!(s.pass(true).await.1.is_empty(), "on attend la VF");
+    s.mock.w().movie.push(rel("F.MULTi.VFF.1080p.H265"));
+    assert_eq!(s.pass(true).await.1, vec!["F.MULTi.VFF.1080p.H265"]);
+}
+
+#[tokio::test]
+async fn reglage_vostfr_borne_et_ignore_si_langue_peu_importe() {
+    let s = setup(0, true);
+    s.w.set_prefs(&json!({ "vostfrDays": 9999 }));
+    assert_eq!(s.w.list()["prefs"]["vostfrDays"], 60);
+    s.w.set_prefs(&json!({ "vostfrDays": -4 }));
+    assert_eq!(s.w.list()["prefs"]["vostfrDays"], 0);
+    s.w.set_prefs(&json!({ "vostfrDays": "abc" }));
+    assert_eq!(s.w.list()["prefs"]["vostfrDays"], 0);
+}
+
+// Série : l'attente de la VF se compte épisode par épisode ; l'épisode en VF part tout de suite, celui qui n'a que la VOSTFR attend.
+#[tokio::test]
+async fn serie_vostfr_acceptee_apres_le_delai_seulement_pour_l_episode_concerne() {
+    let s = setup(2, false);
+    s.w.set_prefs(&json!({ "lang": "multivff", "codec": "any", "vostfrDays": 2 }));
+    s.w.add(&json!({ "id": 2, "type": "tv", "title": "Serie", "season": 1 })).await.unwrap();
+    s.mock.w().series = vec![rel("S.S01E01.MULTi.VFF.1080p.H265"), rel("S.S01E02.VOSTFR.1080p.H265")];
+    assert_eq!(s.pass(false).await.1, vec!["S.S01E01.MULTi.VFF.1080p.H265"], "la VF part, la VOSTFR attend");
+    let file = s._dir.path().join("watch.json");
+    let mut v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let vieux = v["items"][0]["vfSince"]["S1E2"].as_i64().expect("attente notée pour E02") - 3 * 24 * 3600 * 1000;
+    v["items"][0]["vfSince"]["S1E2"] = json!(vieux);
+    std::fs::write(&file, serde_json::to_string(&v).unwrap()).unwrap();
+    let w2 = Watcher::new(file, s.mock.clone());
+    s.mock.w().taken.clear();
+    w2.run_once(true).await;
+    assert_eq!(s.mock.w().taken, vec!["S.S01E02.VOSTFR.1080p.H265"]);
 }

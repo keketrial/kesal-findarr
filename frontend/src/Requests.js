@@ -52,7 +52,7 @@ export default function Requests({ items, onOpen, onStatus, onRemove }) {
             <div key={r.id} className="card reqrow closed">
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div className="name">{r.title} <span className="small">{kindName(r.type)}{r.year ? ` · ${r.year}` : ''}</span></div>
-                <div className="small">{r.status === 'done' ? t('✅ Traitée') : t('❌ Refusée')} · {names(r)} · {when(r.updated || r.at)}</div>
+                <div className="small">{r.auto ? t('✅ Retirée : déjà sur {srv}') : r.status === 'done' ? t('✅ Traitée') : t('❌ Refusée')} · {names(r)} · {when(r.updated || r.at)}</div>
               </div>
               <div className="rbtns">
                 <button className="ghost" onClick={() => onStatus(r, 'pending')}>{t('Remettre en attente')}</button>

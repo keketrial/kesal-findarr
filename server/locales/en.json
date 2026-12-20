@@ -126,5 +126,6 @@
  "{client} a refusé le fichier": "{client} refused the file",
  "Le client de téléchargement a refusé le fichier": "The download client refused the file",
  "ℹ️ {label} : déjà dans le client de téléchargement ({name})": "ℹ️ {label}: already in the download client ({name})",
- "Correspondance des dossiers invalide : {msg}": "Invalid folder mapping: {msg}"
+ "Correspondance des dossiers invalide : {msg}": "Invalid folder mapping: {msg}",
+ "🔎 Seulement en VOSTFR : j'attends la version française jusqu'au {date}": "🔎 Only in VOSTFR: waiting for the French version until {date}"
 }

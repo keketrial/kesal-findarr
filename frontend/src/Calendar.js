@@ -136,6 +136,15 @@ export default function Calendar({ onOpen, listed, onList }) {
                 <option value="any">{t('Peu importe')}</option>
               </select>
             </div>
+            {watch.prefs.lang !== 'any' && (
+              <div>
+                <label htmlFor="pref-vost">{t('Si la version française tarde')}</label>
+                <select id="pref-vost" value={String(watch.prefs.vostfrDays || 0)} onChange={e => setPref('vostfrDays', Number(e.target.value))}>
+                  <option value="0">{t('Attendre toujours la version française')}</option>
+                  {[2, 3, 5, 7, 14].map(d => <option key={d} value={d}>{t('Prendre la VOSTFR après {n} jours', { n: d })}</option>)}
+                </select>
+              </div>
+            )}
             <div className="small" style={{ flexBasis: '100%' }}>{t('Un titre suivi attend la version choisie, aussi longtemps qu\'il faut. Le bouton « Récupérer » n\'est pas concerné.')}</div>
           </div>
         )}

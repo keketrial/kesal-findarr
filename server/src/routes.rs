@@ -1005,6 +1005,10 @@ async fn requests_mine(State(st): S, Extension(me): Me) -> Response {
 }
 
 async fn requests_list(State(st): S) -> Response {
+    // Les titres arrivés sur le serveur de médias sortent de la liste (au plus une vérification par minute, et sans bloquer longtemps).
+    if st.requests.sweep_due(60) {
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(4), st.sweep_requests()).await;
+    }
     json_res(json!({ "items": st.requests.list() }))
 }
 

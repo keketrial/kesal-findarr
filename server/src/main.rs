@@ -14,6 +14,18 @@ async fn main() {
     }
     let state = kesal_findarr::from_env();
     state.watcher().start();
+    // Demandes des invités : celles dont le titre est arrivé sur Plex/Jellyfin sont fermées toutes seules, même sans ouvrir l'onglet.
+    {
+        let s = state.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(90)).await;
+            loop {
+                s.requests.sweep_due(0);
+                s.sweep_requests().await;
+                tokio::time::sleep(std::time::Duration::from_secs(10 * 60)).await;
+            }
+        });
+    }
     kesal_findarr::rangement::init(&state).await;
     let app = kesal_findarr::routes::router(state.clone()).into_make_service_with_connect_info::<SocketAddr>();
     let port: u16 = std::env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(3085);

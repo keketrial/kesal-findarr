@@ -307,6 +307,22 @@ impl AppState {
         }
     }
 
+    /// Les demandes des invités dont le titre est maintenant sur le serveur de médias sont fermées toutes seules (elles n'ont plus de raison
+    /// de rester « en attente »). Ne ferme que sur une réponse positive : serveur injoignable ou bibliothèque vide = on ne touche à rien.
+    pub async fn sweep_requests(&self) -> usize {
+        if self.active_server().is_none() {
+            return 0;
+        }
+        let pending = self.requests.pending_items(100);
+        if pending.is_empty() {
+            return 0;
+        }
+        let items: Vec<Value> = pending.iter().map(|(_, v)| v.clone()).collect();
+        let Ok(found) = self.media_presence(&items).await else { return 0 };
+        let ids: Vec<String> = pending.iter().zip(found.iter()).filter(|(_, f)| f["present"].as_bool() == Some(true)).map(|((id, _), _)| id.clone()).collect();
+        self.requests.close_present(&ids)
+    }
+
     pub async fn media_check(&self, q: &Query) -> Res<Map<String, Value>> {
         match self.active_server() {
             None => {

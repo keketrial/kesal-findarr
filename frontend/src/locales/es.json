@@ -458,5 +458,9 @@
  "Un message sur votre téléphone après chaque rangement.": "Un mensaje en su teléfono después de cada ordenación.",
  "Adresse de Home Assistant": "Dirección de Home Assistant",
  "Jeton d'accès longue durée": "Token de acceso de larga duración",
- "Service de notification": "Servicio de notificación"
+ "Service de notification": "Servicio de notificación",
+ "✅ Retirée : déjà sur {srv}": "✅ Retirada: ya está en {srv}",
+ "Si la version française tarde": "Si la versión francesa tarda",
+ "Attendre toujours la version française": "Esperar siempre la versión francesa",
+ "Prendre la VOSTFR après {n} jours": "Coger la VOSTFR tras {n} días"
 }

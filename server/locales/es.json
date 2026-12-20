@@ -126,5 +126,6 @@
  "{client} a refusé le fichier": "{client} rechazó el archivo",
  "Le client de téléchargement a refusé le fichier": "El cliente de descargas rechazó el archivo",
  "ℹ️ {label} : déjà dans le client de téléchargement ({name})": "ℹ️ {label}: ya está en el cliente de descargas ({name})",
- "Correspondance des dossiers invalide : {msg}": "Correspondencia de carpetas no válida: {msg}"
+ "Correspondance des dossiers invalide : {msg}": "Correspondencia de carpetas no válida: {msg}",
+ "🔎 Seulement en VOSTFR : j'attends la version française jusqu'au {date}": "🔎 Solo en VOSTFR: espero la versión francesa hasta el {date}"
 }
