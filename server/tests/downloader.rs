@@ -151,3 +151,120 @@ fn info_hash_refuse_un_fichier_hostile() {
     assert!(kesal_findarr::qbit::info_hash(b"d4:infod4:name18446744073709551615:xee").is_err());
     assert!(kesal_findarr::qbit::info_hash(b"d4:infod4:name1:aee").unwrap().is_some());
 }
+
+// Dossier par défaut de qBittorrent (champ « Dossier de téléchargement » laissé vide) : faux qBittorrent qui, comme le vrai, refuse
+// (403) toute requête sans le cookie de session.
+#[tokio::test]
+async fn qbittorrent_dossier_par_defaut() {
+    use axum::response::IntoResponse;
+    let dir: Arc<Mutex<String>> = Arc::new(Mutex::new("/downloads/".into()));
+    let d2 = dir.clone();
+    let srv = fake_fn(move |req| {
+        let dir = d2.clone();
+        async move {
+            let path = req.uri().path().to_string();
+            if path == "/api/v2/auth/login" {
+                let body = body_of(req).await;
+                return if body.contains("username=u") && body.contains("password=p") { ([("set-cookie", "SID=QB-DIR; HttpOnly; SameSite=Strict; path=/")], "Ok.").into_response() } else { "Fails.".into_response() };
+            }
+            if !header_of(&req, "cookie").contains("SID=QB-DIR") {
+                return status(403);
+            }
+            let dir = dir.lock().unwrap().clone();
+            match path.as_str() {
+                "/api/v2/app/defaultSavePath" => dir.into_response(),
+                "/api/v2/app/preferences" => jres(json!({ "save_path": dir, "temp_path": "/downloads/incomplete/", "temp_path_enabled": true })),
+                _ => status(404),
+            }
+        }
+    })
+    .await;
+    let d = Downloader::new();
+    let mut c = conf(Kind::Qbittorrent, &srv.base);
+    c.savepath = String::new();
+    assert_eq!(d.default_dir(&c).await.unwrap(), "/downloads", "sans la barre finale");
+    *dir.lock().unwrap() = "/data/Mes téléchargements".into();
+    assert_eq!(d.default_dir(&c).await.unwrap(), "/data/Mes téléchargements");
+    // qBittorrent sous Windows : ce chemin n'a pas de sens pour le Rangement, on ne propose rien plutôt qu'un dossier faux
+    *dir.lock().unwrap() = "C:\\Users\\kev\\Downloads".into();
+    assert_eq!(d.default_dir(&c).await.unwrap(), "");
+    *dir.lock().unwrap() = "/".into();
+    assert_eq!(d.default_dir(&c).await.unwrap(), "/");
+    // mauvais mot de passe : une erreur, pas un dossier vide pris pour une réponse
+    let mut faux = conf(Kind::Qbittorrent, &srv.base);
+    faux.pass = "autre".into();
+    assert!(Downloader::new().default_dir(&faux).await.is_err());
+}
+
+/// Faux Deluge (interface web, JSON-RPC sur /json) : mot de passe « p », cookie de session exigé, démon à connecter la première fois.
+async fn faux_deluge(config: Arc<Mutex<Value>>, seen: Arc<Mutex<Vec<String>>>) -> Fake {
+    use axum::response::IntoResponse;
+    let connected = Arc::new(Mutex::new(false));
+    fake_fn(move |req| {
+        let (config, seen, connected) = (config.clone(), seen.clone(), connected.clone());
+        async move {
+            if req.uri().path() != "/json" {
+                return status(404);
+            }
+            let cookie = header_of(&req, "cookie");
+            let body: Value = serde_json::from_str(&body_of(req).await).unwrap();
+            let m = body["method"].as_str().unwrap().to_string();
+            seen.lock().unwrap().push(m.clone());
+            let ok = |v: Value| jres(json!({ "result": v, "error": null, "id": body["id"] }));
+            if m == "auth.login" {
+                return if body["params"][0] == "p" { ([("set-cookie", "_session_id=DELUGE-1; Expires=Fri, 01 Jan 2100 00:00:00 GMT; Path=/json")], ok(json!(true))).into_response() } else { ok(json!(false)) };
+            }
+            if !cookie.contains("_session_id=DELUGE-1") {
+                return jres(json!({ "result": null, "error": { "message": "Not authenticated", "code": 1 }, "id": body["id"] }));
+            }
+            match m.as_str() {
+                "web.connected" => ok(json!(*connected.lock().unwrap())),
+                "web.get_hosts" => ok(json!([["0c26e8a0a0b54a4cbc3c0f8e2d8a2a55", "127.0.0.1", 58846, "localclient"]])),
+                "web.connect" => {
+                    assert_eq!(body["params"][0], "0c26e8a0a0b54a4cbc3c0f8e2d8a2a55");
+                    *connected.lock().unwrap() = true;
+                    ok(Value::Null)
+                }
+                // comme le vrai : une méthode du démon appelée avant web.connect est inconnue
+                _ if !*connected.lock().unwrap() => jres(json!({ "result": null, "error": { "message": "Unknown method", "code": 2 }, "id": body["id"] })),
+                "core.get_config_value" => ok(config.lock().unwrap()[body["params"][0].as_str().unwrap()].clone()),
+                "core.get_config_values" => {
+                    let c = config.lock().unwrap();
+                    ok(Value::Object(body["params"][0].as_array().unwrap().iter().map(|k| (k.as_str().unwrap().to_string(), c[k.as_str().unwrap()].clone())).collect()))
+                }
+                _ => jres(json!({ "result": null, "error": { "message": "Unknown method", "code": 2 }, "id": body["id"] })),
+            }
+        }
+    })
+    .await
+}
+
+// Dossier par défaut de Deluge : identification, connexion au démon, puis lecture du réglage `download_location`.
+#[tokio::test]
+async fn deluge_dossier_par_defaut() {
+    let config = Arc::new(Mutex::new(json!({ "download_location": "/downloads/", "move_completed": false, "move_completed_path": "/downloads/termines" })));
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let srv = faux_deluge(config.clone(), seen.clone()).await;
+    let d = Downloader::new();
+    let mut c = conf(Kind::Deluge, &format!("{}/", srv.base));
+    c.savepath = String::new();
+    assert_eq!(d.default_dir(&c).await.unwrap(), "/downloads", "sans la barre finale");
+    {
+        let s = seen.lock().unwrap();
+        assert_eq!(&s[..4], ["auth.login", "web.connected", "web.get_hosts", "web.connect"], "{s:?}");
+        assert_eq!(s.iter().filter(|m| *m == "auth.login").count(), 1, "une seule identification : {s:?}");
+    }
+    // Deluge déplace les téléchargements terminés ailleurs : c'est LÀ que les fichiers finis arrivent, donc ce dossier qu'il faut surveiller.
+    config.lock().unwrap()["move_completed"] = json!(true);
+    assert_eq!(d.default_dir(&c).await.unwrap(), "/downloads/termines");
+    // … sauf si ce second dossier n'est pas renseigné
+    config.lock().unwrap()["move_completed_path"] = json!("");
+    assert_eq!(d.default_dir(&c).await.unwrap(), "/downloads");
+    // Deluge sous Windows : rien n'est proposé
+    *config.lock().unwrap() = json!({ "download_location": "C:\\Users\\kev\\Downloads", "move_completed": false, "move_completed_path": "" });
+    assert_eq!(d.default_dir(&c).await.unwrap(), "");
+    // mauvais mot de passe : une erreur claire
+    let mut faux = conf(Kind::Deluge, &srv.base);
+    faux.pass = "autre".into();
+    assert!(Downloader::new().default_dir(&faux).await.unwrap_err().msg.contains("Deluge"));
+}

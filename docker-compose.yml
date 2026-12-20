@@ -15,7 +15,7 @@ services:
       - QBIT_URL=${QBIT_URL:-}
       - QBIT_USER=${QBIT_USER:-}
       - QBIT_PASS=${QBIT_PASS:-}
-      - QBIT_SAVEPATH=${QBIT_SAVEPATH:-}
+      - QBIT_SAVEPATH=${QBIT_SAVEPATH:-}      # dossier de téléchargement vu par le client ; vide = son dossier par défaut (détecté)
       - PLEX_URL=${PLEX_URL:-}
       - PLEX_TOKEN=${PLEX_TOKEN:-}
       - JELLYFIN_URL=${JELLYFIN_URL:-}
@@ -30,7 +30,7 @@ services:
       - RANGEMENT=${RANGEMENT:-}          # off = pas d'onglet Rangement
       - DOWNLOADER=${DOWNLOADER:-}        # qbittorrent (défaut) | transmission | deluge | folder
       - DOWNLOAD_FOLDER=${DOWNLOAD_FOLDER:-}  # client « folder » : dossier où déposer les .torrent
-      - DOWNLOAD_PATHS=${DOWNLOAD_PATHS:-}    # facultatif : « chemin vu par le client = chemin ici » (Rangement)
+      - DOWNLOAD_PATHS=${DOWNLOAD_PATHS:-}    # avancé : « chemin vu par le client = chemin ici » pour ses AUTRES dossiers (le dossier de téléchargement se règle dans ⚙️ Réglages → Rangement)
       - MCP_TOKEN=${MCP_TOKEN:-}          # active le serveur MCP (assistant IA) : 32 caractères au moins, voir docs/mcp.md
     volumes:
       - ./data:/data

@@ -69,8 +69,8 @@ Tout est dans ⚙️ Réglages ; les variables d'environnement ne servent que de
 | `APP_LANG` | Langue des messages du serveur avant la première visite (`fr`, `en`, `es`) ; ensuite elle suit celle de l'interface |
 | `DOWNLOADER` | Client de téléchargement : `qbittorrent` (défaut), `transmission`, `deluge` ou `folder` (dépose les .torrent dans `DOWNLOAD_FOLDER`) |
 | `QBIT_URL`, `QBIT_USER`, `QBIT_PASS` | Adresse et identifiants du client choisi (le nom `QBIT_*` est gardé pour les installations existantes ; Deluge n'a que le mot de passe) |
-| `QBIT_SAVEPATH`, `QBIT_CATEGORY` | Dossier de destination vu par le client, catégorie ou étiquette (`arr`) |
-| `DOWNLOAD_PATHS` | Facultatif : correspondance « chemin vu par le client = chemin ici », une par ligne (pour le Rangement) |
+| `QBIT_SAVEPATH`, `QBIT_CATEGORY` | Dossier de téléchargement vu par le client (vide = son dossier par défaut, détecté), catégorie ou étiquette (`arr`) |
+| `DOWNLOAD_PATHS` | Avancé, rarement utile : correspondance « chemin vu par le client = chemin ici », une par ligne, pour les dossiers du client autres que son dossier de téléchargement (celui-ci se règle dans le Rangement, avec « Parcourir… ») |
 | `PLEX_URL`, `PLEX_TOKEN` | Plex, facultatif |
 | `JELLYFIN_URL`, `JELLYFIN_KEY` | Jellyfin, facultatif (clé API : Tableau de bord → Clés API) |
 | `MEDIA_SERVER` | `plex` ou `jellyfin` ; vide = celui qui est renseigné |
@@ -87,7 +87,7 @@ Plex, Jellyfin ou votre client de téléchargement sur la machine hôte : utilis
 L'onglet **🗂️ Rangement** (propriétaire seulement) range ce que votre client a téléchargé dans votre bibliothèque : il reconnaît chaque titre avec TMDB, choisit le bon dossier (films, séries, dessins animés, téléréalité, documentaires, spectacles), nomme les fichiers proprement, copie (sans doubler l'espace quand le système de fichiers le permet), puis prévient Plex ou Jellyfin. Il repère les doublons, remplace une version par une meilleure, regroupe les saisons d'une série dans un seul dossier, et tout se défait depuis l'historique. C'est l'ancienne application kesal-rangeur, désormais intégrée.
 
 - **Rien n'est écrit au départ** : il démarre en *simulation* (il propose, il ne touche à rien). Passez en *Manuel* (vous validez chaque élément) ou *Auto* quand le résultat vous convient.
-- **Tout se règle au même endroit : ⚙️ Réglages.** Les connexions (TMDB, Plex/Jellyfin, client de téléchargement) y sont saisies une seule fois, et le bloc « 🗂️ Rangement » de la même page règle les dossiers, les noms de fichiers et le mode. Il faut seulement lui donner accès aux dossiers : décommentez les volumes dans `docker-compose.yml` (dossier de téléchargement, dossiers de la bibliothèque). Les chemins sont ceux **vus depuis le conteneur**.
+- **Tout se règle au même endroit : ⚙️ Réglages.** Les connexions (TMDB, Plex/Jellyfin, client de téléchargement) y sont saisies une seule fois, et le bloc « 🗂️ Rangement » de la même page (mêmes champs, même bouton Enregistrer) suit le trajet d'un fichier : le **dossier d'arrivée** est le dossier de téléchargement du client, détecté et proposé en un clic ; les **dossiers de destination** sont proposés d'après vos bibliothèques Plex ou Jellyfin ; les noms de fichiers et les options avancées ont des valeurs par défaut. Le mode (Simulation, Manuel, Auto) se choisit en haut de l'onglet Rangement. Il faut seulement lui donner accès aux dossiers : décommentez les volumes dans `docker-compose.yml` (dossier de téléchargement, dossiers de la bibliothèque). Les chemins sont ceux **vus depuis le conteneur**.
 - **Supprimer** (sur « À ranger » et « À trier ») : l'élément quitte la liste et le dossier d'arrivée, mais il va d'abord dans une corbeille (`.kesal-corbeille`, dans ce dossier) et n'est effacé qu'après 7 jours. Il faut pour cela monter le dossier de téléchargement **en écriture** ; la bibliothèque n'est jamais touchée.
 - Réglages gardés dans `data/rangement/`. `RANGEMENT=off` désactive l'onglet.
 

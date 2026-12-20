@@ -69,7 +69,8 @@ pub fn config_from_env() -> Value {
             ("url", env("QBIT_URL")),
             ("user", env("QBIT_USER")),
             ("pass", env("QBIT_PASS")),
-            ("savepath", Some(env("QBIT_SAVEPATH").unwrap_or_else(|| "/downloads".into()))),
+            // Vide = le dossier par défaut du client (détecté et affiché dans les réglages) : rien à deviner au premier lancement.
+            ("savepath", env("QBIT_SAVEPATH")),
             ("category", Some(env("QBIT_CATEGORY").unwrap_or_else(|| "arr".into()))),
         ]),
     );
@@ -180,6 +181,50 @@ impl AppState {
             category: if category.is_empty() { "arr".into() } else { category },
             folder: self.c("downloadFolder"),
         }
+    }
+
+    /// Dossier où le client enregistre, tel que LE CLIENT le voit : celui des réglages, sinon son dossier par défaut (dernière détection,
+    /// valable seulement pour le client et l'adresse où elle a été faite). Le booléen dit s'il vient de la détection.
+    pub fn client_dir(&self) -> (String, bool) {
+        let conf = self.dl_conf();
+        if conf.kind == DlKind::Folder {
+            return (String::new(), false);
+        }
+        let set = conf.savepath.trim().trim_end_matches('/').to_string();
+        if !set.is_empty() {
+            return (set, false);
+        }
+        if self.c("qbittorrent.detectedFor") == format!("{}|{}", conf.kind.id(), conf.url) {
+            (self.c("qbittorrent.detectedDir"), true)
+        } else {
+            (String::new(), true)
+        }
+    }
+
+    /// Demande au client son dossier par défaut (seulement si aucun dossier n'est imposé dans les réglages). Vrai si la valeur a changé.
+    pub async fn detect_client_dir(&self) -> bool {
+        let conf = self.dl_conf();
+        if conf.kind == DlKind::Folder || conf.url.is_empty() || !conf.savepath.trim().is_empty() {
+            return false;
+        }
+        let dir = match tokio::time::timeout(std::time::Duration::from_secs(6), self.dl.default_dir(&conf)).await {
+            Ok(Ok(d)) if !d.is_empty() => d,
+            _ => return false, // client injoignable : on garde la dernière valeur connue
+        };
+        let key = format!("{}|{}", conf.kind.id(), conf.url);
+        if self.c("qbittorrent.detectedDir") == dir && self.c("qbittorrent.detectedFor") == key {
+            return false;
+        }
+        {
+            let mut cfg = self.config.write().unwrap();
+            if !cfg["qbittorrent"].is_object() {
+                cfg["qbittorrent"] = json!({});
+            }
+            cfg["qbittorrent"]["detectedDir"] = json!(dir);
+            cfg["qbittorrent"]["detectedFor"] = json!(key);
+        }
+        let _ = self.save_config();
+        true
     }
 
     pub fn c(&self, path: &str) -> String {

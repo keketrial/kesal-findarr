@@ -158,6 +158,7 @@ pub fn router(st: S) -> Router {
         .route("/regroup/apply", post(api_regroup_apply))
         .route("/regroup/undo", post(api_regroup_undo))
         .route("/services/test", post(api_services_test))
+        .route("/media-libraries", get(api_media_libraries))
         .route("/naming/preview", post(api_naming_preview))
         .with_state(st)
 }
@@ -522,6 +523,7 @@ async fn api_tmdb_test(State(st): State<S>) -> R<Value> {
 
 #[derive(Serialize, Deserialize)]
 struct SettingsIn {
+    #[serde(default)]
     language: String,
     inputs: Vec<Input>,
     destinations: BTreeMap<Category, PathBuf>,
@@ -590,7 +592,7 @@ async fn api_settings_get(State(st): State<S>) -> R<Value> {
     if sec.tmdb.is_empty() {
         sec.tmdb = cfg.tmdb_secret().unwrap_or_default();
     }
-    let missing: Vec<String> = cfg.destinations.values().chain(cfg.inputs.iter().map(|i| &i.path)).filter(|p| !p.exists()).map(|p| p.display().to_string()).collect();
+    let missing: Vec<String> = cfg.destinations.values().chain(cfg.inputs.iter().map(|i| &i.path)).chain(cfg.film_libraries.iter()).filter(|p| !p.is_dir()).map(|p| p.display().to_string()).collect();
     Ok(Json(json!({
         "language": cfg.language,
         "inputs": cfg.inputs,
@@ -604,8 +606,10 @@ async fn api_settings_get(State(st): State<S>) -> R<Value> {
         "qbittorrent_url": cfg.integrations.qbittorrent_url,
         "qbittorrent_user": cfg.integrations.qbittorrent_user,
         "qbittorrent_paths": cfg.integrations.qbittorrent_paths.iter().map(|(a, b)| format!("{a} = {b}")).collect::<Vec<_>>().join("\n"),
-        // Où le client dépose, tel que cette appli le voit (chemin du client traduit par la correspondance des dossiers) : c'est le dossier d'arrivée naturel.
-        "download_local": if cfg.integrations.download_dir.is_empty() { Value::Null } else { json!(super::qbit::to_local(&cfg.integrations.download_dir, &cfg.integrations.qbittorrent_paths).to_string_lossy().trim_end_matches('/')) },
+        // Où le client dépose : tel que LUI le voit, puis tel que cette appli le voit (c'est le dossier d'arrivée naturel ; le dossier
+        // d'arrivée lié au client, s'il existe, fait foi).
+        "download_client_dir": cfg.integrations.download_dir,
+        "download_local": if cfg.integrations.download_dir.is_empty() { Value::Null } else { json!(cfg.client_input().map(|i| i.path.to_string_lossy().trim_end_matches('/').to_string()).unwrap_or_else(|| cfg.client_dir_here())) },
         "download_client": cfg.integrations.downloader,
         "naming": cfg.naming,
         "essai": cfg.essai,
@@ -633,7 +637,29 @@ async fn api_settings_set(State(st): State<S>, Json(s): Json<SettingsIn>) -> R<V
     cfg.naming = s.naming.clone();
     // La langue des titres est celle de l'appli (réglages de l'appli, reprise à chaque enregistrement) : plus de second réglage ici.
     let _ = s.language;
-    cfg.inputs = s.inputs;
+    // Dossier lié au client envoyé sans chemin : l'interface ne l'a pas modifié, il garde celui que l'appli connaît (il vient peut-être
+    // de suivre un changement du dossier de téléchargement, enregistré juste avant).
+    let was_linked = cfg.client_input().is_some();
+    let known = cfg.client_input().map(|i| i.path.clone()).filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| PathBuf::from(cfg.client_dir_here()));
+    cfg.inputs = s
+        .inputs
+        .into_iter()
+        .map(|mut i| {
+            if i.suit_client && i.path.as_os_str().is_empty() {
+                i.path = known.clone();
+            }
+            i
+        })
+        .filter(|i| !i.path.as_os_str().is_empty())
+        .collect();
+    // Le dossier d'arrivée qui est celui du client de téléchargement reste lié à lui (un seul, et seulement si ce dossier est connu),
+    // même quand la liste revient sans le dire (assistant IA, ancien client de l'API) : même chemin = même dossier.
+    if !cfg.inputs.iter().any(|i| i.suit_client) {
+        if let Some(i) = cfg.inputs.iter_mut().find(|i| i.path == known && !known.as_os_str().is_empty() && was_linked) {
+            i.suit_client = true;
+        }
+    }
+    cfg.relink();
     cfg.destinations = s.destinations;
     cfg.film_libraries = s.film_libraries;
     cfg.rules = s.rules;
@@ -1292,6 +1318,23 @@ async fn api_services_test(State(st): State<S>) -> R<Value> {
     Ok(Json(notify::test_all(&cfg, &sec).await))
 }
 
+/// Bibliothèques du serveur de médias (Plex ou Jellyfin) avec leurs dossiers : sert à PROPOSER les dossiers de destination au lieu de
+/// les faire retaper. `ici` dit si le dossier existe à la même adresse dans cette appli (sinon il faut le choisir avec « Parcourir »).
+async fn api_media_libraries(State(st): State<S>) -> R<Value> {
+    let cfg = st.cfg.read().await.clone();
+    let sec = Secrets::load(&cfg.data_dir);
+    let (serveur, res) = notify::libraries(&cfg, &sec).await;
+    let (libs, erreur) = match res {
+        Ok(l) => (l, Value::Null),
+        Err(e) => (vec![], json!(e)),
+    };
+    let libs: Vec<Value> = libs
+        .into_iter()
+        .map(|l| json!({"titre": l.titre, "type": l.kind, "dossiers": l.dossiers.iter().map(|d| json!({"chemin": d.trim_end_matches('/'), "ici": Path::new(d).is_dir()})).collect::<Vec<_>>()}))
+        .collect();
+    Ok(Json(json!({"serveur": serveur, "bibliotheques": libs, "erreur": erreur})))
+}
+
 #[derive(Deserialize)]
 struct PreviewReq {
     naming: Naming,
@@ -1399,7 +1442,7 @@ mod tests_masquer {
         let range = t.path().join("series/Show (2020)/Show.S01");
         std::fs::create_dir_all(&range).unwrap();
         let mut cfg = default_config();
-        cfg.inputs = vec![crate::rangement::config::Input { path: arr.clone(), mode: "auto".into(), action: "copy".into(), settle_minutes: 5, masquer_ranges: true }];
+        cfg.inputs = vec![crate::rangement::config::Input { path: arr.clone(), mode: "auto".into(), action: "copy".into(), settle_minutes: 5, masquer_ranges: true, suit_client: false }];
         let dbl = || Decision::Doublon { existant: range.clone(), raison: "déjà présent".into() };
         let hist = vec![entree("Show.S01", &range, "fait"), entree("Annule.S01", &range, "annule"), entree("Perdu.S01", &t.path().join("n-existe-plus"), "fait")];
         let items = vec![item("Show.S01", &arr, dbl()), item("Annule.S01", &arr, dbl()), item("Perdu.S01", &arr, dbl()), item("Autre.S01", &arr, dbl()), item("Show.S01", &arr, Decision::Attendre { raison: "x".into() })];
@@ -1420,7 +1463,7 @@ mod tests_masquer {
         std::fs::create_dir_all(vers.parent().unwrap()).unwrap();
         std::fs::write(&vers, b"x").unwrap();
         let mut cfg = default_config();
-        cfg.inputs = vec![crate::rangement::config::Input { path: arr.clone(), mode: "auto".into(), action: "copy".into(), settle_minutes: 5, masquer_ranges: true }];
+        cfg.inputs = vec![crate::rangement::config::Input { path: arr.clone(), mode: "auto".into(), action: "copy".into(), settle_minutes: 5, masquer_ranges: true, suit_client: false }];
         let ranger = |v: &Path| Decision::Ranger { vers: v.to_path_buf(), nouveau_dossier: false, renumerotation: None, renommages: vec![], fichiers: vec![] };
         let hist = vec![entree("Jumpers.mkv", &vers, "fait")];
         assert!(hide_ranged(&cfg, &hist, vec![item("Jumpers.mkv", &arr, ranger(&vers))]).is_empty());
@@ -1437,7 +1480,7 @@ mod tests_masquer {
         let dossier = show.join("Trinity.S01");
         std::fs::create_dir_all(&dossier).unwrap();
         let mut cfg = default_config();
-        cfg.inputs = vec![crate::rangement::config::Input { path: arr.clone(), mode: "auto".into(), action: "copy".into(), settle_minutes: 5, masquer_ranges: true }];
+        cfg.inputs = vec![crate::rangement::config::Input { path: arr.clone(), mode: "auto".into(), action: "copy".into(), settle_minutes: 5, masquer_ranges: true, suit_client: false }];
         // l'analyse a vu la copie à moitié faite : elle propose encore « ranger » vers le dossier de la série
         let d = Decision::Ranger { vers: show.clone(), nouveau_dossier: false, renumerotation: None, renommages: vec![], fichiers: vec![] };
         let hist = vec![entree("Trinity.S01", &dossier, "fait")];
@@ -1508,11 +1551,6 @@ pub async fn inherit(st: &S, get: &(dyn Fn(&str) -> String + Sync)) {
         cfg.language = lang;
         changed = true;
     }
-    let dir = if matches!(kind, crate::downloader::Kind::Folder) { String::new() } else { get("qbittorrent.savepath").trim().trim_end_matches('/').to_string() };
-    if cfg.integrations.download_dir != dir {
-        cfg.integrations.download_dir = dir;
-        changed = true;
-    }
     if let Ok(map) = parse_paths(&get("downloadPaths")) {
         // une table vide est une vraie valeur : l'utilisateur l'a vidée dans les réglages de l'appli (la migration, elle, est faite avant)
         if cfg.integrations.qbittorrent_paths != map {
@@ -1520,6 +1558,12 @@ pub async fn inherit(st: &S, get: &(dyn Fn(&str) -> String + Sync)) {
             changed = true;
         }
     }
+    // Le dossier où le client enregistre (réglé dans l'appli, sinon son dossier par défaut détecté) : le dossier d'arrivée lié le suit.
+    let dir = if matches!(kind, crate::downloader::Kind::Folder) { String::new() } else { get("download.dir") };
+    let before: Vec<(PathBuf, bool)> = cfg.inputs.iter().map(|i| (i.path.clone(), i.suit_client)).collect();
+    changed |= cfg.set_client_dir(&dir);
+    cfg.relink();
+    changed |= before != cfg.inputs.iter().map(|i| (i.path.clone(), i.suit_client)).collect::<Vec<_>>();
     if !changed {
         return;
     }

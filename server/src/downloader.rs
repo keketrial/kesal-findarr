@@ -224,6 +224,26 @@ impl Downloader {
         }
     }
 
+    /// Dossier où le client enregistre quand on ne lui en impose pas (son réglage « dossier par défaut »), tel que LUI le voit.
+    /// Sert à ne pas faire retaper ce dossier : laissé vide dans les réglages, c'est celui-ci qui est surveillé par le Rangement.
+    pub async fn default_dir(&self, c: &Conf) -> Res<String> {
+        let dir = match c.kind {
+            Kind::Qbittorrent => self.qbit.default_save_path(&c.url, &c.user, &c.pass).await?,
+            Kind::Transmission => self.trans_rpc(c, "session-get", json!({"fields": ["download-dir"]})).await?["download-dir"].as_str().unwrap_or("").to_string(),
+            Kind::Deluge => {
+                // Avec « Déplacer les téléchargements terminés vers » coché, les fichiers finis arrivent dans ce second dossier :
+                // c'est lui qu'il faut surveiller, pas celui où Deluge télécharge.
+                let v = self.deluge_call(c, "core.get_config_values", json!([["download_location", "move_completed", "move_completed_path"]])).await?;
+                let moved = v["move_completed_path"].as_str().unwrap_or("").trim();
+                if v["move_completed"] == json!(true) && !moved.is_empty() { moved.to_string() } else { v["download_location"].as_str().unwrap_or("").to_string() }
+            }
+            Kind::Folder => String::new(),
+        };
+        let dir = dir.trim();
+        // seul un chemin absolu a un sens ici (Windows : « C:\… » n'est pas géré par le Rangement, on ne propose rien)
+        Ok(if dir.starts_with('/') { if dir.len() > 1 { dir.trim_end_matches('/').to_string() } else { dir.to_string() } } else { String::new() })
+    }
+
     /// État des torrents pour le Rangement : « terminé » quand le client le dit, au lieu de deviner avec un délai.
     /// Les états sont ramenés au vocabulaire de qBittorrent (`uploading`, `pausedUP`, `checking…`, `moving`, `error`…).
     pub async fn torrents(&self, c: &Conf) -> Result<Vec<crate::rangement::qbit::Torrent>, String> {

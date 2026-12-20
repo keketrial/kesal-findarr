@@ -332,6 +332,8 @@ async fn post_config(State(st): S, Body(mut body): Body) -> Response {
     st.apply_settings();
     match st.save_config() {
         Ok(()) => {
+            // Dossier laissé vide : on demande au client où il enregistre (le Rangement surveille ce dossier-là).
+            st.detect_client_dir().await;
             if let Some(rg) = st.rangement.get() {
                 crate::rangement::reprendre(&st, rg).await;
             }
@@ -363,6 +365,8 @@ async fn get_config(State(st): S, Extension(me): Me) -> Response {
         "downloader": st.dl_conf().kind.id(), "downloadFolder": st.c("downloadFolder"), "downloadPaths": st.c("downloadPaths"),
         "qbitUrl": st.c("qbittorrent.url"), "qbitUser": st.c("qbittorrent.user"),
         "qbitPassSet": set("qbittorrent.pass"), "qbitSavepath": st.c("qbittorrent.savepath"), "qbitCategory": category,
+        // Dossier où le client enregistre (vu par lui) : celui du champ, sinon son dossier par défaut détecté.
+        "clientDir": st.client_dir().0, "clientDirDetected": st.client_dir().1,
         "plexUrl": st.c("plex.url"), "plexTokenSet": set("plex.token"),
         "jellyfinUrl": st.c("jellyfin.url"), "jellyfinKeySet": set("jellyfin.key"), "mediaServer": st.c("mediaServer"), "server": st.active_server(),
         "releaseLang": release_lang,

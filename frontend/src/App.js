@@ -6,6 +6,7 @@ import History from './History';
 import Requests from './Requests';
 import Tutorial from './Tutorial';
 import Invite, { genPassword } from './Invite';
+import RangementSettings from './RangementSettings';
 import { SiteContext, AccessContext } from './site';
 import { t, LANGS, getLang, setLang, setVars, date } from './i18n';
 import './App.css';
@@ -25,44 +26,6 @@ function Field({ label, value, onChange, type = 'text', placeholder }) {
 }
 
 // Un bloc de réglages avec le résultat du dernier test de connexion.
-// Les réglages propres au rangement (dossiers, noms, mode) : la page du Rangement, sans son en-tête, dans un cadre qui prend sa hauteur.
-function RangementSettings({ saveRef }) {
-  const [h, setH] = useState(640);
-  const ref = useRef(null);
-  // Enregistrement piloté par la page : le bouton Enregistrer de la page demande au cadre d'enregistrer ses réglages et attend sa réponse.
-  const pending = useRef(null);
-  useEffect(() => {
-    saveRef.current = () => new Promise(resolve => {
-      const f = ref.current;
-      if (!f || !f.contentWindow) return resolve({ ok: true });
-      const timer = setTimeout(() => { pending.current = null; resolve({ ok: false, error: t('pas de réponse') }); }, 15000);
-      pending.current = r => { clearTimeout(timer); pending.current = null; resolve(r); };
-      f.contentWindow.postMessage({ kesalParent: true, save: true }, window.location.origin);
-    });
-    return () => { saveRef.current = null; };
-  }, [saveRef]);
-  // Le cadre est aussi haut que son contenu : on lui dit quelle partie est visible, pour que ses fenêtres s'y placent.
-  const sendView = useCallback(() => {
-    const f = ref.current;
-    if (!f || !f.contentWindow) return;
-    const r = f.getBoundingClientRect();
-    f.contentWindow.postMessage({ kesalParent: true, view: { top: Math.max(0, -r.top), height: window.innerHeight } }, window.location.origin);
-  }, []);
-  useEffect(() => {
-    const on = e => {
-      if (e.origin !== window.location.origin || !e.data || !e.data.kesalRangement) return;
-      if (e.data.height) { setH(Math.min(6000, Math.max(300, Math.ceil(e.data.height) + 6))); sendView(); }
-      if (e.data.ready) sendView();
-      if (e.data.saveDone && pending.current) pending.current({ ok: !!e.data.ok, error: e.data.error || '' });
-    };
-    window.addEventListener('message', on);
-    window.addEventListener('scroll', sendView, true);
-    window.addEventListener('resize', sendView);
-    return () => { window.removeEventListener('message', on); window.removeEventListener('scroll', sendView, true); window.removeEventListener('resize', sendView); };
-  }, [sendView]);
-  return <iframe ref={ref} className="rgsettings" title={t('🗂️ Rangement')} src="/rangement/?embed=1&reglages=1" style={{ height: h }} onLoad={sendView} />;
-}
-
 function Group({ title, hint, h, children }) {
   return (
     <section className="group">
@@ -394,7 +357,7 @@ function App() {
   useEffect(() => { const id = setInterval(loadAlerts, 10 * 60 * 1000); return () => clearInterval(id); }, [loadAlerts]);
   const dismissAlert = key => { setAlerts(a => a.filter(x => x.key !== key)); axios.post('/api/alerts/dismiss', { key }).catch(() => {}); };
   const dismissAllAlerts = () => { setAlerts([]); axios.post('/api/alerts/dismiss', { all: true }).catch(() => {}); };
-  const rgSave = useRef(null); // enregistre le bloc « Rangement » (cadre) : même bouton Enregistrer que le reste de la page
+  const rgRef = useRef(null); // bloc « Rangement » des réglages : même bouton Enregistrer que le reste de la page
   const openTab = v => { if (v !== live.current.view) go(v); };
   // Depuis l'onglet Rangement, « Réglages » ouvre les réglages de l'appli (un seul endroit pour tout régler).
   useEffect(() => {
@@ -402,12 +365,14 @@ function App() {
       if (e.origin !== window.location.origin || !e.data || !e.data.kesalRangement) return;
       if (e.data.goto !== 'settings') return;
       if (live.current.view !== 'settings') go('settings');
-      setTimeout(() => document.getElementById('rg-settings')?.scrollIntoView({ behavior: 'smooth' }), 400);
+      setTimeout(() => { rgRef.current?.open(); document.getElementById('rg-settings')?.scrollIntoView({ behavior: 'smooth' }); }, 400);
     };
     window.addEventListener('message', on);
     return () => window.removeEventListener('message', on);
   }, [go]);
   const leaveSettings = () => goBack(() => go('search', true));
+  // Dossier par défaut annoncé par le client enregistré (affiché quand le champ est vide, pour le client réellement enregistré).
+  const detectedDir = status?.clientDirDetected && status.downloader === form.downloader ? status.clientDir : '';
   useEffect(() => {
     if (!notice) return;
     const id = setTimeout(() => setNotice(null), 6000);
@@ -487,16 +452,24 @@ function App() {
       });
       setForm(f => ({ ...f, tmdbKey: '', indexerKey: '', qbitPass: '', plexToken: '', jellyfinKey: '' }));
       // Les réglages de l'appli d'abord (le Rangement en reprend les connexions, la langue et le dossier de téléchargement), puis ceux du Rangement.
-      const rg = rgSave.current ? await rgSave.current() : { ok: true };
+      const rg = rgRef.current ? await rgRef.current.save() : { ok: true };
       if (!rg.ok) { await loadConfig(); setSmsg({ type: 'err', text: t('Réglages de l\'appli enregistrés, mais pas ceux du Rangement : {msg}', { msg: rg.error }) }); return; }
-      await loadConfig();
+      const hadDir = !!status?.clientDir;
+      const now = await loadConfig();
       loadMedia();
+      rgRef.current?.test();
       // On vérifie tout de suite que ça marche : le panneau reste ouvert tant qu'une connexion pose problème.
       const h = await loadHealth(true);
       const broken = h && ['tmdb', 'indexer', 'qbit', 'media'].some(k => h[k].ok === false);
-      const cleared = (saved.data && saved.data.cleared) || [];
+      const cleared = [...((saved.data && saved.data.cleared) || []), ...(rg.cleared || [])];
       if (cleared.length) setSmsg({ type: 'warn', text: t('Adresse modifiée : saisissez à nouveau la clé ou le mot de passe de {list} (l\'ancien n\'est jamais envoyé à une autre adresse).', { list: cleared.map(k => ({ qbittorrent: t('client de téléchargement'), plex: 'Plex', jellyfin: 'Jellyfin', indexer: t('indexeur') }[k] || k)).join(', ') }) });
       else if (broken) setSmsg({ type: 'warn', text: t('Configuration enregistrée, mais une connexion pose problème : voir ci-dessous.') });
+      // Le dossier du client vient d'être connu et le Rangement n'est pas réglé : on le propose tout de suite (une seule fois), au lieu de fermer la page.
+      else if (now?.rangement && !hadDir && now.clientDir && rgRef.current?.isEmpty()) {
+        setSmsg({ type: 'ok', text: t('Connexions enregistrées. Dernière étape, facultative : le Rangement, ci-dessous, peut ranger tout seul les téléchargements terminés dans votre bibliothèque.') });
+        rgRef.current.open();
+        setTimeout(() => document.getElementById('rg-settings')?.scrollIntoView({ behavior: 'smooth' }), 200);
+      }
       else { setSmsg(null); setNotice({ type: 'ok', text: t('Configuration enregistrée.') }); leaveSettings(); }
     } catch (e) {
       setSmsg({ type: 'err', text: t('Erreur : {msg}', { msg: e.response?.data?.error || e.message }) });
@@ -896,6 +869,7 @@ function App() {
               {t('Pour commencer, renseignez ci-dessous : la clé TMDB, l\'adresse et la clé API de votre indexeur Torznab (Prowlarr, Jackett ou un tracker compatible), puis votre client de téléchargement (qBittorrent, Transmission, Deluge…). Plex ou Jellyfin est facultatif. Cliquez sur Enregistrer : chaque connexion est testée.')}
             </div>
           )}
+          <h2 className="sstep"><span>1</span>{t('Chercher')}</h2>
           <Group title={t('TMDB (recherche)')} hint={t('Pour chercher les films et séries. La clé est gratuite.')} h={health?.tmdb}>
             <Field label={t('Clé API TMDB') + (status?.tmdbKeySet ? t(' (déjà enregistrée)') : '')} type="password" value={form.tmdbKey} onChange={set('tmdbKey')} placeholder={status?.tmdbKeySet ? t('•••••• (laisser vide pour garder)') : t('themoviedb.org → Réglages → API')} />
             <Field label={t('Langue des titres (TMDB)')} value={form.tmdbLanguage} onChange={set('tmdbLanguage')} placeholder={t('automatique (suit la langue de l\'interface)')} />
@@ -906,6 +880,7 @@ function App() {
             <Field label={t('URL de l\'indexeur (Torznab)')} value={form.indexerUrl} onChange={set('indexerUrl')} placeholder="http://prowlarr:9696/1/" />
             <Field label={t('Clé API de l\'indexeur') + (status?.indexerKeySet ? t(' (déjà enregistrée)') : '')} type="password" value={form.indexerKey} onChange={set('indexerKey')} placeholder={status?.indexerKeySet ? t('•••••• (laisser vide pour garder)') : t('Collez la clé ici')} />
           </Group>
+          <h2 className="sstep"><span>2</span>{t('Télécharger')}</h2>
           <Group title={t('Client de téléchargement')} hint={t('Là où partent les téléchargements. Choisissez celui que vous utilisez ; avec « Dossier surveillé », le fichier .torrent est simplement déposé dans un dossier (rTorrent, aria2, Synology Download Station… le prennent de là).')} h={health?.qbit}>
             <div>
               <label htmlFor="dl-client">{t('Client de téléchargement')}</label>
@@ -917,17 +892,20 @@ function App() {
               <Field label={t('Dossier où déposer les .torrent')} value={form.dlFolder} onChange={set('dlFolder')} placeholder="/watch" />
             </> : <>
               <Field label={t('Adresse de {client}', { client: CLIENT_NAMES[form.downloader] })} value={form.qbitUrl} onChange={set('qbitUrl')} placeholder={CLIENT_PLACEHOLDERS[form.downloader]} />
-              {form.downloader !== 'deluge' && <Field label={t('Utilisateur')} value={form.qbitUser} onChange={set('qbitUser')} />}
-              <Field label={t('Mot de passe') + (status?.qbitPassSet ? t(' (déjà enregistré)') : '')} type="password" value={form.qbitPass} onChange={set('qbitPass')} placeholder={status?.qbitPassSet ? t('•••••• (laisser vide pour garder)') : ''} />
-              <Field label={t('Dossier de téléchargement (chemin vu par {client})', { client: CLIENT_NAMES[form.downloader] })} value={form.qbitSavepath} onChange={set('qbitSavepath')} placeholder="/downloads" />
-              <Field label={form.downloader === 'qbittorrent' ? t('Catégorie') : t('Étiquette')} value={form.qbitCategory} onChange={set('qbitCategory')} placeholder="arr" />
+              {form.downloader !== 'deluge' && <Field label={form.downloader === 'transmission' ? t('Utilisateur (si demandé)') : t('Utilisateur')} value={form.qbitUser} onChange={set('qbitUser')} />}
+              <Field label={(form.downloader === 'transmission' ? t('Mot de passe (si demandé)') : t('Mot de passe')) + (status?.qbitPassSet ? t(' (déjà enregistré)') : '')} type="password" value={form.qbitPass} onChange={set('qbitPass')} placeholder={status?.qbitPassSet ? t('•••••• (laisser vide pour garder)') : ''} />
               <div>
-                <label htmlFor="dl-paths">{t('Correspondance des dossiers (facultatif)')}</label>
-                <textarea id="dl-paths" rows="2" spellCheck="false" value={form.dlPaths} onChange={e => set('dlPaths')(e.target.value)} placeholder="/downloads = /mnt/torrents" />
-                <span className="small" style={{ display: 'block' }}>{t('Seulement si {client} voit un autre chemin que cette appli (Docker, NAS…) : une ligne « chemin vu par {client} = chemin ici ». Le Rangement en déduit le dossier à surveiller (ci-dessous) et sait qu\'un téléchargement est fini.', { client: CLIENT_NAMES[form.downloader] })}</span>
+                <label htmlFor="dl-dir">{t('Dossier de téléchargement (chemin vu par {client})', { client: CLIENT_NAMES[form.downloader] })}</label>
+                <input id="dl-dir" value={form.qbitSavepath} onChange={e => set('qbitSavepath')(e.target.value)} autoComplete="off" spellCheck="false"
+                  placeholder={detectedDir || t('vide = dossier par défaut de {client}', { client: CLIENT_NAMES[form.downloader] })} />
+                <span className="small" style={{ display: 'block', marginTop: 4 }}>{detectedDir && !form.qbitSavepath.trim()
+                  ? t('Vide : {client} garde son dossier par défaut, {dir}.', { client: CLIENT_NAMES[form.downloader], dir: detectedDir })
+                  : t('Laissez vide pour garder le dossier par défaut de {client}.', { client: CLIENT_NAMES[form.downloader] })}{status?.rangement ? ' ' + t('C\'est le dossier que le Rangement surveille (étape 4).') : ''}</span>
               </div>
+              <Field label={form.downloader === 'qbittorrent' ? t('Catégorie') : t('Étiquette')} value={form.qbitCategory} onChange={set('qbitCategory')} placeholder="arr" />
             </>}
           </Group>
+          <h2 className="sstep"><span>3</span>{t('Votre bibliothèque')} <em>{t('facultatif')}</em></h2>
           <Group title={t('Serveur de médias')} hint={t('Facultatif : sert à savoir ce que vous avez déjà.')} h={health?.media}>
             <div>
               <label htmlFor="media-server">{t('Serveur de médias')}</label>
@@ -944,6 +922,15 @@ function App() {
               <Field label={t('Token Plex') + (status?.plexTokenSet ? t(' (déjà enregistré)') : '')} type="password" value={form.plexToken} onChange={set('plexToken')} placeholder={status?.plexTokenSet ? t('•••••• (laisser vide pour garder)') : ''} />
             </>}
           </Group>
+          {status?.rangement && <>
+            <h2 className="sstep"><span>4</span>{t('Ranger dans la bibliothèque')} <em>{t('facultatif')}</em></h2>
+            <section className="group" id="rg-settings">
+              <div className="ghead"><h3>{t('🗂️ Rangement')}</h3></div>
+              <div className="small">{t('Range tout seul les téléchargements terminés : le fichier arrive dans le dossier de téléchargement, son titre est reconnu avec TMDB, puis il est copié au bon endroit de la bibliothèque sous un nom propre.')}</div>
+              <RangementSettings ref={rgRef} clientKind={form.downloader} dlPaths={form.dlPaths} onDlPaths={set('dlPaths')} srv={SERVER_NAMES[form.mediaServer] || 'Plex'} onOpenTab={() => go('rg')} />
+            </section>
+          </>}
+          <h2 className="sstep">{t('Préférences')}</h2>
           <Group title={t('Versions proposées')} hint={t('Détermine quelle version passe en premier (★ MEILLEURE VERSION) et laquelle est téléchargée automatiquement pour les titres suivis. Les autres restent dans la liste.')}>
             <div>
               <label htmlFor="release-lang">{t('Langue préférée des versions')}</label>
@@ -966,13 +953,7 @@ function App() {
               </select>
             </div>
           </Group>
-          {status?.rangement && (
-            <section className="group" id="rg-settings">
-              <div className="ghead"><h3>{t('🗂️ Rangement')}</h3></div>
-              <div className="small">{t('Où surveiller les téléchargements, où ranger, comment nommer les fichiers. Les connexions, la langue des titres et le dossier de téléchargement sont ceux de cette page ; le mode (Simulation, Manuel, Auto) se choisit en haut de l\'onglet Rangement. Enregistré avec le bouton Enregistrer de la page.')}</div>
-              <RangementSettings saveRef={rgSave} />
-            </section>
-          )}
+          <h2 className="sstep">{t('Comptes')}</h2>
           {!noAuth && status && (
             <section className="group">
               <div className="ghead">
@@ -1045,7 +1026,7 @@ function App() {
           </section>
           <div className="savebar row">
             <button onClick={saveConfig}>{t('💾 Enregistrer')}</button>
-            <button className="ghost" onClick={() => loadHealth(true)} title={t('Vérifie les réglages déjà enregistrés')}>{t('🔌 Tester les connexions')}</button>
+            <button className="ghost" onClick={() => { loadHealth(true); rgRef.current?.test(); }} title={t('Vérifie les réglages déjà enregistrés')}>{t('🔌 Tester les connexions')}</button>
             <span className="small">{t('Conservé après redémarrage (dossier ./data).')}</span>
           </div>
         </div>

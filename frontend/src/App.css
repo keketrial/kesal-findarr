@@ -196,4 +196,54 @@ textarea { width: 100%; background: #0f1117; border: 1px solid var(--line); colo
 .astate.plex { color: var(--ok); } .astate.sent { color: var(--accent); } .astate.wait { color: var(--warn); }
 .rgframe { width: 100%; height: calc(100vh - 150px); min-height: 520px; border: 0; background: transparent; color-scheme: dark; }
 
-.rgsettings { width: 100%; border: 0; background: transparent; color-scheme: dark; display: block; margin-top: 8px; }
+/* réglages : les étapes suivent le trajet d'un fichier (chercher → télécharger → bibliothèque → ranger) */
+.sstep { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 26px 0 0; }
+.sstep span { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 12px; letter-spacing: 0; }
+.sstep em { font-style: normal; font-weight: 400; text-transform: none; letter-spacing: 0; font-size: 12px; padding: 1px 8px; border: 1px solid var(--line); border-radius: 99px; }
+.settings .sstep + .group { margin-top: 10px; }
+.settings select { width: 100%; padding: 9px; border-radius: 8px; border: 1px solid var(--line); background: #12141d; color: inherit; font-size: 15px; }
+.settings .grid > div, .settings .grid > label { min-width: 0; }
+
+/* réglages du Rangement : mêmes champs que le reste de la page */
+.rg { margin-top: 10px; }
+.rg .sub { margin-top: 10px; }
+.rg .card.sub { background: var(--bg); padding: 12px; }
+.rg .propose { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; border-color: var(--accent); }
+.rg .propose span { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
+.rgmode { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; font-size: 14px; }
+.rgmode .small { flex: 1 1 220px; }
+.rgstep { display: flex; align-items: center; gap: 8px; margin: 20px 0 6px; font-size: 14px; }
+.rgstep span { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; flex: none; border-radius: 50%; border: 1px solid var(--accent); color: var(--accent); font-size: 12px; }
+.rg h5 { margin: 18px 0 4px; font-size: 13px; }
+.rg .ghead { justify-content: space-between; margin-bottom: 4px; }
+.rg .ghead b, .rg .small, .rg label { overflow-wrap: anywhere; }
+button.mini { padding: 6px 10px; font-size: 13px; }
+.folderfield .row { gap: 8px; }
+.folderfield button { flex: none; white-space: nowrap; }
+.pathbad { color: var(--warn); margin-top: 4px; }
+.pathok { color: var(--ok); margin-top: 4px; }
+.rg details > summary { cursor: pointer; padding: 4px 0; overflow-wrap: anywhere; }
+.rg details.block { margin-top: 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.rg details.block[open] > summary { margin-bottom: 6px; }
+.rg .check { margin-top: 4px; }
+.dests { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 10px 14px; margin-top: 10px; }
+.dests .dest { min-width: 0; }
+.libs { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.libs button { max-width: 100%; overflow-wrap: anywhere; text-align: left; }
+.checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px 14px; margin: 12px 0 6px; }
+.checks .check { grid-column: auto; align-items: center; }
+.rule { margin-top: 8px; flex-wrap: wrap; }
+.rule input { flex: 2 1 180px !important; } .rule select { flex: 1 1 150px !important; width: auto; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
+.preview { overflow-wrap: anywhere; line-height: 1.6; }
+.picker { max-width: 560px; display: flex; flex-direction: column; }
+.folders { list-style: none; margin: 10px 0; padding: 0; min-height: 180px; max-height: 46vh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+.folders button { width: 100%; text-align: left; background: transparent; color: var(--text); font-weight: 400; border-radius: 0; padding: 9px 12px; overflow-wrap: anywhere; }
+.folders button:hover { background: #232838; filter: none; }
+.rg details > summary { font-size: 14px; }
+.duo .ico { display: none; }
+@media (max-width: 480px) {
+  .duo .lbl { display: none; } .duo .ico { display: inline; }
+  .folderfield button.duo { padding: 10px 12px; }
+  .dests { grid-template-columns: 1fr; }
+}

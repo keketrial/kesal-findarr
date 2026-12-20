@@ -9,8 +9,9 @@
 3. En ⚙️ Ajustes, rellena:
    - **TMDB**: la clave API gratuita (themoviedb.org → Ajustes → API);
    - **Indexador**: su nombre, su dirección Torznab y su clave (Prowlarr: `http://prowlarr:9696/1/`, la clave está en sus ajustes);
-   - **Cliente de descargas** (qBittorrent, Transmission, Deluge o carpeta vigilada): dirección, credenciales y la carpeta de destino *tal como la ve el cliente*;
-   - **Plex** o **Jellyfin** (opcional): dirección y token (Jellyfin: clave API), para detectar lo que ya tienes.
+   - **Cliente de descargas** (qBittorrent, Transmission, Deluge o carpeta vigilada): dirección y credenciales. La carpeta de descargas puede quedar vacía: la aplicación pregunta al cliente su carpeta por defecto y la muestra;
+   - **Plex** o **Jellyfin** (opcional): dirección y token (Jellyfin: clave API), para detectar lo que ya tienes;
+   - **Organizar biblioteca** (opcional, se configura tras un primer Guardar): «Vigilar esta carpeta» añade la carpeta de descargas del cliente como carpeta de llegada (elígela con «Examinar…» si la aplicación la ve en otra ruta, caso de Docker), y luego una carpeta de destino por categoría, propuestas a partir de tus bibliotecas de Plex o Jellyfin. Mientras el modo sea «Simulación», no se copia nada.
 
 Los puntos de arriba se ponen en verde cuando cada servicio está configurado. El **idioma de la interfaz** (Français, English, Español) se elige en el mismo sitio; por defecto es el de tu navegador.
 

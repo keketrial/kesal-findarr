@@ -12,32 +12,16 @@ async function api(path, opts) {
   if (!r.ok) throw new Error((await r.text()) || r.statusText);
   return r.json();
 }
-// Dans les réglages de l'appli, le cadre est aussi haut que son contenu : fenêtres et messages se placent dans la partie VISIBLE
-// (l'appli lui envoie sa position), sinon ils s'ouvriraient à des centaines de pixels hors de l'écran.
-let VIEW = null;
-window.addEventListener("message", (e) => { if (e.origin === location.origin && e.data && e.data.kesalParent && e.data.view) VIEW = e.data.view; });
-// Même origine : on lit la position du cadre dans l'appli au moment même (un message arriverait trop tard pour la fenêtre qui s'ouvre).
-function viewNow() {
-  try { const r = parent.document.querySelector(".rgsettings").getBoundingClientRect(); const bar = parent.document.querySelector(".savebar"); // la barre « Enregistrer » collée en bas de l'appli masque le bas de l'écran
-    return { top: Math.max(0, -r.top), height: parent.innerHeight - (bar ? bar.offsetHeight + 8 : 0) }; } catch (e) { return VIEW; }
-}
-function showModalInView(dlg) {
-  const v = ONLY_SETTINGS && viewNow();
-  if (v) { dlg.style.top = v.top + 16 + "px"; dlg.style.bottom = "auto"; dlg.style.margin = "0 auto"; dlg.style.maxHeight = Math.max(260, v.height - 32) + "px"; }
-  dlg.showModal();
-}
 let toastT;
 function toast(msg) {
   const el = $("#toast"); el.textContent = msg; el.classList.add("show");
-  const v = ONLY_SETTINGS && viewNow();
-  if (v) { el.style.bottom = "auto"; el.style.top = v.top + v.height - 64 + "px"; }
   clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove("show"), 3200);
 }
 const poster = (p, w = 154) => p ? `<img class="poster" loading="lazy" alt="" src="https://image.tmdb.org/t/p/w${w}${esc(p)}">` : `<div class="poster"></div>`;
 const TIPS = {
   tmdb: "Clé gratuite TMDB : donne les titres dans votre langue, les affiches et les genres.",
   langue: "Langue des titres (fr-FR, es-ES…). TMDB renvoie l'original s'il n'a pas de traduction.",
-  arrivee: "Dossier où arrivent vos téléchargements (Resilio, torrent…). Vous pouvez en ajouter plusieurs.",
+  arrivee: "Dossier où arrivent vos téléchargements : celui de votre client de téléchargement, ou tout autre dossier (Resilio, copie à la main…). Il se règle dans ⚙️ Réglages de l'appli, partie Rangement.",
   modes: "Automatique : l'appli devine la catégorie. « Tout va dans… » : tout ce dossier part dans une destination fixe.",
   action: "Copier : l'original reste dans ce dossier (pour continuer à le partager avec qBittorrent ou Resilio). Déplacer : l'original est supprimé de ce dossier après vérification de la copie.",
   masquer: "Un élément que l'appli a déjà rangé n'est plus affiché à chaque analyse, même si l'original est resté dans ce dossier (action Copier). Il reste visible dans l'Historique, et revient si le rangement est annulé ou si la copie disparaît de la bibliothèque.",
@@ -65,15 +49,12 @@ const short = (p, n = 70) => { p = String(p); return p.length > n ? "…" + p.sl
 // ---------- navigation ----------
 const Q = new URLSearchParams(location.search);
 const EMBED = Q.has("embed");
-const ONLY_SETTINGS = Q.has("reglages"); // affiché DANS les réglages de l'appli : seule la vue Réglages, sans en-tête ni onglets
 const toParent = (m) => { try { parent.postMessage(Object.assign({ kesalRangement: true }, m), location.origin); } catch (e) {} };
-if (ONLY_SETTINGS) document.documentElement.classList.add("only-settings");
-const TABS_ALL = [
+// Les réglages du Rangement ne sont pas un onglet d'ici : ils sont dans ⚙️ Réglages de l'appli, avec tous les autres (un seul endroit).
+const TABS = [
   ["accueil", "tab_home"], ["simulation", "tab_sim"], ["plan", "tab_plan"], ["trier", "tab_sort"], ["historique", "tab_history"],
-  ["bibliotheque", "tab_library"], ["regroupement", "tab_regroup"], ["reglages", "tab_settings"], ["journal", "tab_log"], ["apropos", "tab_about"],
+  ["bibliotheque", "tab_library"], ["regroupement", "tab_regroup"], ["journal", "tab_log"], ["apropos", "tab_about"],
 ];
-// Intégré à l'appli, les réglages ne sont plus un onglet d'ici : ils sont dans ⚙️ Réglages de l'appli (un seul endroit).
-const TABS = EMBED && !ONLY_SETTINGS ? TABS_ALL.filter((x) => x[0] !== "reglages") : TABS_ALL;
 const VIEWS = {}; // rempli plus bas : id → fonction qui dessine l'onglet
 const dirty = new Set(); // onglets à redessiner la prochaine fois qu'on les ouvre
 const scrollOf = {};
@@ -81,7 +62,7 @@ function invalidate(...ids) { (ids.length ? ids : Object.keys(VIEWS)).forEach((i
 function route() {
   scrollOf[S.view] = window.scrollY;
   const v = (location.hash || "#/accueil").replace("#/", "").split("?")[0];
-  S.view = ONLY_SETTINGS ? "reglages" : TABS.some((x) => x[0] === v) ? v : "accueil";
+  S.view = TABS.some((x) => x[0] === v) ? v : "accueil";
   render();
 }
 // ---------- sélecteur de mode (en haut) ----------
@@ -111,7 +92,7 @@ function renderTabs() {
   const badge = { plan: (c.ranger || 0) + (c.doublon || 0) + (c.attendre || 0), trier: c.a_trier || 0 };
   $("#tabs").innerHTML = TABS.map(([id, k]) =>
     `<a href="#/${id}" class="${S.view === id ? "on" : ""}">${t(k)}${badge[id] ? `<span class="n">${badge[id]}</span>` : ""}</a>`).join("")
-    + (EMBED && !ONLY_SETTINGS ? `<a href="#/reglages" data-app-settings>⚙️ ${t("tab_settings")}</a>` : "");
+    + `<a href="#/reglages" data-app-settings>⚙️ ${t("tab_settings")}</a>`;
 }
 async function refreshStatus() {
   let fresh; try { fresh = await api("/api/rangement/status"); } catch (e) { return; }
@@ -161,7 +142,7 @@ async function render() {
 /** Prépare les autres onglets en arrière-plan pour que le changement d'onglet soit instantané. */
 async function prewarm() {
   for (const id of Object.keys(VIEWS)) {
-    if (id === S.view || id === "reglages") continue;
+    if (id === S.view) continue;
     const el = pane(id);
     if (!el.dataset.done) { el.dataset.done = "1"; dirty.delete(id); try { await VIEWS[id](el); } catch (e) {} }
     await new Promise((r) => setTimeout(r, 60));
@@ -187,7 +168,7 @@ function vHome(v) {
     ${st.erreur ? `<div class="banner bad"><span>⚠️</span><span>${esc(st.erreur)}</span></div>` : ""}
     ${ready ? "" : `<div class="card"><b>Pour démarrer</b><ul class="steps">
       ${step(st.tmdb_ok, "Clé TMDB (pour les titres en français)", "tmdb", "#/reglages")}
-      ${step(st.entrees > 0, "Un dossier d'arrivée (là où Resilio dépose)", "arrivee", "#/reglages")}
+      ${step(st.entrees > 0, "Un dossier d'arrivée (là où arrivent vos téléchargements)", "arrivee", "#/reglages")}
       ${step(st.destinations > 0, "Les dossiers de destination (films, séries…)", "destinations", "#/reglages")}
     </ul></div>`}
     <div class="grid">
@@ -476,7 +457,7 @@ function openSearch(nom) {
     } catch (e) { $("#searchRes").innerHTML = `<p class="muted">Erreur : ${esc(e.message)}</p>`; }
   };
   $("#searchForm").onsubmit = (e) => { e.preventDefault(); run(); };
-  showModalInView($("#dlgSearch")); run();
+  $("#dlgSearch").showModal(); run();
 }
 
 // ---------- Historique ----------
@@ -577,180 +558,6 @@ async function vLibrary(v, cached) {
   box.addEventListener("blur", () => { S.libFocus = false; });
 }
 
-// ---------- Réglages ----------
-async function vSettings(v) {
-  const s = S.settings = await api("/api/rangement/settings");
-  const secTag = (x) => x.ok ? `<span class="tag ok">enregistrée</span>` : `<span class="tag warn">non renseignée</span>`;
-  v.innerHTML = `<h2>Réglages</h2><p class="lead">Dossiers, noms des fichiers et fonctionnement du rangement. Le bouton <b>?</b> à côté de chaque réglage explique à quoi il sert.</p>
-  ${s.dossiers_introuvables.length ? `<div class="banner"><span>⚠️</span><span>Dossiers introuvables sur cette machine : ${s.dossiers_introuvables.map((p) => `<span class="mono">${esc(p)}</span>`).join(", ")}</span></div>` : ""}
-  <div class="banner info"><span>ℹ️</span><span>Les <b>connexions</b> (TMDB, Plex ou Jellyfin, client de téléchargement), la <b>langue des titres</b> et le <b>mode</b> (Simulation, Manuel, Auto) ne se règlent pas ici : ils sont repris des réglages de l'appli et de l'en-tête de l'onglet Rangement.</span></div>
-  ${EMBED ? "" : `  <div class="card"><h3 style="margin-top:0">Titres et affiches ${helpBtn("tmdb")}</h3>
-    <label class="field"><span>Langue des titres ${helpBtn("langue")}</span>
-      <select id="s_lang">${[["fr-FR", "Français"], ["es-ES", "Español"], ["en-US", "English"], ["de-DE", "Deutsch"], ["it-IT", "Italiano"], ["pt-PT", "Português"]].map(([c, n]) => `<option value="${c}" ${s.language === c ? "selected" : ""}>${n} (${c})</option>`).join("")}</select></label></div>`}
-
-  <div class="card"><h3 style="margin-top:0">${EMBED ? "Dossiers à surveiller" : "Dossiers d'arrivée"} ${helpBtn("arrivee")}</h3>${EMBED ? `<div id="dlhint"></div>` : ""}<div id="inputs"></div>
-    <button class="btn small" id="addInput" type="button">+ Ajouter un dossier d'arrivée</button></div>
-
-  <div class="card"><h3 style="margin-top:0">Dossiers de destination ${helpBtn("destinations")}</h3>
-    ${CATS.map((c) => `<div class="dest-row"><span>${catName(c)}</span><div class="inline"><input data-dest="${c}" value="${esc(s.destinations[c] || "")}" placeholder="(non utilisé)"><button class="btn small" data-pickdest="${c}" type="button">${t("browse")}</button></div></div>`).join("")}
-    <h3>Films déjà présents ailleurs (pour repérer les doublons) ${helpBtn("doublons")}</h3><div id="filmlibs"></div>
-    <button class="btn small" id="addFilmLib" type="button">+ Ajouter un dossier de films</button></div>
-
-  <div class="card"><h3 style="margin-top:0">Règles personnelles ${helpBtn("regles")}</h3>
-    <p class="muted" style="margin-top:0">Exemple : « Pékin Express » → télé / téléréalité. Une règle l'emporte sur la devinette de TMDB.</p><div id="rules"></div>
-    <button class="btn small" id="addRule" type="button">+ Ajouter une règle</button></div>
-
-  <div class="card"><h3 style="margin-top:0">Noms des fichiers ${helpBtn("nommage")}</h3>
-    <label class="field"><span>Que mettre dans le nom des fichiers rangés ?</span><select id="n_preset">
-      ${[["keep", "Garder les noms d'origine (par défaut)"], ["custom", "Je choisis : année, codec (H.265, AV1…), résolution… (cases à cocher)"], ["simple", "Simple : Titre (année) · Série - S01E01 - Titre de l'épisode"], ["plex", "Style Plex : un dossier par film, dossiers de saison"]].map(([k, n]) => `<option value="${k}" ${s.naming.preset === k ? "selected" : ""}>${n}</option>`).join("")}</select></label>
-    <p class="muted" id="n_hint" style="margin:4px 0 8px" ${s.naming.preset === "custom" ? "hidden" : ""}>Pour ajouter le codec (H.265, AV1…) ou la résolution au nom, choisissez « Je choisis » : des cases à cocher apparaissent.</p>
-    <div id="n_custom" ${s.naming.preset === "custom" ? "" : "hidden"}>
-      <div class="card" style="background:var(--bg)"><b>Cochez ce que vous voulez dans le nom</b>
-        <div class="checks">${[["y", "Année"], ["vf", "Résolution (1080p)"], ["source", "Source (WEB, BluRay)"], ["vc", "Codec vidéo (H.265)"], ["audio", "Audio (EAC3, DTS)"], ["hdr", "HDR"], ["lang", "Langue"], ["group", "Groupe"], ["t", "Titre de l'épisode"], ["folder", "Un dossier par film"], ["season", "Dossiers de saison"]]
-          .map(([k, n]) => `<label class="chk"><input type="checkbox" data-nb="${k}"> ${n}</label>`).join("")}</div>
-        <p class="muted" style="margin:6px 0 0">Ce qui n'est pas trouvé dans le nom d'origine est simplement omis.</p></div>
-      <details><summary class="muted" style="cursor:pointer;margin:8px 0">Formats avancés</summary>
-      <div class="two"><label class="field"><span>Film</span><input id="n_movie" class="mono" value="${esc(s.naming.movie)}"></label>
-        <label class="field"><span>Épisode</span><input id="n_episode" class="mono" value="${esc(s.naming.episode)}"></label></div>
-      <div class="two"><label class="field"><span>Dossier de saison (« auto » = style déjà présent ; vide = aucun)</span><input id="n_season" class="mono" value="${esc(s.naming.season_folder)}"></label>
-        <label class="field"><span>Nouveau dossier de série</span><input id="n_series" class="mono" value="${esc(s.naming.series_folder)}"></label></div>
-      <p class="muted" style="margin-top:0">Variables : <code>{n}</code> titre, <code>{y}</code> année, <code>{ny}</code> titre (année), <code>{s}</code> <code>{s00}</code> saison, <code>{e}</code> <code>{e00}</code> épisode, <code>{s00e00}</code> S01E01, <code>{sxe}</code> 1x01, <code>{t}</code> titre de l'épisode, <code>{vf}</code> 1080p, <code>{source}</code>, <code>{vc}</code> codec vidéo, <code>{audio}</code>, <code>{hdr}</code>, <code>{lang}</code>, <code>{group}</code>. Un « / » crée un dossier.</p></details></div>
-    <div id="n_prev" class="card" style="background:var(--bg);margin:0"></div></div>
-
-  <div class="card"><h3 style="margin-top:0">Fonctionnement ${helpBtn("fonctionnement")}</h3>
-    ${EMBED ? `<p class="muted" style="margin-top:0">Le <b>mode</b> (🛡️ Simulation · ✋ Manuel · ⚡ Auto) se choisit en haut de l'onglet <b>Rangement</b>.</p>` : ""}
-    <div ${EMBED ? "hidden" : ""}><label class="field" style="display:flex;gap:10px;align-items:flex-start"><input id="s_essai" type="checkbox" style="width:auto;min-height:0;margin-top:4px" ${s.essai ? "checked" : ""}>
-      <span style="display:block"><b>Mode essai à blanc</b> ${helpBtn("essai")}<br><span class="muted" style="font-weight:400">Coché : l'appli analyse et propose, mais n'écrit rien. Décochez seulement quand vous avez validé le résultat.</span></span></label></div>
-    <div class="two"><label class="field"><span>Méthode de copie ${helpBtn("methode")}</span><select id="s_method">
-      ${[["auto", "Automatique (reflink, puis lien physique, puis copie)"], ["reflink", "Reflink seulement"], ["hardlink", "Lien physique seulement"], ["copy", "Copie normale seulement"]].map(([k, n]) => `<option value="${k}" ${s.copy_method === k ? "selected" : ""}>${n}</option>`).join("")}</select></label>
-      <label class="field"><span>Analyse automatique toutes les (min) ${helpBtn("auto")}</span><input id="s_interval" type="number" min="0" value="${s.scan_interval_min}"></label></div>
-    <div ${EMBED ? "hidden" : ""}><label class="field" style="display:flex;gap:10px;align-items:center"><input id="s_auto" type="checkbox" style="width:auto;min-height:0" ${s.auto_range ? "checked" : ""}><span>Ranger seul ce qui est sûr après chaque analyse (hors essai à blanc)</span></label></div></div>
-
-  <div class="card"><h3 style="margin-top:0">Notifications Home Assistant (facultatif) ${helpBtn("services")}</h3>
-    <div class="two"><label class="field"><span>Adresse de Home Assistant</span><input id="s_haurl" value="${esc(s.ha_url)}" placeholder="http://192.168.1.20:8123"></label>
-      <label class="field"><span>Jeton Home Assistant ${secTag(s.secrets.ha)}</span><input id="s_hatok" type="password" autocomplete="off" placeholder="vide = inchangé"></label></div>
-    <label class="field"><span>Service de notification Home Assistant (facultatif)</span><input id="s_haserv" value="${esc(s.ha_service)}" placeholder="notify.mobile_app_mon_iphone"></label>
-    <button class="btn" id="b_svctest" type="button">Tester les connexions</button> <span id="svcres" class="muted"></span></div>
-  <div class="save-bar"><span class="muted" id="saveInfo"></span><button class="btn primary" id="saveBtn" type="button">${t("save")}</button></div>`;
-  drawInputs(); drawFilmLibs(); drawRules(); drawDlHint();
-  // cases à cocher ⇄ formats (les formats restent modifiables à la main dans « Formats avancés »)
-  const nbOn = (k) => { const e = document.querySelector(`[data-nb="${k}"]`); return !!(e && e.checked); };
-  const nbInit = () => {
-    const mv = $("#n_movie").value, ep = $("#n_episode").value, all = mv + " " + ep;
-    const set = (k, v) => { const e = document.querySelector(`[data-nb="${k}"]`); if (e) e.checked = v; };
-    ["y", "vf", "source", "vc", "audio", "hdr", "lang", "group"].forEach((k) => set(k, all.includes("{" + k + "}") || (k === "y" && all.includes("{ny}"))));
-    set("t", ep.includes("{t}")); set("folder", mv.includes("/")); set("season", $("#n_season").value.trim() !== "");
-  };
-  const nbBuild = () => {
-    const tech = ["vf", "source", "vc", "audio", "hdr", "lang", "group"].filter(nbOn).map((k) => `{${k}}`).join(" ");
-    const base = nbOn("y") ? "{n} ({y})" : "{n}";
-    const film = base + (tech ? " - " + tech : "");
-    $("#n_movie").value = nbOn("folder") ? `${base}/${film}` : film;
-    $("#n_episode").value = "{n} - {s00e00}" + (nbOn("t") ? " - {t}" : "") + (tech ? " - " + tech : "");
-    $("#n_season").value = nbOn("season") ? "auto" : "";
-    $("#n_series").value = base;
-    ["n_movie", "n_episode", "n_season", "n_series"].forEach((id) => $("#" + id).dispatchEvent(new Event("input")));
-  };
-  nbInit();
-  document.querySelectorAll("[data-nb]").forEach((e) => e.addEventListener("change", nbBuild));
-  const namingNow = () => ({ preset: $("#n_preset").value, movie: $("#n_movie").value, episode: $("#n_episode").value, season_folder: $("#n_season").value, series_folder: $("#n_series").value });
-  let npT; const nPrev = async () => {
-    $("#n_custom").hidden = $("#n_preset").value !== "custom"; $("#n_hint").hidden = $("#n_preset").value === "custom";
-    try {
-      const r = await api("/api/rangement/naming/preview", { method: "POST", body: { naming: namingNow() } });
-      $("#n_prev").innerHTML = r.garde ? `<span class="muted">Les fichiers gardent le nom de la release.</span>`
-        : r.ok ? `<b>Aperçu</b><div class="mono" style="margin-top:6px">🎬 ${esc(r.film)}</div><div class="mono" style="margin-top:4px">📺 ${esc(r.serie)}</div>`
-        : `<span style="color:var(--bad)">⚠️ ${esc(r.erreur)}</span>`;
-    } catch (e) { $("#n_prev").textContent = e.message; }
-  };
-  ["n_preset", "n_movie", "n_episode", "n_season", "n_series"].forEach((id) => $("#" + id).addEventListener("input", () => { clearTimeout(npT); npT = setTimeout(nPrev, 200); }));
-  nPrev();
-  $("#addInput").onclick = () => { collect(); s.inputs.push({ path: "", mode: "auto", action: "copy", settle_minutes: 30, masquer_ranges: true }); drawInputs(); };
-  $("#addFilmLib").onclick = () => { collect(); s.film_libraries.push(""); drawFilmLibs(); };
-  $("#addRule").onclick = () => { collect(); s.rules.push({ title: "", category: "telerealite" }); drawRules(); };
-  v.querySelectorAll("[data-pickdest]").forEach((b) => b.onclick = async () => {
-    const inp = v.querySelector(`[data-dest="${b.dataset.pickdest}"]`); const p = await pickFolder(inp.value, catName(b.dataset.pickdest)); if (p) inp.value = p;
-  });
-  $("#saveBtn").onclick = () => save(false);
-  $("#b_svctest").onclick = async () => {
-    await save(true); $("#svcres").textContent = "Test en cours…";
-    const r = await api("/api/rangement/services/test", { method: "POST" });
-    const f = (n, x) => `${n} : ${x.ok === null ? "non configuré" : (x.ok ? "✓ " : "✗ ") + x.message}`;
-    $("#svcres").innerHTML = [f("Plex", r.plex), f("Jellyfin", r.jellyfin), f("Home Assistant", r.ha), f(r.client || "Client de téléchargement", r.qbittorrent)].map(esc).join("<br>");
-  };
-}
-function drawInputs() {
-  const s = S.settings;
-  $("#inputs").innerHTML = s.inputs.length ? s.inputs.map((i, n) => `<div class="input-block" data-n="${n}">
-    <label class="field"><span>Dossier</span><div class="inline"><input data-k="path" value="${esc(i.path)}"><button class="btn small" data-b="path" type="button">${t("browse")}</button><button class="btn small danger" data-b="del" type="button">${t("remove")}</button></div></label>
-    <div class="three"><label class="field"><span>Mode ${helpBtn("modes")}</span><select data-k="mode"><option value="auto">${t("mode_auto")}</option>${CATS.map((c) => `<option value="${c}" ${i.mode === c ? "selected" : ""}>Tout va dans : ${catName(c)}</option>`).join("")}</select></label>
-      <label class="field"><span>Action ${helpBtn("action")}</span><select data-k="action"><option value="copy" ${i.action === "copy" ? "selected" : ""}>${t("act_copy")}</option><option value="move" ${i.action === "move" ? "selected" : ""}>${t("act_move")}</option></select></label>
-      <label class="field"><span>Attendre avant de ranger (min) ${helpBtn("calme")}</span><input data-k="settle_minutes" type="number" min="0" value="${i.settle_minutes}"></label></div>
-    <label class="field" style="display:flex;gap:10px;align-items:center"><input data-k="masquer_ranges" type="checkbox" style="width:auto;min-height:0" ${i.masquer_ranges === false ? "" : "checked"}><span>Ne plus afficher ce qui est déjà rangé ${helpBtn("masquer")}</span></label></div>`).join("") : `<p class="muted">Aucun dossier d'arrivée.</p>`;
-  $("#inputs").querySelectorAll(".input-block").forEach((blk) => {
-    const n = +blk.dataset.n;
-    blk.querySelector('[data-b="path"]').onclick = async () => { const el = blk.querySelector('[data-k="path"]'); const p = await pickFolder(el.value, "Dossier d'arrivée"); if (p) el.value = p; };
-    blk.querySelector('[data-b="del"]').onclick = () => { collect(); s.inputs.splice(n, 1); drawInputs(); drawDlHint(); };
-  });
-}
-// Le dossier où le client de téléchargement dépose est déjà réglé dans l'appli (avec la correspondance des dossiers) : on le propose ici
-// au lieu de le faire retaper.
-function drawDlHint() {
-  const el = $("#dlhint"); if (!el) return;
-  const s = S.settings, loc = s.download_local;
-  const client = { qbittorrent: "qBittorrent", transmission: "Transmission", deluge: "Deluge" }[s.download_client || "qbittorrent"] || "Le client";
-  if (!loc) { el.innerHTML = `<p class="muted" style="margin-top:0">Indiquez le <b>dossier de téléchargement</b> du client dans les réglages de l'appli (plus haut) : il sera proposé ici automatiquement.</p>`; return; }
-  const on = s.inputs.some((i) => i.path.replace(/\/$/, "") === loc.replace(/\/$/, ""));
-  el.innerHTML = on
-    ? `<p class="muted" style="margin-top:0">✅ Les téléchargements de ${esc(client)} (<span class="mono">${esc(loc)}</span>) sont surveillés.</p>`
-    : `<div class="banner info" style="margin-top:0"><span>📥</span><span>${esc(client)} dépose ses téléchargements dans <span class="mono">${esc(loc)}</span> (vu par cette appli). <button class="btn small" id="addDl" type="button">Surveiller ce dossier</button></span></div>`;
-  const b = $("#addDl"); if (b) b.onclick = () => { collect(); s.inputs.push({ path: loc, mode: "auto", action: "copy", settle_minutes: 30, masquer_ranges: true }); drawInputs(); drawDlHint(); };
-}
-function drawFilmLibs() {
-  const s = S.settings;
-  $("#filmlibs").innerHTML = s.film_libraries.map((p, n) => `<div class="inline" style="margin-bottom:6px" data-n="${n}"><input data-k="film" value="${esc(p)}"><button class="btn small" data-b="pick" type="button">${t("browse")}</button><button class="btn small danger" data-b="del" type="button">${t("remove")}</button></div>`).join("");
-  $("#filmlibs").querySelectorAll("[data-n]").forEach((row) => {
-    const n = +row.dataset.n;
-    row.querySelector('[data-b="pick"]').onclick = async () => { const el = row.querySelector("input"); const p = await pickFolder(el.value, "Dossier de films"); if (p) el.value = p; };
-    row.querySelector('[data-b="del"]').onclick = () => { collect(); s.film_libraries.splice(n, 1); drawFilmLibs(); };
-  });
-}
-function drawRules() {
-  const s = S.settings;
-  $("#rules").innerHTML = s.rules.map((r, n) => `<div class="inline" style="margin-bottom:6px" data-n="${n}"><input data-k="rt" value="${esc(r.title)}" placeholder="Titre (ex. Pékin Express)"><select data-k="rc" style="max-width:200px">${CATS.map((c) => `<option value="${c}" ${r.category === c ? "selected" : ""}>${catName(c)}</option>`).join("")}</select><button class="btn small danger" data-b="del" type="button">${t("remove")}</button></div>`).join("");
-  $("#rules").querySelectorAll("[data-n]").forEach((row) => { row.querySelector('[data-b="del"]').onclick = () => { collect(); s.rules.splice(+row.dataset.n, 1); drawRules(); }; });
-}
-function collect() {
-  const s = S.settings;
-  if ($("#s_lang")) s.language = $("#s_lang").value;
-  s.inputs = [...document.querySelectorAll("#inputs .input-block")].map((b) => ({
-    path: b.querySelector('[data-k="path"]').value.trim(), mode: b.querySelector('[data-k="mode"]').value,
-    action: b.querySelector('[data-k="action"]').value, settle_minutes: Math.max(0, +b.querySelector('[data-k="settle_minutes"]').value || 0),
-    masquer_ranges: b.querySelector('[data-k="masquer_ranges"]').checked }));
-  s.destinations = {};
-  document.querySelectorAll("[data-dest]").forEach((i) => { if (i.value.trim()) s.destinations[i.dataset.dest] = i.value.trim(); });
-  s.film_libraries = [...document.querySelectorAll('#filmlibs [data-k="film"]')].map((i) => i.value.trim()).filter(Boolean);
-  s.rules = [...document.querySelectorAll("#rules [data-n]")].map((r) => ({ title: r.querySelector('[data-k="rt"]').value.trim(), category: r.querySelector('[data-k="rc"]').value })).filter((r) => r.title);
-}
-async function save(quiet) {
-  collect(); const s = S.settings;
-  const body = { language: s.language, inputs: s.inputs.filter((i) => i.path), destinations: s.destinations, film_libraries: s.film_libraries, rules: s.rules,
-    ha_url: $("#s_haurl").value, ha_service: $("#s_haserv").value,
-    naming: { preset: $("#n_preset").value, movie: $("#n_movie").value, episode: $("#n_episode").value, season_folder: $("#n_season").value, series_folder: $("#n_series").value },
-    copy_method: $("#s_method").value, scan_interval_min: Math.max(0, +$("#s_interval").value || 0),
-    ha_token: $("#s_hatok").value };
-  if (!EMBED) { body.essai = $("#s_essai").checked; body.auto_range = $("#s_auto").checked; } // dans l'appli, le mode se change en haut de l'onglet Rangement
-  if (!EMBED && S.status && S.status.essai && !body.essai &&
-      !confirm("Vous allez DÉSACTIVER l'essai à blanc.\n\nÀ partir de maintenant, « Ranger » copiera réellement dans votre bibliothèque (chaque rangement reste annulable depuis l'Historique).\n\nContinuer ?")) { $("#s_essai").checked = true; return false; }
-  try {
-    const res = await api("/api/rangement/settings", { method: "POST", body });
-    if (res.jetons_effaces && res.jetons_effaces.length) toast("Adresse modifiée : saisissez à nouveau le jeton de " + res.jetons_effaces.join(", "));
-    if (!quiet) { toast(t("saved")); }
-    invalidate("accueil", "plan", "trier", "historique", "bibliotheque"); await refreshStatus(); if (!quiet) vSettings(pane("reglages"));
-    return true;
-  } catch (e) { S.lastError = e.message; toast("Erreur : " + e.message); return false; }
-}
-
 // ---------- Journal / À propos ----------
 async function vLog(v) {
   const l = (await api("/api/rangement/log")).lignes;
@@ -760,28 +567,6 @@ function vAbout(v) {
   v.innerHTML = `<h2>À propos</h2><div class="card"><b>kesal-rangeur</b> ${S.status ? "v" + esc(S.status.version) : ""}<p>Range automatiquement ce que vous téléchargez (films, séries, dessins animés, émissions, documentaires, spectacles) au bon endroit de votre bibliothèque, avec les titres de TMDB dans votre langue. Logiciel libre.</p></div>
   <div class="card"><a href="https://www.themoviedb.org" target="_blank" rel="noopener"><img class="tmdb-about" src="/tmdb-logo.svg" alt="TMDB"></a><p>This application uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.<br><i>Cette application utilise TMDB et les API TMDB, mais n'est ni approuvée, ni certifiée, ni validée par TMDB.</i></p>
   <p class="muted">Les titres, résumés et affiches viennent de <a href="https://www.themoviedb.org" target="_blank" rel="noopener">themoviedb.org</a>. L'API TMDB est gratuite pour un usage non commercial : cette appli doit rester gratuite et ne pas servir à faire de l'argent.</p></div>`;
-}
-
-// ---------- explorateur de dossiers ----------
-function pickFolder(start, title) {
-  return new Promise((resolve) => {
-    const dlg = $("#dlgFolder"); let cur = start || "/"; let done = false;
-    $("#folderTitle").textContent = title || "Choisir un dossier"; $("#folderOk").textContent = "Choisir ce dossier";
-    const finish = (v) => { if (!done) { done = true; resolve(v); } };
-    async function go(p) {
-      try {
-        const r = await api("/api/rangement/fs?path=" + encodeURIComponent(p)); cur = r.path;
-        $("#folderInput").value = cur; $("#folderInfo").textContent = `${r.dirs.length} dossier(s), ${r.videos} vidéo(s) ici`;
-        $("#folderList").innerHTML = (r.parent ? `<li data-p="${esc(r.parent)}">⬆️ ..</li>` : "") + r.dirs.map((d) => `<li data-p="${esc(cur.replace(/\/$/, "") + "/" + d)}">📁 ${esc(d)}</li>`).join("");
-        $("#folderList").querySelectorAll("li").forEach((li) => li.onclick = () => go(li.dataset.p));
-      } catch (e) { $("#folderInfo").textContent = "Dossier illisible"; }
-    }
-    $("#folderGo").onclick = () => go($("#folderInput").value);
-    $("#folderInput").onkeydown = (e) => { if (e.key === "Enter") go($("#folderInput").value); };
-    $("#folderOk").onclick = () => { finish($("#folderInput").value); dlg.close(); };
-    dlg.addEventListener("close", () => finish(null), { once: true });
-    showModalInView(dlg); go(cur);
-  });
 }
 
 // ---------- aide ----------
@@ -796,12 +581,12 @@ async function openHelp(anchor) {
     $("#helpToc").querySelectorAll("a").forEach((a) => a.onclick = (e) => { e.preventDefault(); scrollHelp(a.dataset.a); });
     helpLoaded = true;
   }
-  if (!$("#dlgHelp").open) showModalInView($("#dlgHelp"));
+  if (!$("#dlgHelp").open) $("#dlgHelp").showModal();
   scrollHelp(anchor || "debut");
 }
 function scrollHelp(id) { const el = $("#helpBody").querySelector("#" + CSS.escape(id)); if (el) $("#helpBody").scrollTo({ top: el.offsetTop - 8 }); }
 
-Object.assign(VIEWS, { accueil: vHome, simulation: vSim, plan: vPlan, trier: vSort, historique: vHistory, bibliotheque: vLibrary, regroupement: vRegroup, reglages: vSettings, journal: vLog, apropos: vAbout });
+Object.assign(VIEWS, { accueil: vHome, simulation: vSim, plan: vPlan, trier: vSort, historique: vHistory, bibliotheque: vLibrary, regroupement: vRegroup, journal: vLog, apropos: vAbout });
 
 // ---------- démarrage ----------
 // Bulle d'aide des « ? » : au survol, au clavier ou au toucher ; aucun changement de page.
@@ -836,23 +621,11 @@ $("#btnScan").onclick = async () => {
   try { await api("/api/rangement/scan", { method: "POST" }); wasScanning = true; await refreshStatus(); } catch (e) { toast("Erreur : " + e.message); }
 };
 window.addEventListener("hashchange", route);
-// Intégré à l'appli : « Réglages » ouvre les réglages de l'appli (un seul endroit pour tout régler).
+// « Réglages » ouvre les réglages de l'appli, à la partie Rangement (un seul endroit pour tout régler).
 document.addEventListener("click", (e) => {
   const a = e.target.closest && e.target.closest('a[href="#/reglages"]');
-  if (a && EMBED && !ONLY_SETTINGS) { e.preventDefault(); toParent({ goto: "settings" }); }
+  if (!a) return;
+  e.preventDefault();
+  if (EMBED) toParent({ goto: "settings" }); else location.href = "/#settings";
 });
-// Panneau dans les réglages de l'appli : le parent donne la hauteur du cadre (pas de défilement dans le cadre).
-if (ONLY_SETTINGS) {
-  // Un seul bouton Enregistrer pour toute la page : l'appli enregistre ses réglages, puis demande à ce cadre d'enregistrer les siens.
-  window.addEventListener("message", async (e) => {
-    if (e.origin !== location.origin || !e.data || !e.data.kesalParent || !e.data.save) return;
-    const r = await save(true);
-    toParent({ saveDone: true, ok: r !== false, error: r === false ? (S.lastError || "") : "" });
-  });
-  toParent({ ready: true });
-  let last = 0;
-  const report = () => { const h = document.documentElement.scrollHeight; if (Math.abs(h - last) > 2) { last = h; toParent({ height: h }); } };
-  new ResizeObserver(report).observe(document.body);
-  setInterval(report, 1000);
-}
-(async () => { await refreshStatus(); await loadPlan(); route(); setInterval(tick, 2000); if (!ONLY_SETTINGS) setTimeout(prewarm, 400); })();
+(async () => { await refreshStatus(); await loadPlan(); route(); setInterval(tick, 2000); setTimeout(prewarm, 400); })();

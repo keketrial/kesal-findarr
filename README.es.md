@@ -69,8 +69,8 @@ Todo está en ⚙️ Ajustes; las variables de entorno solo dan valores iniciale
 | `APP_LANG` | Idioma de los mensajes del servidor antes de la primera visita (`fr`, `en`, `es`); después sigue el de la interfaz |
 | `DOWNLOADER` | Cliente de descargas: `qbittorrent` (por defecto), `transmission`, `deluge` o `folder` (deja los .torrent en `DOWNLOAD_FOLDER`) |
 | `QBIT_URL`, `QBIT_USER`, `QBIT_PASS` | Dirección y credenciales del cliente elegido (el nombre `QBIT_*` se conserva para las instalaciones existentes; Deluge solo tiene contraseña) |
-| `QBIT_SAVEPATH`, `QBIT_CATEGORY` | Carpeta de destino vista por el cliente, categoría o etiqueta (`arr`) |
-| `DOWNLOAD_PATHS` | Opcional: correspondencia «ruta vista por el cliente = ruta aquí», una por línea (para Organizar biblioteca) |
+| `QBIT_SAVEPATH`, `QBIT_CATEGORY` | Carpeta de descargas vista por el cliente (vacía = su carpeta por defecto, detectada), categoría o etiqueta (`arr`) |
+| `DOWNLOAD_PATHS` | Avanzado, rara vez necesario: correspondencia «ruta vista por el cliente = ruta aquí», una por línea, para las carpetas del cliente distintas de su carpeta de descargas (esta se configura en Organizar biblioteca, con «Examinar…») |
 | `PLEX_URL`, `PLEX_TOKEN` | Plex, opcional |
 | `JELLYFIN_URL`, `JELLYFIN_KEY` | Jellyfin, opcional (clave API: Panel de control → Claves API) |
 | `MEDIA_SERVER` | `plex` o `jellyfin`; vacío = el que esté rellenado |
@@ -87,7 +87,7 @@ Si Plex, Jellyfin o tu cliente de descargas están en la máquina anfitriona: us
 La pestaña **🗂️ Organizar biblioteca** (solo el propietario) coloca lo que tu cliente ha descargado en su biblioteca: reconoce cada título con TMDB, elige la carpeta adecuada (películas, series, dibujos animados, telerrealidad, documentales, espectáculos), nombra bien los archivos, los copia (sin duplicar el espacio cuando el sistema de archivos lo permite) y avisa a Plex o Jellyfin. Detecta duplicados, sustituye una versión por una mejor, reúne las temporadas de una serie en una sola carpeta, y todo se puede deshacer desde el historial. Es la antigua aplicación kesal-rangeur, ahora integrada.
 
 - **Al principio no se escribe nada**: arranca en *simulación* (propone, no toca nada). Pase a *Manual* (usted valida cada elemento) o *Auto* cuando el resultado le convenza.
-- **Todo se configura en un solo sitio: ⚙️ Ajustes.** Las conexiones (TMDB, Plex/Jellyfin, cliente de descargas) se introducen una vez, y el bloque «🗂️ Organizar biblioteca» de la misma página configura las carpetas, los nombres de archivo y el modo. Solo hay que darle acceso a las carpetas: descomente los volúmenes de `docker-compose.yml` (carpeta de descargas, carpetas de la biblioteca). Las rutas son las **vistas desde el contenedor**.
+- **Todo se configura en un solo sitio: ⚙️ Ajustes.** Las conexiones (TMDB, Plex/Jellyfin, cliente de descargas) se introducen una vez, y el bloque «🗂️ Organizar biblioteca» de la misma página (mismos campos, mismo botón Guardar) sigue el recorrido de un archivo: la **carpeta de llegada** es la carpeta de descargas del cliente, detectada y propuesta en un clic; las **carpetas de destino** se proponen a partir de tus bibliotecas de Plex o Jellyfin; los nombres de archivo y las opciones avanzadas tienen valores por defecto. El modo (Simulación, Manual, Auto) se elige en la parte superior de la pestaña Organizar biblioteca. Solo hay que darle acceso a las carpetas: descomente los volúmenes de `docker-compose.yml` (carpeta de descargas, carpetas de la biblioteca). Las rutas son las **vistas desde el contenedor**.
 - **Eliminar** (en «Por archivar» y «Por clasificar»): el elemento sale de la lista y de la carpeta de llegada, pero antes va a una papelera (`.kesal-corbeille`, dentro de esa carpeta) y solo se borra tras 7 días. Para ello la carpeta de descargas debe montarse **con escritura**; la biblioteca nunca se toca.
 - Los ajustes se guardan en `data/rangement/`. `RANGEMENT=off` desactiva la pestaña.
 

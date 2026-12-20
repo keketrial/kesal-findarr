@@ -164,6 +164,15 @@ impl Qbit {
             .collect())
     }
 
+    /// Dossier d'enregistrement par défaut de qBittorrent (Options → Téléchargements), tel que qBittorrent le voit.
+    pub async fn default_save_path(&self, base: &str, user: &str, pass: &str) -> Res<String> {
+        if base.is_empty() {
+            return Err(AppError::new(t("qBittorrent n'est pas configuré : renseignez son adresse dans ⚙️ Réglages.")));
+        }
+        let r = self.authed(base, user, pass, |sid| send(client().get(format!("{base}/api/v2/app/defaultSavePath")).header("Cookie", sid).header("Referer", base), 10_000)).await?;
+        Ok(r.text().trim().to_string())
+    }
+
     /// Test de connexion : identifiants valides, puis version de qBittorrent.
     pub async fn ping(&self, base: &str, user: &str, pass: &str) -> Res<String> {
         if base.is_empty() {

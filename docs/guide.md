@@ -9,8 +9,9 @@
 3. Dans ⚙️ Réglages, renseignez :
    - **TMDB** : la clé API gratuite (themoviedb.org → Réglages → API) ;
    - **Indexeur** : son nom, son adresse Torznab et sa clé (Prowlarr : `http://prowlarr:9696/1/`, la clé est dans ses réglages) ;
-   - **Client de téléchargement** (qBittorrent, Transmission, Deluge ou dossier surveillé) : adresse, identifiants, et le dossier de destination *tel que le client le voit* ;
-   - **Plex** ou **Jellyfin** (facultatif) : adresse et jeton (Jellyfin : clé API), pour repérer ce que vous avez déjà.
+   - **Client de téléchargement** (qBittorrent, Transmission, Deluge ou dossier surveillé) : adresse et identifiants. Le dossier de téléchargement peut rester vide : l'appli demande au client son dossier par défaut et l'affiche ;
+   - **Plex** ou **Jellyfin** (facultatif) : adresse et jeton (Jellyfin : clé API), pour repérer ce que vous avez déjà ;
+   - **Rangement** (facultatif, à régler après un premier Enregistrer) : « Surveiller ce dossier » ajoute le dossier de téléchargement du client comme dossier d'arrivée (choisissez-le avec « Parcourir… » si l'appli le voit à une autre adresse, cas de Docker), puis un dossier de destination par catégorie, proposés d'après les bibliothèques de Plex ou Jellyfin. Tant que le mode est « Simulation », rien n'est copié.
 
 Les pastilles en haut de page passent au vert quand chaque service est renseigné. La **langue de l'interface** (français, English, Español) se choisit au même endroit ; par défaut, c'est celle du navigateur.
 

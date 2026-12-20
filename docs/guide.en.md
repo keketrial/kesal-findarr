@@ -9,8 +9,9 @@
 3. In ⚙️ Settings, fill in:
    - **TMDB**: the free API key (themoviedb.org → Settings → API);
    - **Indexer**: its name, Torznab URL and key (Prowlarr: `http://prowlarr:9696/1/`, the key is in its settings);
-   - **Download client** (qBittorrent, Transmission, Deluge or watched folder): URL, credentials, and the destination folder *as the client sees it*;
-   - **Plex** or **Jellyfin** (optional): URL and token (Jellyfin: API key), to spot what you already have.
+   - **Download client** (qBittorrent, Transmission, Deluge or watched folder): URL and credentials. The download folder can stay empty: the app asks the client for its default folder and shows it;
+   - **Plex** or **Jellyfin** (optional): URL and token (Jellyfin: API key), to spot what you already have;
+   - **Library organizer** (optional, set it after a first Save): “Watch this folder” adds the client's download folder as the arrival folder (pick it with “Browse…” if the app sees it at a different path, as with Docker), then one destination folder per category, offered from your Plex or Jellyfin libraries. As long as the mode is “Simulation”, nothing is copied.
 
 The dots at the top turn green once each service is set. The **interface language** (Français, English, Español) is chosen in the same place; by default it is your browser's.
 

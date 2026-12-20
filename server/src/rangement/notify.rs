@@ -44,6 +44,68 @@ async fn plex_sections(cfg: &Config, sec: &Secrets) -> Result<Vec<(String, Strin
         .collect())
 }
 
+/// Une bibliothèque du serveur de médias : son nom, son genre (« movie », « show », autre) et ses dossiers (vus par le serveur).
+pub struct MediaLibrary {
+    pub titre: String,
+    pub kind: String,
+    pub dossiers: Vec<String>,
+}
+
+/// Bibliothèques du serveur de médias actif (nom du serveur, puis la liste ou la raison de l'échec). Lecture seule.
+pub async fn libraries(cfg: &Config, sec: &Secrets) -> (&'static str, Result<Vec<MediaLibrary>, String>) {
+    let ms = cfg.integrations.media_server.as_str();
+    let plex = !cfg.integrations.plex_url.is_empty() && !sec.plex.is_empty();
+    let jf = !cfg.integrations.jellyfin_url.is_empty() && !sec.jellyfin.is_empty();
+    if plex && (ms != "jellyfin" || !jf) {
+        let url = format!("{}/library/sections", base(&cfg.integrations.plex_url));
+        let r = async {
+            let r = client().get(&url).header("Accept", "application/json").header("X-Plex-Token", &sec.plex).send().await.map_err(plain)?;
+            if !r.status().is_success() {
+                return Err(format!("Plex a répondu {}", r.status()));
+            }
+            let v: Value = r.json().await.map_err(plain)?;
+            Ok(v["MediaContainer"]["Directory"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|d| MediaLibrary {
+                    titre: d["title"].as_str().unwrap_or("").to_string(),
+                    kind: d["type"].as_str().unwrap_or("").to_string(),
+                    dossiers: d["Location"].as_array().into_iter().flatten().filter_map(|l| l["path"].as_str()).map(String::from).collect(),
+                })
+                .collect())
+        }
+        .await;
+        return ("Plex", r);
+    }
+    if jf {
+        let url = format!("{}/Library/VirtualFolders", base(&cfg.integrations.jellyfin_url));
+        let r = async {
+            let r = client().get(&url).header("Authorization", jellyfin_auth(&sec.jellyfin)).send().await.map_err(plain)?;
+            if !r.status().is_success() {
+                return Err(format!("Jellyfin a répondu {}", r.status()));
+            }
+            let v: Value = r.json().await.map_err(plain)?;
+            Ok(v.as_array()
+                .into_iter()
+                .flatten()
+                .map(|d| MediaLibrary {
+                    titre: d["Name"].as_str().unwrap_or("").to_string(),
+                    kind: match d["CollectionType"].as_str().unwrap_or("") {
+                        "movies" => "movie".to_string(),
+                        "tvshows" => "show".to_string(),
+                        x => x.to_string(),
+                    },
+                    dossiers: d["Locations"].as_array().into_iter().flatten().filter_map(|l| l.as_str()).map(String::from).collect(),
+                })
+                .collect())
+        }
+        .await;
+        return ("Jellyfin", r);
+    }
+    ("", Ok(vec![]))
+}
+
 fn last_component(p: &str) -> String {
     p.trim_end_matches('/').rsplit('/').next().unwrap_or("").to_lowercase()
 }

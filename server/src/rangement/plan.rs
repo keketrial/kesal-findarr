@@ -591,7 +591,7 @@ impl Planner {
         }
         match crate::downloader::SHARED.torrents(&conf).await {
             Ok(list) => {
-                *self.qb.lock().unwrap() = Some(crate::rangement::qbit::Snapshot::from_torrents(list, &i.qbittorrent_paths));
+                *self.qb.lock().unwrap() = Some(crate::rangement::qbit::Snapshot::from_torrents(list, &self.cfg.client_paths()));
                 *self.qb_erreur.lock().unwrap() = None;
             }
             Err(e) => {
@@ -1199,7 +1199,7 @@ mod tests {
         cfg.data_dir = t.join("data");
         let tmdb = Arc::new(Tmdb::new("x".into(), "fr-FR".into(), &cfg.data_dir).unwrap());
         let planner = Planner::new(Arc::new(cfg), tmdb);
-        let input = Input { path: arr.clone(), mode: "auto".into(), action: "move".into(), settle_minutes: 0, masquer_ranges: true };
+        let input = Input { path: arr.clone(), mode: "auto".into(), action: "move".into(), settle_minutes: 0, masquer_ranges: true, suit_client: false };
         (planner, arr, input)
     }
 
@@ -1415,7 +1415,7 @@ mod tests {
         cfg.data_dir = t.join("data");
         let tmdb = Arc::new(Tmdb::new("x".into(), "fr-FR".into(), &cfg.data_dir).unwrap());
         let planner = Planner::new(Arc::new(cfg), tmdb);
-        let input = Input { path: arr.clone(), mode: "auto".into(), action: "move".into(), settle_minutes: 0, masquer_ranges: true };
+        let input = Input { path: arr.clone(), mode: "auto".into(), action: "move".into(), settle_minutes: 0, masquer_ranges: true, suit_client: false };
         (planner, arr, input)
     }
 

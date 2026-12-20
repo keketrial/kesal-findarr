@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.3.2
+
+- **Réglages du Rangement refaits dans la page ⚙️ Réglages elle-même** : ce n'est plus la page d'une autre appli affichée dans un cadre. Mêmes champs, mêmes aides, même langue (français, English, Español) et même bouton Enregistrer que le reste ; plus de second « Tester les connexions », plus de bandeau expliquant ce qui ne se règle pas là.
+- **La page suit le trajet d'un fichier** : 1 Chercher (TMDB, indexeur) → 2 Télécharger (client) → 3 Votre bibliothèque (Plex ou Jellyfin) → 4 Ranger dans la bibliothèque (Rangement), puis les préférences et les comptes. Tant que le Rangement n'a jamais été réglé, son bloc tient en une ligne (« Régler le Rangement »).
+- **Dossier de téléchargement : plus rien à deviner.**
+  - Le champ peut rester vide : l'appli demande au client (qBittorrent, Transmission, Deluge) son dossier par défaut et l'affiche. Une nouvelle installation n'impose plus « /downloads » ; les installations existantes gardent leur réglage.
+  - Dans le Rangement, « Surveiller ce dossier » ajoute ce dossier comme dossier d'arrivée, **lié au client** : si l'appli le voit à une autre adresse (Docker), on le choisit avec « Parcourir… » et l'appli vérifie tout de suite qu'il existe. La correspondance des chemins s'en déduit : le champ « Correspondance des dossiers » et sa syntaxe « a = b » ont quitté les réglages du client (il reste, dans les options avancées du Rangement, pour les *autres* dossiers du client ; une ligne devenue inutile est retirée toute seule).
+  - Le dossier d'arrivée lié suit un changement du dossier de téléchargement.
+- **Dossiers de destination proposés d'après les bibliothèques Plex ou Jellyfin** (un clic par bibliothèque quand l'appli voit le dossier à la même adresse ; sinon elle le dit et « Parcourir… » sert à le choisir).
+- Détection et propositions vérifiées avec de vrais qBittorrent 5.3, Deluge 2.2 et Jellyfin 12.4. Deluge : si « Déplacer les téléchargements terminés vers » est coché, c'est ce dossier (là où arrivent les fichiers finis) qui est détecté. Une bibliothèque nommée « TV Shows », « Séries télé » ou « Series de televisión » est proposée comme Série, et plus comme téléréalité.
+- Noms de fichiers, règles, doublons, méthode de copie et notifications Home Assistant sont repliés (valeurs par défaut) ; les options propres à un dossier d'arrivée aussi.
+- Après le premier enregistrement des connexions, la page reste ouverte sur le Rangement, prêt à être réglé (une seule fois, et seulement s'il ne l'est pas).
+- Onglet Rangement : « ⚙️ Réglages » ouvre les réglages de l'appli à la bonne partie ; l'ancienne page de réglages du Rangement n'existe plus (un seul endroit).
+- Correctif : un dossier de téléchargement vidé dans les réglages revenait à « /downloads » au redémarrage suivant ; il reste maintenant vide.
+- Téléphone et tablette : rien ne déborde, boutons « Parcourir… » et « Retirer » réduits à une icône sur téléphone.
+
 ## 2.3.1
 
 - **Réglages remis à plat : chaque réglage n'existe qu'à un seul endroit.**

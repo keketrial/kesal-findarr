@@ -153,3 +153,222 @@ async fn langue_dossier_de_telechargement_et_mode_viennent_de_l_appli() {
     s.post_as("/api/config", json!({ "downloader": "folder", "downloadFolder": "/mnt/torrents" }), &owner).await;
     assert!(s.get_as("/api/rangement/settings", &owner).await.json["download_local"].is_null());
 }
+
+fn corps_rangement(inputs: serde_json::Value) -> serde_json::Value {
+    json!({ "inputs": inputs, "destinations": {}, "film_libraries": [], "rules": [], "ha_url": "", "naming": { "preset": "keep" }, "copy_method": "auto", "scan_interval_min": 0 })
+}
+
+// Le dossier où le client enregistre n'est saisi qu'une fois : le dossier d'arrivée qui lui correspond est LIÉ au client. Il donne la
+// correspondance des chemins (plus de syntaxe à écrire), suit un changement du dossier de téléchargement, et n'est pas écrasé par une
+// interface qui ne l'a pas modifié.
+#[tokio::test]
+async fn dossier_d_arrivee_lie_au_client_de_telechargement() {
+    let tmp = tempfile::tempdir().unwrap();
+    let arr = tmp.path().join("torrents");
+    std::fs::create_dir_all(arr.join("complete")).unwrap();
+    let (arr_s, complete_s) = (arr.display().to_string(), arr.join("complete").display().to_string());
+    let cfg = json!({ "downloader": "transmission", "qbittorrent": { "url": "http://t.invalide:9091", "savepath": "/downloads" }, "downloadPaths": format!("/downloads = {arr_s}\n/autre = /mnt/autre") });
+    let s = start(Opts { config: Some(cfg), rangement: true, ..Default::default() }).await;
+    let owner = s.post("/api/auth/setup", json!({ "password": "motdepasse1" })).await.cookie;
+    let set = || async { s.get_as("/api/rangement/settings", &owner).await.json };
+
+    // Le dossier du client, vu par lui puis vu d'ici, est proposé au Rangement.
+    assert_eq!(set().await["download_client_dir"], "/downloads");
+    assert_eq!(set().await["download_local"], arr_s);
+
+    // Un dossier d'arrivée qui EST le dossier du client (même enregistré sans le dire, par l'assistant IA par exemple) lui est lié.
+    assert_eq!(s.post_as("/api/rangement/settings", corps_rangement(json!([{ "path": arr_s }, { "path": "/mnt/resilio" }])), &owner).await.status, 200);
+    let v = set().await;
+    assert_eq!(v["inputs"][0]["suit_client"], true);
+    assert!(v["inputs"][1].get("suit_client").is_none(), "un autre dossier d'arrivée reste indépendant");
+
+    // La ligne équivalente des correspondances avancées ferait doublon : elle disparaît de l'appli, pas les autres ; rien ne change pour le Rangement.
+    assert_eq!(s.post_as("/api/config", json!({ "releaseLang": "fr" }), &owner).await.status, 200);
+    assert_eq!(s.get_as("/api/config", &owner).await.json["downloadPaths"], "/autre = /mnt/autre");
+    assert_eq!(set().await["download_local"], arr_s);
+
+    // Le dossier de téléchargement change dans l'appli : le dossier d'arrivée lié suit (chemin traduit, qui existe ici).
+    s.post_as("/api/config", json!({ "qbittorrent": { "savepath": "/downloads/complete" } }), &owner).await;
+    let v = set().await;
+    assert_eq!(v["download_client_dir"], "/downloads/complete");
+    assert_eq!(v["inputs"][0]["path"], complete_s);
+    assert_eq!(v["inputs"][0]["suit_client"], true);
+
+    // L'interface enregistre sans avoir touché au dossier lié (chemin vide) : il garde celui que l'appli connaît.
+    assert_eq!(s.post_as("/api/rangement/settings", corps_rangement(json!([{ "path": "", "suit_client": true, "action": "move" }, { "path": "" }])), &owner).await.status, 200);
+    let v = set().await;
+    assert_eq!(v["inputs"].as_array().unwrap().len(), 1, "un dossier sans chemin n'est pas gardé");
+    assert_eq!(v["inputs"][0]["path"], complete_s);
+    assert_eq!(v["inputs"][0]["action"], "move");
+
+    // L'utilisateur dit où ce dossier se trouve ici : c'est ce chemin qui fait foi (et la correspondance en découle).
+    s.post_as("/api/rangement/settings", corps_rangement(json!([{ "path": arr_s, "suit_client": true }])), &owner).await;
+    let v = set().await;
+    assert_eq!(v["inputs"][0]["path"], arr_s);
+    assert_eq!(v["download_local"], arr_s);
+
+    // Une liste renvoyée sans le lien (assistant IA) ne le défait pas : même chemin, même dossier.
+    s.post_as("/api/config", json!({ "qbittorrent": { "savepath": "/downloads/complete" } }), &owner).await;
+    let lie = set().await["inputs"][0]["path"].as_str().unwrap().to_string();
+    s.post_as("/api/rangement/settings", corps_rangement(json!([{ "path": "/mnt/resilio" }, { "path": lie }])), &owner).await;
+    let v = set().await;
+    assert!(v["inputs"][0].get("suit_client").is_none());
+    assert_eq!(v["inputs"][1]["suit_client"], true);
+    s.post_as("/api/rangement/settings", corps_rangement(json!([{ "path": arr_s, "suit_client": true }])), &owner).await;
+
+    // Client « Dossier surveillé » : plus de dossier de client, le dossier d'arrivée reste surveillé comme un dossier ordinaire.
+    s.post_as("/api/config", json!({ "downloader": "folder", "downloadFolder": "/mnt/depot" }), &owner).await;
+    let v = set().await;
+    assert_eq!(v["download_client_dir"], "");
+    assert_eq!(v["inputs"][0]["path"], arr_s);
+    assert!(v["inputs"][0].get("suit_client").is_none());
+}
+
+// Dossier de téléchargement laissé vide : l'appli demande au client où il enregistre (rien à deviner), et propose les dossiers des
+// bibliothèques du serveur de médias comme destinations.
+#[tokio::test]
+async fn dossier_par_defaut_du_client_detecte_et_bibliotheques_proposees() {
+    let trans = fake_fn(|req| async move {
+        if header_of(&req, "x-transmission-session-id") != "S1" {
+            let mut r = status(409);
+            r.headers_mut().insert("x-transmission-session-id", "S1".parse().unwrap());
+            return r;
+        }
+        let body: serde_json::Value = serde_json::from_str(&body_of(req).await).unwrap();
+        match body["method"].as_str().unwrap() {
+            "session-get" => jres(json!({ "result": "success", "arguments": { "version": "4.0.6", "download-dir": "/downloads/complete/" } })),
+            _ => jres(json!({ "result": "success", "arguments": { "torrents": [] } })),
+        }
+    })
+    .await;
+    let tmp = tempfile::tempdir().unwrap();
+    let films = tmp.path().join("films");
+    std::fs::create_dir_all(&films).unwrap();
+    let films_s = films.display().to_string();
+    let f2 = films_s.clone();
+    let plex = fake_fn(move |_req| {
+        let f = f2.clone();
+        async move { jres(json!({ "MediaContainer": { "Directory": [
+            { "key": "1", "title": "Films", "type": "movie", "Location": [{ "path": f }] },
+            { "key": "2", "title": "Séries", "type": "show", "Location": [{ "path": "/chemin/vu/par/plex/seulement" }] } ] } })) }
+    })
+    .await;
+    let s = start(Opts { rangement: true, ..Default::default() }).await;
+    let owner = s.post("/api/auth/setup", json!({ "password": "motdepasse1" })).await.cookie;
+
+    // Rien n'est réglé : pas de dossier, pas de proposition.
+    let c = s.get_as("/api/config", &owner).await.json;
+    assert_eq!(c["qbitSavepath"], "", "plus de « /downloads » imposé au premier lancement");
+    assert_eq!(c["clientDir"], "");
+    let libs = s.get_as("/api/rangement/media-libraries", &owner).await.json;
+    assert_eq!(libs["bibliotheques"], json!([]));
+
+    // On enregistre le client sans dossier : son dossier par défaut est détecté et passe au Rangement.
+    let r = s.post_as("/api/config", json!({ "downloader": "transmission", "qbittorrent": { "url": trans.base }, "mediaServer": "plex", "plex": { "url": plex.base, "token": "jeton-plex" } }), &owner).await;
+    assert_eq!(r.status, 200);
+    let c = s.get_as("/api/config", &owner).await.json;
+    assert_eq!(c["clientDir"], "/downloads/complete");
+    assert_eq!(c["clientDirDetected"], true);
+    let v = s.get_as("/api/rangement/settings", &owner).await.json;
+    assert_eq!(v["download_client_dir"], "/downloads/complete");
+    assert_eq!(v["download_local"], "/downloads/complete");
+
+    // Un dossier saisi à la main l'emporte sur la détection ; vidé, la détection revient.
+    s.post_as("/api/config", json!({ "qbittorrent": { "savepath": "/data/torrents/" } }), &owner).await;
+    let c = s.get_as("/api/config", &owner).await.json;
+    assert_eq!((c["clientDir"].as_str().unwrap(), c["clientDirDetected"].as_bool().unwrap()), ("/data/torrents", false));
+    s.post_as("/api/config", json!({ "qbittorrent": { "savepath": "" } }), &owner).await;
+    assert_eq!(s.get_as("/api/config", &owner).await.json["clientDir"], "/downloads/complete");
+
+    // Les bibliothèques de Plex, avec leur genre, et si leur dossier existe ici (sinon il faudra le choisir avec « Parcourir »).
+    let libs = s.get_as("/api/rangement/media-libraries", &owner).await.json;
+    assert_eq!(libs["serveur"], "Plex");
+    assert_eq!(libs["bibliotheques"][0], json!({ "titre": "Films", "type": "movie", "dossiers": [{ "chemin": films_s, "ici": true }] }));
+    assert_eq!(libs["bibliotheques"][1]["dossiers"][0]["ici"], false);
+    // réservé au propriétaire
+    s.post_as("/api/auth/guests", json!({ "name": "Sophie", "password": "invites-2026" }), &owner).await;
+    let guest = s.login("Sophie", "invites-2026").await.cookie;
+    assert_eq!(s.get_as("/api/rangement/media-libraries", &guest).await.status, 403);
+}
+
+// Même parcours avec Jellyfin et qBittorrent : les bibliothèques Films et Séries de Jellyfin (/Library/VirtualFolders, réponse telle que
+// Jellyfin 10.9+ la donne) sont proposées comme destinations, et le dossier par défaut de qBittorrent est détecté.
+#[tokio::test]
+async fn bibliotheques_jellyfin_proposees_et_dossier_par_defaut_de_qbittorrent() {
+    use axum::response::IntoResponse;
+    let tmp = tempfile::tempdir().unwrap();
+    let (films, series) = (tmp.path().join("films"), tmp.path().join("series"));
+    std::fs::create_dir_all(&films).unwrap();
+    std::fs::create_dir_all(&series).unwrap();
+    let (films_s, series_s) = (films.display().to_string(), series.display().to_string());
+    let (f2, s2) = (films_s.clone(), series_s.clone());
+    let jf = fake_fn(move |req| {
+        let (f, s) = (f2.clone(), s2.clone());
+        async move {
+            // Jellyfin 10.11+ n'accepte plus que cet en-tête (ni X-Emby-Token, ni ?api_key=)
+            if header_of(&req, "authorization") != "MediaBrowser Token=\"CLE-JF\"" {
+                return status(401);
+            }
+            match req.uri().path() {
+                "/Library/VirtualFolders" => jres(json!([
+                    { "Name": "Films", "Locations": [f], "CollectionType": "movies", "ItemId": "f137a2dd21bbc1b99aa5c0f6bf02a805", "RefreshStatus": "Idle",
+                      "LibraryOptions": { "Enabled": true, "PathInfos": [{ "Path": f }] } },
+                    // deux dossiers pour une bibliothèque, l'un écrit avec une barre finale, l'autre absent de cette machine
+                    { "Name": "Séries", "Locations": [format!("{s}/"), "/vu/par/jellyfin/seulement"], "CollectionType": "tvshows", "ItemId": "a656b907eb3a73532e40e44b968d0225" },
+                    { "Name": "Musique", "Locations": ["/media/musique"], "CollectionType": "music", "ItemId": "7e64e319657a9516ec78490da03edccb" },
+                    // « Contenu mixte » : Jellyfin n'envoie pas de CollectionType ; bibliothèque sans dossier : Locations vide
+                    { "Name": "Divers", "Locations": [], "ItemId": "0c41907140d802bb58430fed7e2cd79e" } ])),
+                _ => jres(json!({ "ServerName": "Salon", "Version": "10.10.7", "Id": "x" })),
+            }
+        }
+    })
+    .await;
+    let qb = fake_fn(|req| async move {
+        let path = req.uri().path().to_string();
+        if path == "/api/v2/auth/login" {
+            return if body_of(req).await.contains("password=bon") { ([("set-cookie", "SID=QB-RG; HttpOnly; SameSite=Strict; path=/")], "Ok.").into_response() } else { "Fails.".into_response() };
+        }
+        if !header_of(&req, "cookie").contains("SID=QB-RG") {
+            return status(403);
+        }
+        match path.as_str() {
+            "/api/v2/app/version" => "v5.1.2".into_response(),
+            "/api/v2/app/defaultSavePath" => "/data/torrents/".into_response(),
+            "/api/v2/torrents/info" => jres(json!([])),
+            _ => status(404),
+        }
+    })
+    .await;
+    let s = start(Opts { rangement: true, ..Default::default() }).await;
+    let owner = s.post("/api/auth/setup", json!({ "password": "motdepasse1" })).await.cookie;
+    let r = s.post_as("/api/config", json!({ "downloader": "qbittorrent", "qbittorrent": { "url": qb.base, "user": "admin", "pass": "bon" },
+        "mediaServer": "jellyfin", "jellyfin": { "url": format!("{}/", jf.base), "key": "CLE-JF" } }), &owner).await;
+    assert_eq!(r.status, 200);
+
+    // qBittorrent : dossier laissé vide → son dossier par défaut, sans la barre finale, repris par le Rangement.
+    let c = s.get_as("/api/config", &owner).await.json;
+    assert_eq!((c["clientDir"].as_str().unwrap(), c["clientDirDetected"].as_bool().unwrap()), ("/data/torrents", true));
+    assert_eq!(s.get_as("/api/rangement/settings", &owner).await.json["download_client_dir"], "/data/torrents");
+
+    // Jellyfin : Films et Séries avec leur genre, chaque dossier dit s'il existe ici ; les autres bibliothèques gardent leur genre
+    // (l'interface ne propose en un clic que celles dont elle reconnaît le genre et dont le dossier existe ici).
+    let libs = s.get_as("/api/rangement/media-libraries", &owner).await.json;
+    assert_eq!(libs["serveur"], "Jellyfin");
+    assert_eq!(libs["erreur"], serde_json::Value::Null);
+    let b = libs["bibliotheques"].as_array().unwrap();
+    assert_eq!(b.len(), 4, "{b:?}");
+    assert_eq!(b[0], json!({ "titre": "Films", "type": "movie", "dossiers": [{ "chemin": films_s, "ici": true }] }));
+    assert_eq!(b[1], json!({ "titre": "Séries", "type": "show", "dossiers": [{ "chemin": series_s, "ici": true }, { "chemin": "/vu/par/jellyfin/seulement", "ici": false }] }));
+    assert_eq!((b[2]["titre"].as_str().unwrap(), b[2]["type"].as_str().unwrap()), ("Musique", "music"));
+    assert_eq!(b[3], json!({ "titre": "Divers", "type": "", "dossiers": [] }));
+
+    // Plex aussi renseigné mais Jellyfin choisi : c'est Jellyfin qui est interrogé.
+    s.post_as("/api/config", json!({ "plex": { "url": "http://plex.invalide:32400", "token": "jeton-plex" } }), &owner).await;
+    assert_eq!(s.get_as("/api/rangement/media-libraries", &owner).await.json["serveur"], "Jellyfin");
+
+    // Clé refusée : pas de proposition, et la raison est dite (rien ne plante).
+    s.post_as("/api/config", json!({ "jellyfin": { "key": "MAUVAISE" } }), &owner).await;
+    let libs = s.get_as("/api/rangement/media-libraries", &owner).await.json;
+    assert_eq!(libs["bibliotheques"], json!([]));
+    assert!(libs["erreur"].as_str().unwrap().contains("401"), "{libs}");
+}

@@ -69,8 +69,8 @@ Everything is in ⚙️ Settings; environment variables are only starting values
 | `APP_LANG` | Language of server messages before the first visit (`fr`, `en`, `es`); afterwards it follows the interface language |
 | `DOWNLOADER` | Download client: `qbittorrent` (default), `transmission`, `deluge` or `folder` (drops the .torrent files in `DOWNLOAD_FOLDER`) |
 | `QBIT_URL`, `QBIT_USER`, `QBIT_PASS` | Address and credentials of the chosen client (the `QBIT_*` name is kept for existing installs; Deluge only has a password) |
-| `QBIT_SAVEPATH`, `QBIT_CATEGORY` | Destination folder as seen by the client, category or label (`arr`) |
-| `DOWNLOAD_PATHS` | Optional: “path seen by the client = path here” mapping, one per line (for Library organizer) |
+| `QBIT_SAVEPATH`, `QBIT_CATEGORY` | Download folder as seen by the client (empty = its default folder, detected), category or label (`arr`) |
+| `DOWNLOAD_PATHS` | Advanced, rarely needed: “path seen by the client = path here” mapping, one per line, for client folders other than its download folder (that one is set in Library organizer, with “Browse…”) |
 | `PLEX_URL`, `PLEX_TOKEN` | Plex, optional |
 | `JELLYFIN_URL`, `JELLYFIN_KEY` | Jellyfin, optional (API key: Dashboard → API Keys) |
 | `MEDIA_SERVER` | `plex` or `jellyfin`; empty = whichever is filled in |
@@ -87,7 +87,7 @@ Plex, Jellyfin or your download client on the Docker host: use `http://host.dock
 The **🗂️ Library organizer** tab (owner only) files what your download client downloaded into your library: it identifies each title with TMDB, picks the right folder (movies, shows, cartoons, reality TV, documentaries, stand-up), names the files cleanly, copies them (without doubling the disk usage when the file system allows it), then tells Plex or Jellyfin. It spots duplicates, replaces a version with a better one, groups a show's seasons into one folder, and everything can be undone from the history. This is the former kesal-rangeur application, now built in.
 
 - **Nothing is written at first**: it starts in *simulation* (it proposes, it touches nothing). Switch to *Manual* (you approve each item) or *Auto* once you like the result.
-- **Everything is set in one place: ⚙️ Settings.** The connections (TMDB, Plex/Jellyfin, download client) are entered once, and the “🗂️ Library organizer” block on the same page sets the folders, the file names and the mode. You only need to give it access to the folders: uncomment the volumes in `docker-compose.yml` (download folder, library folders). Paths are the ones **seen from inside the container**.
+- **Everything is set in one place: ⚙️ Settings.** The connections (TMDB, Plex/Jellyfin, download client) are entered once, and the “🗂️ Library organizer” block on the same page (same fields, same Save button) follows the path of a file: the **arrival folder** is the client's download folder, detected and offered in one click; the **destination folders** are offered from your Plex or Jellyfin libraries; file names and advanced options have defaults. The mode (Simulation, Manual, Auto) is chosen at the top of the Library organizer tab. You only need to give it access to the folders: uncomment the volumes in `docker-compose.yml` (download folder, library folders). Paths are the ones **seen from inside the container**.
 - **Delete** (on "To file" and "To sort"): the item leaves the list and the arrival folder, but goes to a trash (`.kesal-corbeille`, inside that folder) first and is only erased after 7 days. The download folder must be mounted **writable** for this; the library is never touched.
 - Settings are kept in `data/rangement/`. `RANGEMENT=off` disables the tab.
 

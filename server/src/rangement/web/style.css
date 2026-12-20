@@ -171,10 +171,6 @@ html.embed{color-scheme:dark;
 html.embed .top{position:static;border-radius:12px;border:1px solid var(--line)}
 
 /* Dans les réglages de l'appli : seulement la vue Réglages, sans en-tête ni onglets ni pied de page */
-html.only-settings .top, html.only-settings .tabs, html.only-settings .foot { display: none; }
-html.only-settings #v-reglages > h2, html.only-settings #v-reglages > .lead { display: none; }
-html.only-settings body { padding-top: 0; }
-html.only-settings .save-bar { display: none; }
 /* Téléphone : l'en-tête passe à la ligne (sinon « Manuel » et « Auto » sont coupés et inaccessibles) ; le sélecteur de mode prend toute la largeur */
 @media (max-width:640px){
   .top{flex-wrap:wrap;row-gap:8px}
