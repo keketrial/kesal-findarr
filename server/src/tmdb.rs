@@ -309,6 +309,7 @@ impl Tmdb {
         // Journaux, talk-shows et feuilletons écartés : ils rempliraient la liste.
         let mut base = range;
         base.push(("sort_by", "popularity.desc".into()));
+        base.push(("timezone", timezone_of(&self.region()).into()));
         base.push(("without_genres", "10763,10767,10766".into()));
         let in_france = |base: &Vec<(&'static str, String)>| {
             let mut p = base.clone();
@@ -423,33 +424,68 @@ impl Tmdb {
             if kind == "tv" {
                 return Ok::<Vec<Value>, AppError>(vec![]);
             }
-            let mut p: Vec<(&str, String)> = vec![
+            // Dates DU PAYS : avec `region`, TMDB filtre sur les sorties de ce pays (salles, numérique) et non sur la première
+            // sortie mondiale : un film sorti aux États-Unis en mars peut sortir ici en mai. Les rediffusions télé et les
+            // sorties physiques sont écartées, sinon de vieux films reviendraient dans les « nouveautés ».
+            // Beaucoup de films de plateforme n'ont aucune date pour notre pays : on garde aussi la recherche par sortie
+            // mondiale, et ceux-là gardent leur date mondiale.
+            let (lo, hi) = if new { (iso_day(-60), iso_day(0)) } else { (iso_day(0), iso_day(240)) };
+            let sort = if new { "popularity.desc" } else { "primary_release_date.asc" };
+            let common: Vec<(&str, String)> = vec![
                 ("watch_region", region.clone()),
                 ("with_watch_monetization_types", "flatrate".into()),
                 ("include_adult", "false".into()),
                 ("with_watch_providers", pf.id.to_string()),
+                ("sort_by", sort.into()),
             ];
-            if new {
-                p.push(("primary_release_date.gte", iso_day(-60)));
-                p.push(("primary_release_date.lte", iso_day(0)));
-                p.push(("sort_by", "popularity.desc".into()));
-            } else {
-                p.push(("primary_release_date.gte", iso_day(0)));
-                p.push(("primary_release_date.lte", iso_day(240)));
-                p.push(("sort_by", "primary_release_date.asc".into()));
+            let mut by_country = common.clone();
+            by_country.push(("region", region.clone()));
+            by_country.push(("with_release_type", "2|3|4".into()));
+            by_country.push(("release_date.gte", lo.clone()));
+            by_country.push(("release_date.lte", hi.clone()));
+            let mut by_world = common;
+            by_world.push(("primary_release_date.gte", lo.clone()));
+            by_world.push(("primary_release_date.lte", hi.clone()));
+            let mut jobs = Vec::new();
+            for params in [by_country, by_world] {
+                for page in [1, 2] {
+                    let mut p = params.clone();
+                    p.push(("page", page.to_string()));
+                    jobs.push(async move { Ok::<_, AppError>(results(&self.get(key, "/discover/movie", &p).await?)) });
+                }
             }
-            let d = self.get(key, "/discover/movie", &p).await?;
-            Ok(results(&d)
-                .into_iter()
-                .map(|mut x| {
-                    if let Some(o) = x.as_object_mut() {
-                        o.insert("media_type".into(), json!("movie"));
-                        let d = o.get("release_date").cloned().unwrap_or(Value::Null);
-                        o.insert("date".into(), d);
-                    }
-                    x
-                })
-                .collect())
+            let mut seen: HashSet<i64> = HashSet::new();
+            let mut rows: Vec<Value> = Vec::new();
+            for x in try_join_all(jobs).await?.into_iter().flatten() {
+                if s(&x, "poster_path").is_some() && seen.insert(as_i64(&x["id"]).unwrap_or(0)) {
+                    rows.push(x);
+                }
+            }
+            rows.truncate(40);
+            // La date de sortie dans le pays vient de la fiche « release_dates » ; sans elle, on garde la date mondiale.
+            let region_ref = &region;
+            let (lo_ref, hi_ref) = (&lo, &hi);
+            Ok(join_all(rows.into_iter().map(|mut x| async move {
+                let local = match self.get(key, &format!("/movie/{}/release_dates", js_str(&x["id"])), &[]).await {
+                    Ok(d) => release_date_in(&d, region_ref, lo_ref, hi_ref),
+                    Err(_) => Local::Unknown,
+                };
+                let o = x.as_object_mut()?;
+                o.insert("media_type".into(), json!("movie"));
+                let d = match local {
+                    Local::On(d) => json!(d),
+                    // Sorti dans le monde dans la période, mais chez nous avant ou après : pas une sortie d'ici.
+                    Local::Outside => return None,
+                    Local::Unknown => o.get("release_date").cloned().unwrap_or(Value::Null),
+                };
+                o.insert("release_date".into(), d.clone());
+                o.insert("date".into(), d);
+                Some(x)
+            }))
+            .await
+            .into_iter()
+            .flatten()
+            .collect())
         };
         let series = async {
             if kind == "movie" {
@@ -539,6 +575,73 @@ pub struct Platform {
 pub const MAX_EPISODE: i64 = 40; // au-delà : feuilleton quotidien ou émission à rallonge (épisode 231 d'une saison…)
 
 pub const PLATFORM_KEYS: [&str; 6] = ["netflix", "prime", "disney", "apple", "canal", "paramount"];
+
+/// Ce que dit TMDB de la sortie d'un film dans notre pays.
+#[derive(Debug, PartialEq)]
+pub enum Local {
+    /// Date de sortie dans le pays, dans la période demandée.
+    On(String),
+    /// Le pays a des sorties, mais aucune dans la période.
+    Outside,
+    /// Rien pour ce pays (ou fiche introuvable) : on ne sait pas.
+    Unknown,
+}
+
+/// Date de sortie d'un film dans un pays, d'après la réponse de `/movie/{id}/release_dates`.
+/// Seules comptent les sorties en salles (limitée ou générale) et en numérique : ni avant-premières de festival,
+/// ni sorties physiques, ni diffusions télé. On prend la plus proche du début de la période [lo, hi].
+pub fn release_date_in(d: &Value, region: &str, lo: &str, hi: &str) -> Local {
+    let mut dates: Vec<String> = results(d)
+        .iter()
+        .filter(|c| s(c, "iso_3166_1") == Some(region))
+        .flat_map(|c| c["release_dates"].as_array().cloned().unwrap_or_default())
+        .filter(|r| matches!(as_i64(&r["type"]), Some(2..=4)))
+        .filter_map(|r| s(&r, "release_date").map(|x| x.chars().take(10).collect::<String>()))
+        .filter(|x| x.len() == 10)
+        .collect();
+    dates.sort();
+    if dates.is_empty() {
+        return Local::Unknown;
+    }
+    match dates.into_iter().find(|x| x.as_str() >= lo && x.as_str() <= hi) {
+        Some(d) => Local::On(d),
+        None => Local::Outside,
+    }
+}
+
+/// Fuseau horaire d'un pays, pour que « sorti aujourd'hui » veuille dire aujourd'hui chez nous
+/// et non à New York (TMDB compte les dates des séries dans ce fuseau par défaut).
+pub fn timezone_of(region: &str) -> &'static str {
+    match region {
+        "FR" | "MC" | "LU" => "Europe/Paris",
+        "BE" => "Europe/Brussels",
+        "CH" => "Europe/Zurich",
+        "ES" => "Europe/Madrid",
+        "PT" => "Europe/Lisbon",
+        "IT" => "Europe/Rome",
+        "DE" => "Europe/Berlin",
+        "AT" => "Europe/Vienna",
+        "NL" => "Europe/Amsterdam",
+        "GB" | "IE" => "Europe/London",
+        "SE" => "Europe/Stockholm",
+        "NO" => "Europe/Oslo",
+        "DK" => "Europe/Copenhagen",
+        "FI" => "Europe/Helsinki",
+        "PL" => "Europe/Warsaw",
+        "CA" => "America/Toronto",
+        "MX" => "America/Mexico_City",
+        "BR" => "America/Sao_Paulo",
+        "AR" => "America/Argentina/Buenos_Aires",
+        "CO" => "America/Bogota",
+        "CL" => "America/Santiago",
+        "JP" => "Asia/Tokyo",
+        "KR" => "Asia/Seoul",
+        "IN" => "Asia/Kolkata",
+        "AU" => "Australia/Sydney",
+        "NZ" => "Pacific/Auckland",
+        _ => "America/New_York",
+    }
+}
 
 pub fn platform_of(name: &str) -> Option<Platform> {
     Some(match name {

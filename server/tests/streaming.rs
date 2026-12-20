@@ -137,6 +137,78 @@ async fn un_partenaire_vu_aussi_dans_les_annonces_brutes_garde_le_droit_a_la_lan
     assert_eq!(ids(&both.series("disney", "soon").await), vec![1], "présente dans le catalogue français : gardée malgré la langue");
 }
 
+#[tokio::test]
+async fn series_cherchees_dans_le_fuseau_du_pays() {
+    i18n_fr();
+    let f = fake_tmdb(lists(|_| vec![]), vec![]).await;
+    f.series("netflix", "new").await;
+    assert_eq!(f.discover()[0]["timezone"], "Europe/Paris");
+    f.tmdb.configure("en-US", "US");
+    f.series("netflix", "new").await;
+    assert_eq!(f.discover().last().unwrap()["timezone"], "America/New_York");
+    assert_eq!(kesal_findarr::tmdb::timezone_of("ES"), "Europe/Madrid");
+    assert_eq!(kesal_findarr::tmdb::timezone_of("ZZ"), "America/New_York");
+}
+
+#[test]
+fn date_de_sortie_du_pays_choisie_dans_la_periode() {
+    use kesal_findarr::tmdb::{release_date_in, Local};
+    let d = json!({ "results": [
+        { "iso_3166_1": "US", "release_dates": [{ "type": 3, "release_date": "2026-03-01T00:00:00.000Z" }] },
+        { "iso_3166_1": "FR", "release_dates": [
+            { "type": 1, "release_date": "2026-01-05T00:00:00.000Z" },
+            { "type": 3, "release_date": "2026-05-06T00:00:00.000Z" },
+            { "type": 6, "release_date": "2026-12-13T00:00:00.000Z" },
+            { "type": 4, "release_date": "2026-09-02T00:00:00.000Z" } ] } ] });
+    let on = |s: &str| Local::On(s.to_string());
+    assert_eq!(release_date_in(&d, "FR", "2026-04-01", "2026-06-30"), on("2026-05-06"), "salles en France, pas la date américaine");
+    assert_eq!(release_date_in(&d, "FR", "2026-08-01", "2026-12-31"), on("2026-09-02"), "la rediffusion télé de décembre ne compte pas");
+    assert_eq!(release_date_in(&d, "FR", "2026-12-01", "2026-12-31"), Local::Outside, "ni festival ni télé : rien en décembre");
+    assert_eq!(release_date_in(&d, "US", "2026-01-01", "2026-12-31"), on("2026-03-01"));
+    assert_eq!(release_date_in(&d, "DE", "2026-01-01", "2026-12-31"), Local::Unknown);
+}
+
+#[tokio::test]
+async fn films_filtres_et_dates_sur_le_pays_pas_sur_la_sortie_mondiale() {
+    i18n_fr();
+    let calls: Arc<Mutex<Vec<(String, HashMap<String, String>)>>> = Arc::default();
+    let c2 = calls.clone();
+    let srv = fake_fn(move |req| {
+        let calls = c2.clone();
+        async move {
+            let path = req.uri().path().to_string();
+            let q = query_of(&req);
+            calls.lock().unwrap().push((path.clone(), q.clone()));
+            let film = |id: i64, date: &str| json!({ "id": id, "title": format!("F{id}"), "poster_path": "/p.jpg", "release_date": date, "popularity": 10 });
+            match path.as_str() {
+                "/discover/movie" => jres(json!({ "results": if q["page"] == "1" { vec![film(1, "2026-03-01"), film(2, "2026-03-02"), film(3, "2026-03-03")] } else { vec![] } })),
+                "/movie/1/release_dates" => jres(json!({ "results": [{ "iso_3166_1": "FR", "release_dates": [{ "type": 3, "release_date": format!("{}T00:00:00.000Z", day(20)) }] }] })),
+                "/movie/3/release_dates" => jres(json!({ "results": [{ "iso_3166_1": "FR", "release_dates": [{ "type": 4, "release_date": "2020-01-01T00:00:00.000Z" }] }] })),
+                _ => status(404),
+            }
+        }
+    })
+    .await;
+    let tmdb = Tmdb::new();
+    tmdb.set_base(&srv.base);
+    let out = tmdb.streaming("cle", "netflix", "soon", "movie").await.unwrap();
+    let all: Vec<_> = calls.lock().unwrap().iter().filter(|c| c.0 == "/discover/movie").map(|c| c.1.clone()).collect();
+    assert_eq!(all.len(), 4, "deux recherches (pays, monde) sur deux pages");
+    assert!(all.iter().any(|q| q.contains_key("primary_release_date.gte")), "les films sans date pour le pays restent trouvés par leur sortie mondiale");
+    let d = all.iter().find(|q| q.contains_key("region")).unwrap().clone();
+    assert_eq!(d["region"], "FR");
+    assert_eq!(d["with_release_type"], "2|3|4");
+    assert!(d.contains_key("release_date.gte") && !d.contains_key("primary_release_date.gte"), "recherche sur le pays");
+    let f1 = out.iter().find(|x| x["id"] == 1).unwrap();
+    assert_eq!(f1["date"], json!(day(20)), "date française");
+    assert_eq!(f1["year"].to_string().trim_matches('"'), &day(20)[..4], "année suivant la date du pays");
+    let f2 = out.iter().find(|x| x["id"] == 2).unwrap();
+    assert_eq!(f2["date"], "2026-03-02", "pas de fiche de dates : on garde la date mondiale");
+    assert!(out.iter().all(|x| x["id"] != 3), "sortie mondiale dans la période mais sortie française hors période : écarté");
+    assert_eq!(out.len(), 2);
+    assert_eq!(out[0]["id"], 2, "annonces triées par date croissante");
+}
+
 fn i18n_fr() {
     kesal_findarr::i18n::set_lang("fr");
 }

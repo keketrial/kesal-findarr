@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.3.4
+
+- **Sorties selon votre pays** (onglets « Récentes » et « À venir » des plateformes) : les films sont cherchés et datés d'après leur sortie dans votre pays (salles ou numérique, d'après TMDB), plus d'après leur première sortie mondiale. Un film sorti aux États-Unis en mars et chez vous en mai apparaît en mai, avec la date française. Les films pour lesquels TMDB n'a aucune date dans votre pays gardent leur date mondiale ; les rediffusions télé et sorties en DVD ne comptent pas.
+- **Séries : le jour se compte dans le fuseau de votre pays** (Paris, Madrid, New York…) et plus à New York. La date de l'épisode reste celle de TMDB (première diffusion), qui ne connaît pas de date par pays.
+
 ## 2.3.3
 
 - **Demandes : un titre déjà sur Plex (ou Jellyfin) sort de la liste.** L'appli vérifie les demandes en attente à l'ouverture de l'onglet (au plus une fois par minute) et toutes les 10 minutes en arrière-plan ; celles dont le titre est arrivé sont fermées toutes seules et rangées sous « Traitées et refusées » (« Retirée : déjà sur Plex »), le compteur de l'onglet baisse. Rien n'est fermé si le serveur est injoignable. On peut les remettre en attente à la main.
