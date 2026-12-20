@@ -404,7 +404,10 @@ impl Watcher {
             let good_packs = self.wanted(packs.get(&s.number).map(|v| v.as_slice()).unwrap_or(&[]));
             if nothing_yet && out >= s.episodes && !good_packs.is_empty() && budget - done >= 1 {
                 let best = pick(&good_packs).unwrap();
-                self.grab(&best, &format!("{} S{} (pack)", st(it, "title"), pad2(&s.number.to_string()))).await?;
+                if let Err(e) = self.grab(&best, &format!("{} S{} (pack)", st(it, "title"), pad2(&s.number.to_string()))).await {
+                    it.insert("grabbed".into(), json!(grabbed)); // ce qui est déjà parti ne doit pas repartir au prochain passage
+                    return Err(e);
+                }
                 for e in 1..=s.episodes {
                     grabbed.push(format!("S{}E{}", s.number, e));
                 }
@@ -441,7 +444,10 @@ impl Watcher {
                         continue;
                     }
                 }
-                self.grab(&best, &format!("{} S{}E{}", st(it, "title"), pad2(&s.number.to_string()), pad2(&e.to_string()))).await?;
+                if let Err(e) = self.grab(&best, &format!("{} S{}E{}", st(it, "title"), pad2(&s.number.to_string()), pad2(&e.to_string()))).await {
+                    it.insert("grabbed".into(), json!(grabbed));
+                    return Err(e);
+                }
                 grabbed.push(format!("S{}E{}", s.number, e));
                 got.push(*e);
                 done += 1;
@@ -475,6 +481,14 @@ impl Watcher {
         if self.running.swap(true, Ordering::SeqCst) {
             return json!({ "already": true });
         }
+        // Même si un passage plante, le drapeau retombe : sinon le suivi resterait bloqué jusqu'au redémarrage.
+        struct Running<'a>(&'a AtomicBool);
+        impl Drop for Running<'_> {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::SeqCst);
+            }
+        }
+        let _running = Running(&self.running);
         let mut total = 0i64;
         if force {
             for i in self.state.lock().unwrap().items.iter_mut() {
@@ -506,7 +520,6 @@ impl Watcher {
                 *slot = it;
             }
         }
-        self.running.store(false, Ordering::SeqCst);
         *self.last_run.lock().unwrap() = Some(iso_now());
         self.save();
         json!({ "downloaded": total })

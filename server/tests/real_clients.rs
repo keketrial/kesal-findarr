@@ -27,7 +27,7 @@ async fn transmission_reel() {
     let nom = format!("film-test-{}", std::process::id());
     assert_eq!(d.add(&c, &torrent(&nom), "release-1.torrent").await.unwrap(), Some(Added::Added));
     assert_eq!(d.add(&c, &torrent(&nom), "release-1.torrent").await.unwrap(), Some(Added::Duplicate), "le même torrent est un doublon");
-    let l = d.active(&c).await.unwrap();
+    let l = d.active(&c, false).await.unwrap();
     println!("en cours : {l:?}");
     assert!(l.iter().any(|x| x["name"] == nom.as_str()), "le torrent ajouté est listé");
     let mauvais = conf(Kind::Transmission, &url, "x", "y");
@@ -47,7 +47,7 @@ async fn deluge_reel() {
     let nom = format!("film-test-{}", std::process::id());
     assert_eq!(d.add(&c, &torrent(&nom), "release-1.torrent").await.unwrap(), Some(Added::Added));
     assert_eq!(d.add(&c, &torrent(&nom), "release-1.torrent").await.unwrap(), Some(Added::Duplicate), "le même torrent est un doublon");
-    let l = d.active(&c).await.unwrap();
+    let l = d.active(&c, false).await.unwrap();
     println!("en cours : {l:?}");
     assert!(l.iter().any(|x| x["name"] == nom.as_str()), "le torrent ajouté est listé");
     let mauvais = conf(Kind::Deluge, &url, "", "pas-le-bon");

@@ -534,10 +534,13 @@ struct SettingsIn {
     ha_url: String,
     #[serde(default)]
     ha_service: String,
-    essai: bool,
+    /// Absents = inchangés : dans les réglages de l'appli, le mode se choisit en haut de l'onglet Rangement (un seul endroit).
+    #[serde(default)]
+    essai: Option<bool>,
     copy_method: exec::Method,
     scan_interval_min: u64,
-    auto_range: bool,
+    #[serde(default)]
+    auto_range: Option<bool>,
     #[serde(default)]
     naming: Naming,
     /// Secrets : vides = inchangés.
@@ -553,7 +556,7 @@ struct SettingsIn {
     qbittorrent_url: Option<String>,
     #[serde(default)]
     qbittorrent_user: Option<String>,
-    /// Une correspondance par ligne : « chemin vu par qBittorrent = chemin sur cette machine ».
+    /// Une correspondance par ligne : « chemin vu par le client = chemin sur cette machine ».
     #[serde(default)]
     qbittorrent_paths: Option<String>,
     #[serde(default)]
@@ -567,7 +570,7 @@ pub(crate) fn parse_paths(t: &str) -> Result<BTreeMap<String, String>, String> {
         if l.is_empty() {
             continue;
         }
-        let Some((a, b)) = l.split_once('=') else { return Err(format!("ligne {} : écrivez « chemin vu par qBittorrent = chemin sur ce PC »", n + 1)) };
+        let Some((a, b)) = l.split_once('=') else { return Err(format!("ligne {} : écrivez « chemin vu par le client = chemin sur ce PC »", n + 1)) };
         let (a, b) = (a.trim(), b.trim());
         if !a.starts_with('/') || !b.starts_with('/') {
             return Err(format!("ligne {} : les deux chemins doivent commencer par /", n + 1));
@@ -601,6 +604,9 @@ async fn api_settings_get(State(st): State<S>) -> R<Value> {
         "qbittorrent_url": cfg.integrations.qbittorrent_url,
         "qbittorrent_user": cfg.integrations.qbittorrent_user,
         "qbittorrent_paths": cfg.integrations.qbittorrent_paths.iter().map(|(a, b)| format!("{a} = {b}")).collect::<Vec<_>>().join("\n"),
+        // Où le client dépose, tel que cette appli le voit (chemin du client traduit par la correspondance des dossiers) : c'est le dossier d'arrivée naturel.
+        "download_local": if cfg.integrations.download_dir.is_empty() { Value::Null } else { json!(super::qbit::to_local(&cfg.integrations.download_dir, &cfg.integrations.qbittorrent_paths).to_string_lossy().trim_end_matches('/')) },
+        "download_client": cfg.integrations.downloader,
         "naming": cfg.naming,
         "essai": cfg.essai,
         "copy_method": cfg.copy_method,
@@ -625,7 +631,8 @@ async fn api_settings_set(State(st): State<S>, Json(s): Json<SettingsIn>) -> R<V
     let mut cfg = st.cfg.write().await;
     let old_urls = cfg.integrations.clone();
     cfg.naming = s.naming.clone();
-    cfg.language = s.language;
+    // La langue des titres est celle de l'appli (réglages de l'appli, reprise à chaque enregistrement) : plus de second réglage ici.
+    let _ = s.language;
     cfg.inputs = s.inputs;
     cfg.destinations = s.destinations;
     cfg.film_libraries = s.film_libraries;
@@ -648,16 +655,22 @@ async fn api_settings_set(State(st): State<S>, Json(s): Json<SettingsIn>) -> R<V
     if let Some(p) = &s.qbittorrent_paths {
         cfg.integrations.qbittorrent_paths = parse_paths(p).map_err(bad)?;
     }
-    if cfg.essai != s.essai {
-        let msg = if s.essai { "Mode essai à blanc ACTIVÉ" } else { "Mode essai à blanc DÉSACTIVÉ : les rangements seront réels" };
+    let essai = s.essai.unwrap_or(cfg.essai);
+    let auto_range = s.auto_range.unwrap_or(cfg.auto_range);
+    if cfg.essai != essai {
+        let msg = if essai { "Mode essai à blanc ACTIVÉ" } else { "Mode essai à blanc DÉSACTIVÉ : les rangements seront réels" };
         drop(cfg);
         st.log("info", msg);
         cfg = st.cfg.write().await;
     }
-    cfg.essai = s.essai;
+    // Mêmes garde-fous que le sélecteur de mode : pas de passage en réel sans avoir vu une simulation.
+    if cfg.essai && !essai && st.scan.lock().unwrap().last.is_none() {
+        return Err(bad("lancez d'abord une analyse et relisez la simulation avant de désactiver l'essai à blanc"));
+    }
+    cfg.essai = essai;
     cfg.copy_method = s.copy_method;
-    cfg.scan_interval_min = s.scan_interval_min;
-    cfg.auto_range = s.auto_range;
+    cfg.scan_interval_min = s.scan_interval_min.min(1440);
+    cfg.auto_range = auto_range && !essai;
     let mut sec = Secrets::load(&cfg.data_dir);
     for (dst, src) in [(&mut sec.tmdb, &s.tmdb_key), (&mut sec.plex, &s.plex_token), (&mut sec.jellyfin, &s.jellyfin_key), (&mut sec.ha, &s.ha_token), (&mut sec.qbittorrent, &s.qbittorrent_password)] {
         if !src.trim().is_empty() {
@@ -1432,6 +1445,24 @@ mod tests_masquer {
     }
 }
 
+/// Reprend adresse et secret d'un service si findarr les a tous les deux ; renvoie vrai si quelque chose a changé.
+fn sync_service(url_dst: &mut String, secret_dst: &mut String, url: &str, secret: &str, needs_secret: bool) -> bool {
+    let (url, secret) = (url.trim(), secret.trim());
+    if url.is_empty() || (needs_secret && secret.is_empty()) {
+        return false;
+    }
+    let mut changed = false;
+    if url_dst.trim_end_matches('/') != url.trim_end_matches('/') {
+        *url_dst = url.to_string();
+        changed = true;
+    }
+    if *secret_dst != secret && (needs_secret || !secret.is_empty()) {
+        *secret_dst = secret.to_string();
+        changed = true;
+    }
+    changed
+}
+
 /// Les connexions (TMDB, Plex, Jellyfin, client de téléchargement) se règlent à UN seul endroit : les réglages de findarr.
 /// Le Rangement les recopie à chaque enregistrement ; une valeur vide chez findarr n'efface rien chez lui.
 pub async fn inherit(st: &S, get: &(dyn Fn(&str) -> String + Sync)) {
@@ -1446,28 +1477,40 @@ pub async fn inherit(st: &S, get: &(dyn Fn(&str) -> String + Sync)) {
         }
     };
     fill(&mut sec.tmdb, get("tmdb.key"));
-    fill(&mut sec.plex, get("plex.token"));
-    fill(&mut sec.jellyfin, get("jellyfin.key"));
-    fill(&mut sec.qbittorrent, get("qbittorrent.pass"));
-    // une adresse reprise sans son jeton n'enverrait rien : on reprend l'adresse seulement si le service est configuré dans findarr
-    // Une adresse qui change emmène son secret : celui de l'appli, ou rien s'il est vide (l'ancien jeton ne part jamais vers un autre hôte).
-    let same = |a: &str, b: &str| a.trim_end_matches('/') == b.trim().trim_end_matches('/');
-    if !get("plex.url").trim().is_empty() && !same(&cfg.integrations.plex_url, &get("plex.url")) && get("plex.token").trim().is_empty() {
-        sec.plex.clear();
+    // Un service (adresse + secret) se reprend EN ENTIER ou pas du tout : une adresse reprise sans son secret enverrait l'ancien secret
+    // du Rangement vers un autre hôte, ou le ferait effacer. Incomplet chez findarr : on ne touche à rien.
+    let kind = crate::downloader::Kind::parse(&get("downloader"));
+    let needs_pass = !matches!(kind, crate::downloader::Kind::Transmission | crate::downloader::Kind::Folder);
+    changed |= sync_service(&mut cfg.integrations.plex_url, &mut sec.plex, &get("plex.url"), &get("plex.token"), true);
+    changed |= sync_service(&mut cfg.integrations.jellyfin_url, &mut sec.jellyfin, &get("jellyfin.url"), &get("jellyfin.key"), true);
+    if sync_service(&mut cfg.integrations.qbittorrent_url, &mut sec.qbittorrent, &get("qbittorrent.url"), &get("qbittorrent.pass"), needs_pass) {
+        changed = true;
     }
-    if !get("jellyfin.url").trim().is_empty() && !same(&cfg.integrations.jellyfin_url, &get("jellyfin.url")) && get("jellyfin.key").trim().is_empty() {
-        sec.jellyfin.clear();
+    if !get("qbittorrent.url").trim().is_empty() && (!needs_pass || !get("qbittorrent.pass").trim().is_empty()) {
+        let u = get("qbittorrent.user").trim().to_string();
+        if cfg.integrations.qbittorrent_user != u {
+            cfg.integrations.qbittorrent_user = u;
+            changed = true;
+        }
     }
-    if !get("qbittorrent.url").trim().is_empty() && !same(&cfg.integrations.qbittorrent_url, &get("qbittorrent.url")) && get("qbittorrent.pass").trim().is_empty() {
-        sec.qbittorrent.clear();
+    // Le serveur de médias actif : le Rangement ne prévient que celui-là (sinon il appellerait encore l'ancien après un changement).
+    let media = get("mediaServer").trim().to_lowercase();
+    if matches!(media.as_str(), "plex" | "jellyfin") && cfg.integrations.media_server != media {
+        cfg.integrations.media_server = media;
+        changed = true;
     }
-    fill(&mut cfg.integrations.plex_url, get("plex.url"));
-    fill(&mut cfg.integrations.jellyfin_url, get("jellyfin.url"));
-    fill(&mut cfg.integrations.qbittorrent_url, get("qbittorrent.url"));
-    fill(&mut cfg.integrations.qbittorrent_user, get("qbittorrent.user"));
-    let kind = crate::downloader::Kind::parse(&get("downloader")).id().to_string();
-    if cfg.integrations.downloader != kind {
-        cfg.integrations.downloader = kind;
+    if cfg.integrations.downloader != kind.id() {
+        cfg.integrations.downloader = kind.id().to_string();
+        changed = true;
+    }
+    let lang = get("tmdb.effectiveLanguage");
+    if !lang.is_empty() && cfg.language != lang {
+        cfg.language = lang;
+        changed = true;
+    }
+    let dir = if matches!(kind, crate::downloader::Kind::Folder) { String::new() } else { get("qbittorrent.savepath").trim().trim_end_matches('/').to_string() };
+    if cfg.integrations.download_dir != dir {
+        cfg.integrations.download_dir = dir;
         changed = true;
     }
     if let Ok(map) = parse_paths(&get("downloadPaths")) {

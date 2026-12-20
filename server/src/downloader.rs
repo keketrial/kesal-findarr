@@ -134,9 +134,10 @@ impl Downloader {
                 match self.deluge_call(c, "core.add_torrent_file", json!([filename, b64, opts])).await {
                     Ok(Value::String(hash)) if !hash.is_empty() => {
                         if !c.category.trim().is_empty() {
-                            // Étiquette : nécessite le module « Label » de Deluge ; sans lui, on l'ignore.
-                            let _ = self.deluge_call(c, "label.add", json!([c.category.trim()])).await;
-                            let _ = self.deluge_call(c, "label.set_torrent", json!([hash, c.category.trim()])).await;
+                            // Étiquette : nécessite le module « Label » de Deluge ; sans lui, on l'ignore. Deluge les veut en minuscules.
+                            let label = c.category.trim().to_lowercase();
+                            let _ = self.deluge_call(c, "label.add", json!([label])).await;
+                            let _ = self.deluge_call(c, "label.set_torrent", json!([hash, label])).await;
                         }
                         Ok(Some(Added::Added))
                     }
@@ -168,7 +169,8 @@ impl Downloader {
     }
 
     /// Téléchargements en cours de la catégorie (et ceux finis depuis peu).
-    pub async fn active(&self, c: &Conf) -> Res<Vec<Value>> {
+    /// `strict` (invités) : sans étiquette pour reconnaître nos téléchargements, on ne montre rien plutôt que tous les torrents du propriétaire.
+    pub async fn active(&self, c: &Conf, strict: bool) -> Res<Vec<Value>> {
         match c.kind {
             Kind::Qbittorrent => self.qbit.active_items(&c.url, &c.user, &c.pass, &c.category).await,
             Kind::Transmission => {
@@ -181,6 +183,7 @@ impl Downloader {
                 let has_labels = all.iter().any(|x| x["labels"].as_array().map_or(false, |l| !l.is_empty()));
                 Ok(all
                     .iter()
+                    .filter(|_| !(strict && !has_labels))
                     .filter(|x| cat.is_empty() || !has_labels || x["labels"].as_array().map_or(false, |l| l.iter().any(|v| v.as_str() == Some(cat))))
                     .filter(|x| js_num(&x["percentDone"]) < 1.0 || (js_num(&x["doneDate"]) > 0.0 && now - js_num(&x["doneDate"]) * 1000.0 < crate::qbit::finished_visible_ms() as f64))
                     .map(|x| {
@@ -199,9 +202,14 @@ impl Downloader {
                 let all = r.as_object().cloned().unwrap_or_default();
                 // Sans le module « Label » de Deluge, aucun torrent n'a d'étiquette : impossible de filtrer, on montre tout.
                 let has_labels = all.values().any(|x| x["label"].as_str().map_or(false, |l| !l.is_empty()));
+                if strict && !has_labels {
+                    return Ok(vec![]);
+                }
+                // Deluge met les étiquettes en minuscules
+                let cat_l = cat.to_lowercase();
                 for (hash, x) in all {
                     let progress = js_num(&x["progress"]) / 100.0;
-                    if !cat.is_empty() && has_labels && x["label"].as_str() != Some(cat) {
+                    if !cat.is_empty() && has_labels && x["label"].as_str() != Some(cat_l.as_str()) {
                         continue;
                     }
                     if progress >= 1.0 && !(js_num(&x["completed_time"]) > 0.0 && now - js_num(&x["completed_time"]) * 1000.0 < crate::qbit::finished_visible_ms() as f64) {
@@ -233,7 +241,8 @@ impl Downloader {
                     .map(|x| {
                         let progress = js_num(&x["percentDone"]);
                         let state = match (js_num(&x["status"]) as i64, js_num(&x["error"]) as i64) {
-                            (_, e) if e > 0 && progress >= 1.0 => "error",
+                            // 1 et 2 = avertissement / erreur de tracker : le fichier est bien là, seul 3 (erreur locale) est une vraie panne
+                            (_, 3) if progress >= 1.0 => "error",
                             (1 | 2, _) => "checkingUP",
                             (5 | 6, _) => "uploading",
                             (0, _) if progress >= 1.0 => "pausedUP",
@@ -359,12 +368,16 @@ impl Downloader {
 /// Adresse du RPC : « http://hôte:9091 » → « …/transmission/rpc ».
 pub fn transmission_url(u: &str) -> String {
     let u = u.trim().trim_end_matches('/');
-    if u.ends_with("/rpc") {
-        u.to_string()
-    } else if u.contains("/transmission") {
-        format!("{u}/rpc")
+    // On ne regarde que le chemin : « http://transmission:9091 » contient « /transmission » (le nom de l'hôte) sans l'avoir dans son chemin.
+    let Ok(parsed) = url::Url::parse(u) else { return format!("{u}/transmission/rpc") };
+    let path = parsed.path().trim_end_matches('/');
+    let origin = u.strip_suffix(parsed.path().trim_end_matches('/')).unwrap_or(u);
+    if path.is_empty() {
+        format!("{origin}/transmission/rpc")
+    } else if path.ends_with("/rpc") {
+        format!("{origin}{path}")
     } else {
-        format!("{u}/transmission/rpc")
+        format!("{origin}{path}/rpc")
     }
 }
 

@@ -48,6 +48,31 @@ pub async fn reprendre(app: &Arc<crate::state::AppState>, st: &Arc<api::AppState
         app.config.write().unwrap()["downloadPaths"] = serde_json::json!(old);
         let _ = app.save_config();
     }
+    // Remontée : une connexion réglée seulement dans le Rangement (avant 2.3.0) passe dans les réglages de l'appli, où elle est
+    // maintenant gérée ; sinon elle resterait active sans apparaître nulle part.
+    {
+        let cfg = st.cfg.read().await;
+        let sec = config::Secrets::load(&cfg.data_dir);
+        let i = &cfg.integrations;
+        let mut up = false;
+        for (svc, url, secret_key, secret) in [("plex", &i.plex_url, "token", &sec.plex), ("jellyfin", &i.jellyfin_url, "key", &sec.jellyfin), ("qbittorrent", &i.qbittorrent_url, "pass", &sec.qbittorrent)] {
+            if app.c(&format!("{svc}.url")).trim().is_empty() && !url.trim().is_empty() && !secret.is_empty() {
+                let mut c = app.config.write().unwrap();
+                if !c[svc].is_object() {
+                    c[svc] = serde_json::json!({});
+                }
+                c[svc]["url"] = serde_json::json!(url.trim());
+                c[svc][secret_key] = serde_json::json!(secret);
+                if svc == "qbittorrent" {
+                    c[svc]["user"] = serde_json::json!(i.qbittorrent_user);
+                }
+                up = true;
+            }
+        }
+        if up {
+            let _ = app.save_config();
+        }
+    }
     let a = app.clone();
-    api::inherit(st, &move |k| a.c(k)).await;
+    api::inherit(st, &move |k| if k == "tmdb.effectiveLanguage" { a.tmdb_language() } else { a.c(k) }).await;
 }

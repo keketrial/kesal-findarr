@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.3.1
+
+- **Réglages remis à plat : chaque réglage n'existe qu'à un seul endroit.**
+  - La **langue des titres** est celle de l'appli (carte TMDB) ; le Rangement la reprend, il n'a plus son propre sélecteur.
+  - Le **dossier de téléchargement** du client (avec la correspondance des dossiers) donne le dossier d'arrivée du Rangement : il est proposé tel que l'appli le voit, un clic sur « Surveiller ce dossier » suffit.
+  - Le **mode** (Simulation, Manuel, Auto) ne se change plus qu'en haut de l'onglet Rangement ; les cases en double dans les réglages ont disparu.
+  - **Un seul bouton Enregistrer** pour toute la page : il enregistre les réglages de l'appli, puis ceux du Rangement, et dit si l'un des deux a échoué.
+  - Le bloc Rangement est après les préférences de l'appli (connexions → préférences → Rangement → invités).
+- Un nom d'hôte `transmission` (service docker-compose) n'est plus pris pour un chemin ; une erreur de tracker ne bloque plus le rangement ; un secret ne suit plus une adresse qui change (avertissement affiché) ; le Rangement ne reprend un service que complet ; pas de mode réel sans simulation vue ; les invités ne voient plus les torrents des autres sans étiquettes ; suivi automatique plus robuste (`grabbed` conservé, plantage sans blocage) ; fichier .torrent piégé refusé.
+- Téléphone et tablette : fenêtres « Parcourir » et messages placés dans la partie visible du cadre, sélecteur de mode non coupé sur téléphone.
+
 ## 2.3.0
 
 - **Le client de téléchargement se choisit** : qBittorrent (comme avant, par défaut), **Transmission**, **Deluge**, ou un **dossier surveillé** (le .torrent y est déposé ; rTorrent, aria2, Synology Download Station… le prennent de là). Choix dans ⚙️ Réglages ou par `DOWNLOADER` ; le test de connexion, l'envoi, la détection des doublons et le suivi des téléchargements en cours marchent avec chacun (testés contre de vrais Transmission 4 et Deluge 2). Rien à changer pour une installation existante : sans choix, c'est qBittorrent.

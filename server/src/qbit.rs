@@ -180,29 +180,32 @@ impl Qbit {
 pub fn info_hash(buf: &[u8]) -> Res<Option<String>> {
     let bad = || AppError::new(t("fichier .torrent illisible"));
     // Position juste après l'élément bencode qui commence en `i`.
-    fn end(buf: &[u8], i: usize) -> Option<usize> {
+    fn end(buf: &[u8], i: usize, depth: u32) -> Option<usize> {
+        if depth > 64 {
+            return None; // un .torrent n'imbrique jamais autant : fichier hostile ou corrompu
+        }
         let c = *buf.get(i)?;
         match c {
             b'i' => buf[i..].iter().position(|b| *b == b'e').map(|p| i + p + 1),
             b'l' | b'd' => {
                 let mut j = i + 1;
                 while j < buf.len() && buf[j] != b'e' {
-                    j = end(buf, j)?;
+                    j = end(buf, j, depth + 1)?;
                 }
                 (j < buf.len()).then_some(j + 1)
             }
             _ => {
                 let colon = i + buf[i..].iter().position(|b| *b == b':')?;
                 let len: usize = std::str::from_utf8(&buf[i..colon]).ok()?.parse().ok()?;
-                let next = colon + 1 + len;
+                let next = colon.checked_add(1)?.checked_add(len)?;
                 (next <= buf.len()).then_some(next)
             }
         }
     }
     let mut i = 1;
     while i < buf.len() && buf[i] != b'e' {
-        let key_end = end(buf, i).ok_or_else(bad)?;
-        let value_end = end(buf, key_end).ok_or_else(bad)?;
+        let key_end = end(buf, i, 0).ok_or_else(bad)?;
+        let value_end = end(buf, key_end, 0).ok_or_else(bad)?;
         if &buf[i..key_end] == b"4:info" {
             return Ok(Some(hex::encode(Sha1::digest(&buf[key_end..value_end]))));
         }

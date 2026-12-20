@@ -47,7 +47,7 @@ fn state_verdict(t: &Torrent) -> Verdict {
         return Verdict::Termine;
     }
     if t.progress >= 1.0 && matches!(s, "error" | "missingFiles") {
-        return Verdict::EnCours(format!("qBittorrent signale une erreur ({s})"));
+        return Verdict::EnCours(format!("le client signale une erreur ({s})"));
     }
     Verdict::EnCours(format!("téléchargement en cours ({} %)", (t.progress * 100.0).floor() as u32))
 }
@@ -80,7 +80,7 @@ impl Snapshot {
         }
         for t in &mine {
             if let Verdict::EnCours(m) = state_verdict(t) {
-                return Verdict::EnCours(format!("qBittorrent : {m}"));
+                return Verdict::EnCours(format!("Client de téléchargement : {m}"));
             }
         }
         Verdict::Termine

@@ -174,4 +174,12 @@ html.embed .top{position:static;border-radius:12px;border:1px solid var(--line)}
 html.only-settings .top, html.only-settings .tabs, html.only-settings .foot { display: none; }
 html.only-settings #v-reglages > h2, html.only-settings #v-reglages > .lead { display: none; }
 html.only-settings body { padding-top: 0; }
-html.only-settings .save-bar { position: static; }
+html.only-settings .save-bar { display: none; }
+/* Téléphone : l'en-tête passe à la ligne (sinon « Manuel » et « Auto » sont coupés et inaccessibles) ; le sélecteur de mode prend toute la largeur */
+@media (max-width:640px){
+  .top{flex-wrap:wrap;row-gap:8px}
+  .modesw{order:5;flex:1 1 100%;display:flex}
+  .modesw button{flex:1;justify-content:center}
+  .spacer{display:none}
+  #btnScan{margin-left:auto}
+}

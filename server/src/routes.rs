@@ -300,13 +300,31 @@ async fn post_config(State(st): S, Body(mut body): Body) -> Response {
             return err(StatusCode::BAD_REQUEST, tf("Correspondance des dossiers invalide : {msg}", &[("msg", &e)]));
         }
     }
+    let mut cleared: Vec<&str> = vec![];
     {
         let mut cfg = st.config.write().unwrap();
+        // Un secret n'est valable que pour l'adresse à laquelle il a été saisi : si l'adresse change sans nouveau secret, l'ancien est
+        // effacé (sinon changer l'adresse suffirait à envoyer le mot de passe ou la clé ailleurs).
+        let norm = |u: &str| u.trim().trim_end_matches('/').to_string();
+        for (svc, name, secret) in [("qbittorrent", "qbittorrent", "pass"), ("plex", "plex", "token"), ("jellyfin", "jellyfin", "key"), ("indexer", "indexer", "key")] {
+            let new_url = body[svc]["url"].as_str().map(norm).unwrap_or_default();
+            let old_url = cfg[svc]["url"].as_str().map(norm).unwrap_or_default();
+            let new_secret = body[svc][secret].as_str().unwrap_or("").trim();
+            if !new_url.is_empty() && !old_url.is_empty() && new_url != old_url && new_secret.is_empty() && cfg[svc][secret].as_str().map_or(false, |s| !s.is_empty()) {
+                cfg[svc][secret] = json!("");
+                cleared.push(name);
+            }
+        }
         merge_defined(&mut cfg, &body);
-        // Ces deux réglages sont du texte libre qu'on peut vouloir vider : le formulaire envoie « vide » pour les effacer.
+        // Du texte libre qu'on peut vouloir vider : le formulaire envoie « vide » pour l'effacer.
         for k in ["downloadPaths", "downloadFolder"] {
             if let Some(v) = body[k].as_str() {
                 cfg[k] = json!(v.trim());
+            }
+        }
+        for k in ["savepath", "user", "category"] {
+            if let Some(v) = body["qbittorrent"][k].as_str() {
+                cfg["qbittorrent"][k] = json!(v.trim());
             }
         }
     }
@@ -317,7 +335,7 @@ async fn post_config(State(st): S, Body(mut body): Body) -> Response {
             if let Some(rg) = st.rangement.get() {
                 crate::rangement::reprendre(&st, rg).await;
             }
-            json_res(json!({ "status": "ok" }))
+            json_res(json!({ "status": "ok", "cleared": cleared }))
         }
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, tf("Écriture de la configuration impossible : {msg}", &[("msg", &e)])),
     }
@@ -882,8 +900,8 @@ async fn download(State(st): S, Extension(me): Me, Body(b): Body) -> Response {
     res(r)
 }
 
-async fn qbit_status(State(st): S) -> Response {
-    match st.dl.active(&st.dl_conf()).await {
+async fn qbit_status(State(st): S, Extension(me): Me) -> Response {
+    match st.dl.active(&st.dl_conf(), is_guest(&me)).await {
         Ok(items) => json_res(json!({ "torrents": items })),
         Err(e) => e500(e),
     }

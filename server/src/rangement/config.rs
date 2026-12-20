@@ -117,11 +117,17 @@ pub struct Integrations {
     /// qBittorrent (API Web) : sert à savoir qu'un téléchargement est terminé. Le mot de passe est dans `secrets.json`.
     #[serde(default)]
     pub qbittorrent_url: String,
+    /// Serveur de médias actif dans les réglages de l'appli (plex | jellyfin) ; vide = prévenir ceux qui sont réglés.
+    #[serde(default)]
+    pub media_server: String,
     /// Client de téléchargement choisi dans les réglages de l'appli : qbittorrent (défaut), transmission, deluge, folder.
     #[serde(default)]
     pub downloader: String,
     #[serde(default)]
     pub qbittorrent_user: String,
+    /// Dossier où le client de téléchargement dépose (chemin vu par le client, repris des réglages de l'appli). Vide pour « Dossier surveillé ».
+    #[serde(default)]
+    pub download_dir: String,
     /// Chemin vu par qBittorrent → chemin sur cette machine (ex. « /downloads » → « /run/media/kev/Sauvegarde/Torrents »).
     #[serde(default)]
     pub qbittorrent_paths: BTreeMap<String, String>,

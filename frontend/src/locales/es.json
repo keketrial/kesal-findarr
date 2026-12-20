@@ -331,6 +331,11 @@
  "Catégorie": "Categoría",
  "Étiquette": "Etiqueta",
  "Correspondance des dossiers (facultatif)": "Correspondencia de carpetas (opcional)",
- "Seulement si {client} voit un autre chemin que cette appli (Docker, NAS…) : une ligne « chemin vu par {client} = chemin ici ». Sert au rangement, qui sait ainsi qu'un téléchargement est fini.": "Solo si {client} ve otra ruta que esta aplicación (Docker, NAS…): una línea «ruta que ve {client} = ruta aquí». La usa el ordenador, que así sabe que una descarga ha terminado.",
- "Où arrivent les téléchargements, où les ranger, comment nommer les fichiers, et le mode (Simulation, Manuel ou Auto). Ce bloc a son propre bouton Enregistrer. Les connexions (TMDB, serveur de médias, client de téléchargement) sont celles du dessus.": "Dónde llegan las descargas, dónde archivarlas, cómo nombrar los archivos y el modo (Simulación, Manual o Auto). Este bloque tiene su propio botón Guardar. Las conexiones (TMDB, servidor de medios, cliente de descargas) son las de arriba."
+ "Adresse modifiée : saisissez à nouveau la clé ou le mot de passe de {list} (l'ancien n'est jamais envoyé à une autre adresse).": "Dirección modificada: vuelva a introducir la clave o contraseña de {list} (la anterior nunca se envía a otra dirección).",
+ "client de téléchargement": "cliente de descargas",
+ "indexeur": "indexador",
+ "Où surveiller les téléchargements, où ranger, comment nommer les fichiers. Les connexions, la langue des titres et le dossier de téléchargement sont ceux de cette page ; le mode (Simulation, Manuel, Auto) se choisit en haut de l'onglet Rangement. Enregistré avec le bouton Enregistrer de la page.": "Qué carpetas vigilar, dónde organizar, cómo nombrar los archivos. Las conexiones, el idioma de los títulos y la carpeta de descargas son los de esta página; el modo (Simulación, Manual, Auto) se elige arriba en la pestaña Organizar biblioteca. Se guarda con el botón Guardar de la página.",
+ "Réglages de l'appli enregistrés, mais pas ceux du Rangement : {msg}": "Ajustes de la app guardados, pero no los de Organizar biblioteca: {msg}",
+ "pas de réponse": "sin respuesta",
+ "Seulement si {client} voit un autre chemin que cette appli (Docker, NAS…) : une ligne « chemin vu par {client} = chemin ici ». Le Rangement en déduit le dossier à surveiller (ci-dessous) et sait qu'un téléchargement est fini.": "Solo si {client} ve una ruta distinta a la de esta app (Docker, NAS…): una línea «ruta vista por {client} = ruta aquí». Organizar biblioteca deduce de ahí la carpeta a vigilar (abajo) y sabe cuándo termina una descarga."
 }

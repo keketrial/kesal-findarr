@@ -12,9 +12,25 @@ async function api(path, opts) {
   if (!r.ok) throw new Error((await r.text()) || r.statusText);
   return r.json();
 }
+// Dans les réglages de l'appli, le cadre est aussi haut que son contenu : fenêtres et messages se placent dans la partie VISIBLE
+// (l'appli lui envoie sa position), sinon ils s'ouvriraient à des centaines de pixels hors de l'écran.
+let VIEW = null;
+window.addEventListener("message", (e) => { if (e.origin === location.origin && e.data && e.data.kesalParent && e.data.view) VIEW = e.data.view; });
+// Même origine : on lit la position du cadre dans l'appli au moment même (un message arriverait trop tard pour la fenêtre qui s'ouvre).
+function viewNow() {
+  try { const r = parent.document.querySelector(".rgsettings").getBoundingClientRect(); const bar = parent.document.querySelector(".savebar"); // la barre « Enregistrer » collée en bas de l'appli masque le bas de l'écran
+    return { top: Math.max(0, -r.top), height: parent.innerHeight - (bar ? bar.offsetHeight + 8 : 0) }; } catch (e) { return VIEW; }
+}
+function showModalInView(dlg) {
+  const v = ONLY_SETTINGS && viewNow();
+  if (v) { dlg.style.top = v.top + 16 + "px"; dlg.style.bottom = "auto"; dlg.style.margin = "0 auto"; dlg.style.maxHeight = Math.max(260, v.height - 32) + "px"; }
+  dlg.showModal();
+}
 let toastT;
 function toast(msg) {
   const el = $("#toast"); el.textContent = msg; el.classList.add("show");
+  const v = ONLY_SETTINGS && viewNow();
+  if (v) { el.style.bottom = "auto"; el.style.top = v.top + v.height - 64 + "px"; }
   clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove("show"), 3200);
 }
 const poster = (p, w = 154) => p ? `<img class="poster" loading="lazy" alt="" src="https://image.tmdb.org/t/p/w${w}${esc(p)}">` : `<div class="poster"></div>`;
@@ -460,7 +476,7 @@ function openSearch(nom) {
     } catch (e) { $("#searchRes").innerHTML = `<p class="muted">Erreur : ${esc(e.message)}</p>`; }
   };
   $("#searchForm").onsubmit = (e) => { e.preventDefault(); run(); };
-  $("#dlgSearch").showModal(); run();
+  showModalInView($("#dlgSearch")); run();
 }
 
 // ---------- Historique ----------
@@ -567,12 +583,12 @@ async function vSettings(v) {
   const secTag = (x) => x.ok ? `<span class="tag ok">enregistrée</span>` : `<span class="tag warn">non renseignée</span>`;
   v.innerHTML = `<h2>Réglages</h2><p class="lead">Dossiers, noms des fichiers et fonctionnement du rangement. Le bouton <b>?</b> à côté de chaque réglage explique à quoi il sert.</p>
   ${s.dossiers_introuvables.length ? `<div class="banner"><span>⚠️</span><span>Dossiers introuvables sur cette machine : ${s.dossiers_introuvables.map((p) => `<span class="mono">${esc(p)}</span>`).join(", ")}</span></div>` : ""}
-  <div class="banner info"><span>ℹ️</span><span>Les <b>connexions</b> (clé TMDB, Plex ou Jellyfin, client de téléchargement) se règlent plus haut, dans les réglages de l'appli : elles servent aussi au Rangement.</span></div>
-  <div class="card"><h3 style="margin-top:0">Titres et affiches ${helpBtn("tmdb")}</h3>
+  <div class="banner info"><span>ℹ️</span><span>Les <b>connexions</b> (TMDB, Plex ou Jellyfin, client de téléchargement), la <b>langue des titres</b> et le <b>mode</b> (Simulation, Manuel, Auto) ne se règlent pas ici : ils sont repris des réglages de l'appli et de l'en-tête de l'onglet Rangement.</span></div>
+  ${EMBED ? "" : `  <div class="card"><h3 style="margin-top:0">Titres et affiches ${helpBtn("tmdb")}</h3>
     <label class="field"><span>Langue des titres ${helpBtn("langue")}</span>
-      <select id="s_lang">${[["fr-FR", "Français"], ["es-ES", "Español"], ["en-US", "English"], ["de-DE", "Deutsch"], ["it-IT", "Italiano"], ["pt-PT", "Português"]].map(([c, n]) => `<option value="${c}" ${s.language === c ? "selected" : ""}>${n} (${c})</option>`).join("")}</select></label></div>
+      <select id="s_lang">${[["fr-FR", "Français"], ["es-ES", "Español"], ["en-US", "English"], ["de-DE", "Deutsch"], ["it-IT", "Italiano"], ["pt-PT", "Português"]].map(([c, n]) => `<option value="${c}" ${s.language === c ? "selected" : ""}>${n} (${c})</option>`).join("")}</select></label></div>`}
 
-  <div class="card"><h3 style="margin-top:0">Dossiers d'arrivée ${helpBtn("arrivee")}</h3><div id="inputs"></div>
+  <div class="card"><h3 style="margin-top:0">${EMBED ? "Dossiers à surveiller" : "Dossiers d'arrivée"} ${helpBtn("arrivee")}</h3>${EMBED ? `<div id="dlhint"></div>` : ""}<div id="inputs"></div>
     <button class="btn small" id="addInput" type="button">+ Ajouter un dossier d'arrivée</button></div>
 
   <div class="card"><h3 style="margin-top:0">Dossiers de destination ${helpBtn("destinations")}</h3>
@@ -602,12 +618,13 @@ async function vSettings(v) {
     <div id="n_prev" class="card" style="background:var(--bg);margin:0"></div></div>
 
   <div class="card"><h3 style="margin-top:0">Fonctionnement ${helpBtn("fonctionnement")}</h3>
-    <label class="field" style="display:flex;gap:10px;align-items:flex-start"><input id="s_essai" type="checkbox" style="width:auto;min-height:0;margin-top:4px" ${s.essai ? "checked" : ""}>
-      <span style="display:block"><b>Mode essai à blanc</b> ${helpBtn("essai")}<br><span class="muted" style="font-weight:400">Coché : l'appli analyse et propose, mais n'écrit rien. Décochez seulement quand vous avez validé le résultat.</span></span></label>
+    ${EMBED ? `<p class="muted" style="margin-top:0">Le <b>mode</b> (🛡️ Simulation · ✋ Manuel · ⚡ Auto) se choisit en haut de l'onglet <b>Rangement</b>.</p>` : ""}
+    <div ${EMBED ? "hidden" : ""}><label class="field" style="display:flex;gap:10px;align-items:flex-start"><input id="s_essai" type="checkbox" style="width:auto;min-height:0;margin-top:4px" ${s.essai ? "checked" : ""}>
+      <span style="display:block"><b>Mode essai à blanc</b> ${helpBtn("essai")}<br><span class="muted" style="font-weight:400">Coché : l'appli analyse et propose, mais n'écrit rien. Décochez seulement quand vous avez validé le résultat.</span></span></label></div>
     <div class="two"><label class="field"><span>Méthode de copie ${helpBtn("methode")}</span><select id="s_method">
       ${[["auto", "Automatique (reflink, puis lien physique, puis copie)"], ["reflink", "Reflink seulement"], ["hardlink", "Lien physique seulement"], ["copy", "Copie normale seulement"]].map(([k, n]) => `<option value="${k}" ${s.copy_method === k ? "selected" : ""}>${n}</option>`).join("")}</select></label>
       <label class="field"><span>Analyse automatique toutes les (min) ${helpBtn("auto")}</span><input id="s_interval" type="number" min="0" value="${s.scan_interval_min}"></label></div>
-    <label class="field" style="display:flex;gap:10px;align-items:center"><input id="s_auto" type="checkbox" style="width:auto;min-height:0" ${s.auto_range ? "checked" : ""}><span>Ranger seul ce qui est sûr après chaque analyse (hors essai à blanc)</span></label></div>
+    <div ${EMBED ? "hidden" : ""}><label class="field" style="display:flex;gap:10px;align-items:center"><input id="s_auto" type="checkbox" style="width:auto;min-height:0" ${s.auto_range ? "checked" : ""}><span>Ranger seul ce qui est sûr après chaque analyse (hors essai à blanc)</span></label></div></div>
 
   <div class="card"><h3 style="margin-top:0">Notifications Home Assistant (facultatif) ${helpBtn("services")}</h3>
     <div class="two"><label class="field"><span>Adresse de Home Assistant</span><input id="s_haurl" value="${esc(s.ha_url)}" placeholder="http://192.168.1.20:8123"></label>
@@ -615,7 +632,7 @@ async function vSettings(v) {
     <label class="field"><span>Service de notification Home Assistant (facultatif)</span><input id="s_haserv" value="${esc(s.ha_service)}" placeholder="notify.mobile_app_mon_iphone"></label>
     <button class="btn" id="b_svctest" type="button">Tester les connexions</button> <span id="svcres" class="muted"></span></div>
   <div class="save-bar"><span class="muted" id="saveInfo"></span><button class="btn primary" id="saveBtn" type="button">${t("save")}</button></div>`;
-  drawInputs(); drawFilmLibs(); drawRules();
+  drawInputs(); drawFilmLibs(); drawRules(); drawDlHint();
   // cases à cocher ⇄ formats (les formats restent modifiables à la main dans « Formats avancés »)
   const nbOn = (k) => { const e = document.querySelector(`[data-nb="${k}"]`); return !!(e && e.checked); };
   const nbInit = () => {
@@ -673,8 +690,21 @@ function drawInputs() {
   $("#inputs").querySelectorAll(".input-block").forEach((blk) => {
     const n = +blk.dataset.n;
     blk.querySelector('[data-b="path"]').onclick = async () => { const el = blk.querySelector('[data-k="path"]'); const p = await pickFolder(el.value, "Dossier d'arrivée"); if (p) el.value = p; };
-    blk.querySelector('[data-b="del"]').onclick = () => { collect(); s.inputs.splice(n, 1); drawInputs(); };
+    blk.querySelector('[data-b="del"]').onclick = () => { collect(); s.inputs.splice(n, 1); drawInputs(); drawDlHint(); };
   });
+}
+// Le dossier où le client de téléchargement dépose est déjà réglé dans l'appli (avec la correspondance des dossiers) : on le propose ici
+// au lieu de le faire retaper.
+function drawDlHint() {
+  const el = $("#dlhint"); if (!el) return;
+  const s = S.settings, loc = s.download_local;
+  const client = { qbittorrent: "qBittorrent", transmission: "Transmission", deluge: "Deluge" }[s.download_client || "qbittorrent"] || "Le client";
+  if (!loc) { el.innerHTML = `<p class="muted" style="margin-top:0">Indiquez le <b>dossier de téléchargement</b> du client dans les réglages de l'appli (plus haut) : il sera proposé ici automatiquement.</p>`; return; }
+  const on = s.inputs.some((i) => i.path.replace(/\/$/, "") === loc.replace(/\/$/, ""));
+  el.innerHTML = on
+    ? `<p class="muted" style="margin-top:0">✅ Les téléchargements de ${esc(client)} (<span class="mono">${esc(loc)}</span>) sont surveillés.</p>`
+    : `<div class="banner info" style="margin-top:0"><span>📥</span><span>${esc(client)} dépose ses téléchargements dans <span class="mono">${esc(loc)}</span> (vu par cette appli). <button class="btn small" id="addDl" type="button">Surveiller ce dossier</button></span></div>`;
+  const b = $("#addDl"); if (b) b.onclick = () => { collect(); s.inputs.push({ path: loc, mode: "auto", action: "copy", settle_minutes: 30, masquer_ranges: true }); drawInputs(); drawDlHint(); };
 }
 function drawFilmLibs() {
   const s = S.settings;
@@ -692,7 +722,7 @@ function drawRules() {
 }
 function collect() {
   const s = S.settings;
-  s.language = $("#s_lang").value;
+  if ($("#s_lang")) s.language = $("#s_lang").value;
   s.inputs = [...document.querySelectorAll("#inputs .input-block")].map((b) => ({
     path: b.querySelector('[data-k="path"]').value.trim(), mode: b.querySelector('[data-k="mode"]').value,
     action: b.querySelector('[data-k="action"]').value, settle_minutes: Math.max(0, +b.querySelector('[data-k="settle_minutes"]').value || 0),
@@ -707,12 +737,18 @@ async function save(quiet) {
   const body = { language: s.language, inputs: s.inputs.filter((i) => i.path), destinations: s.destinations, film_libraries: s.film_libraries, rules: s.rules,
     ha_url: $("#s_haurl").value, ha_service: $("#s_haserv").value,
     naming: { preset: $("#n_preset").value, movie: $("#n_movie").value, episode: $("#n_episode").value, season_folder: $("#n_season").value, series_folder: $("#n_series").value },
-    essai: $("#s_essai").checked, copy_method: $("#s_method").value, scan_interval_min: Math.max(0, +$("#s_interval").value || 0), auto_range: $("#s_auto").checked,
+    copy_method: $("#s_method").value, scan_interval_min: Math.max(0, +$("#s_interval").value || 0),
     ha_token: $("#s_hatok").value };
-  if (S.status && S.status.essai && !body.essai &&
-      !confirm("Vous allez DÉSACTIVER l'essai à blanc.\n\nÀ partir de maintenant, « Ranger » copiera réellement dans votre bibliothèque (chaque rangement reste annulable depuis l'Historique).\n\nContinuer ?")) { $("#s_essai").checked = true; return; }
-  try { const res = await api("/api/rangement/settings", { method: "POST", body }); if (res.jetons_effaces && res.jetons_effaces.length) toast("Adresse modifiée : saisissez à nouveau le jeton de " + res.jetons_effaces.join(", "));  if (!quiet) { toast(t("saved")); toParent({ saved: true }); } invalidate("accueil", "plan", "trier", "historique", "bibliotheque"); await refreshStatus(); if (!quiet) vSettings(pane("reglages")); }
-  catch (e) { toast("Erreur : " + e.message); }
+  if (!EMBED) { body.essai = $("#s_essai").checked; body.auto_range = $("#s_auto").checked; } // dans l'appli, le mode se change en haut de l'onglet Rangement
+  if (!EMBED && S.status && S.status.essai && !body.essai &&
+      !confirm("Vous allez DÉSACTIVER l'essai à blanc.\n\nÀ partir de maintenant, « Ranger » copiera réellement dans votre bibliothèque (chaque rangement reste annulable depuis l'Historique).\n\nContinuer ?")) { $("#s_essai").checked = true; return false; }
+  try {
+    const res = await api("/api/rangement/settings", { method: "POST", body });
+    if (res.jetons_effaces && res.jetons_effaces.length) toast("Adresse modifiée : saisissez à nouveau le jeton de " + res.jetons_effaces.join(", "));
+    if (!quiet) { toast(t("saved")); }
+    invalidate("accueil", "plan", "trier", "historique", "bibliotheque"); await refreshStatus(); if (!quiet) vSettings(pane("reglages"));
+    return true;
+  } catch (e) { S.lastError = e.message; toast("Erreur : " + e.message); return false; }
 }
 
 // ---------- Journal / À propos ----------
@@ -744,7 +780,7 @@ function pickFolder(start, title) {
     $("#folderInput").onkeydown = (e) => { if (e.key === "Enter") go($("#folderInput").value); };
     $("#folderOk").onclick = () => { finish($("#folderInput").value); dlg.close(); };
     dlg.addEventListener("close", () => finish(null), { once: true });
-    dlg.showModal(); go(cur);
+    showModalInView(dlg); go(cur);
   });
 }
 
@@ -760,7 +796,7 @@ async function openHelp(anchor) {
     $("#helpToc").querySelectorAll("a").forEach((a) => a.onclick = (e) => { e.preventDefault(); scrollHelp(a.dataset.a); });
     helpLoaded = true;
   }
-  if (!$("#dlgHelp").open) $("#dlgHelp").showModal();
+  if (!$("#dlgHelp").open) showModalInView($("#dlgHelp"));
   scrollHelp(anchor || "debut");
 }
 function scrollHelp(id) { const el = $("#helpBody").querySelector("#" + CSS.escape(id)); if (el) $("#helpBody").scrollTo({ top: el.offsetTop - 8 }); }
@@ -807,6 +843,13 @@ document.addEventListener("click", (e) => {
 });
 // Panneau dans les réglages de l'appli : le parent donne la hauteur du cadre (pas de défilement dans le cadre).
 if (ONLY_SETTINGS) {
+  // Un seul bouton Enregistrer pour toute la page : l'appli enregistre ses réglages, puis demande à ce cadre d'enregistrer les siens.
+  window.addEventListener("message", async (e) => {
+    if (e.origin !== location.origin || !e.data || !e.data.kesalParent || !e.data.save) return;
+    const r = await save(true);
+    toParent({ saveDone: true, ok: r !== false, error: r === false ? (S.lastError || "") : "" });
+  });
+  toParent({ ready: true });
   let last = 0;
   const report = () => { const h = document.documentElement.scrollHeight; if (Math.abs(h - last) > 2) { last = h; toParent({ height: h }); } };
   new ResizeObserver(report).observe(document.body);

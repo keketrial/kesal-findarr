@@ -51,13 +51,14 @@ fn last_component(p: &str) -> String {
 /// Rafraîchit ce qui doit l'être pour la catégorie. Renvoie des phrases pour le journal.
 pub async fn refresh(cfg: &Config, sec: &Secrets, cat: Category, dest_root: &Path) -> Vec<(bool, String)> {
     let mut out = Vec::new();
-    if !cfg.integrations.plex_url.is_empty() && !sec.plex.is_empty() {
+    let ms = cfg.integrations.media_server.as_str();
+    if ms != "jellyfin" && !cfg.integrations.plex_url.is_empty() && !sec.plex.is_empty() {
         match plex_refresh(cfg, sec, cat, dest_root).await {
             Ok(m) => out.push((true, m)),
             Err(e) => out.push((false, format!("Plex : {e}"))),
         }
     }
-    if !cfg.integrations.jellyfin_url.is_empty() && !sec.jellyfin.is_empty() {
+    if ms != "plex" && !cfg.integrations.jellyfin_url.is_empty() && !sec.jellyfin.is_empty() {
         let url = format!("{}/Library/Refresh", base(&cfg.integrations.jellyfin_url));
         match client().post(&url).header("Authorization", jellyfin_auth(&sec.jellyfin)).send().await {
             Ok(r) if r.status().is_success() => out.push((true, "Jellyfin : rafraîchissement demandé".into())),

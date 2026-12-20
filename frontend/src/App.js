@@ -26,17 +26,41 @@ function Field({ label, value, onChange, type = 'text', placeholder }) {
 
 // Un bloc de réglages avec le résultat du dernier test de connexion.
 // Les réglages propres au rangement (dossiers, noms, mode) : la page du Rangement, sans son en-tête, dans un cadre qui prend sa hauteur.
-function RangementSettings() {
+function RangementSettings({ saveRef }) {
   const [h, setH] = useState(640);
+  const ref = useRef(null);
+  // Enregistrement piloté par la page : le bouton Enregistrer de la page demande au cadre d'enregistrer ses réglages et attend sa réponse.
+  const pending = useRef(null);
+  useEffect(() => {
+    saveRef.current = () => new Promise(resolve => {
+      const f = ref.current;
+      if (!f || !f.contentWindow) return resolve({ ok: true });
+      const timer = setTimeout(() => { pending.current = null; resolve({ ok: false, error: t('pas de réponse') }); }, 15000);
+      pending.current = r => { clearTimeout(timer); pending.current = null; resolve(r); };
+      f.contentWindow.postMessage({ kesalParent: true, save: true }, window.location.origin);
+    });
+    return () => { saveRef.current = null; };
+  }, [saveRef]);
+  // Le cadre est aussi haut que son contenu : on lui dit quelle partie est visible, pour que ses fenêtres s'y placent.
+  const sendView = useCallback(() => {
+    const f = ref.current;
+    if (!f || !f.contentWindow) return;
+    const r = f.getBoundingClientRect();
+    f.contentWindow.postMessage({ kesalParent: true, view: { top: Math.max(0, -r.top), height: window.innerHeight } }, window.location.origin);
+  }, []);
   useEffect(() => {
     const on = e => {
       if (e.origin !== window.location.origin || !e.data || !e.data.kesalRangement) return;
-      if (e.data.height) setH(Math.min(6000, Math.max(300, Math.ceil(e.data.height) + 6)));
+      if (e.data.height) { setH(Math.min(6000, Math.max(300, Math.ceil(e.data.height) + 6))); sendView(); }
+      if (e.data.ready) sendView();
+      if (e.data.saveDone && pending.current) pending.current({ ok: !!e.data.ok, error: e.data.error || '' });
     };
     window.addEventListener('message', on);
-    return () => window.removeEventListener('message', on);
-  }, []);
-  return <iframe className="rgsettings" title={t('🗂️ Rangement')} src="/rangement/?embed=1&reglages=1" style={{ height: h }} />;
+    window.addEventListener('scroll', sendView, true);
+    window.addEventListener('resize', sendView);
+    return () => { window.removeEventListener('message', on); window.removeEventListener('scroll', sendView, true); window.removeEventListener('resize', sendView); };
+  }, [sendView]);
+  return <iframe ref={ref} className="rgsettings" title={t('🗂️ Rangement')} src="/rangement/?embed=1&reglages=1" style={{ height: h }} onLoad={sendView} />;
 }
 
 function Group({ title, hint, h, children }) {
@@ -370,11 +394,13 @@ function App() {
   useEffect(() => { const id = setInterval(loadAlerts, 10 * 60 * 1000); return () => clearInterval(id); }, [loadAlerts]);
   const dismissAlert = key => { setAlerts(a => a.filter(x => x.key !== key)); axios.post('/api/alerts/dismiss', { key }).catch(() => {}); };
   const dismissAllAlerts = () => { setAlerts([]); axios.post('/api/alerts/dismiss', { all: true }).catch(() => {}); };
+  const rgSave = useRef(null); // enregistre le bloc « Rangement » (cadre) : même bouton Enregistrer que le reste de la page
   const openTab = v => { if (v !== live.current.view) go(v); };
   // Depuis l'onglet Rangement, « Réglages » ouvre les réglages de l'appli (un seul endroit pour tout régler).
   useEffect(() => {
     const on = e => {
-      if (e.origin !== window.location.origin || !e.data || !e.data.kesalRangement || e.data.goto !== 'settings') return;
+      if (e.origin !== window.location.origin || !e.data || !e.data.kesalRangement) return;
+      if (e.data.goto !== 'settings') return;
       if (live.current.view !== 'settings') go('settings');
       setTimeout(() => document.getElementById('rg-settings')?.scrollIntoView({ behavior: 'smooth' }), 400);
     };
@@ -446,7 +472,7 @@ function App() {
 
   const saveConfig = async () => {
     try {
-      await axios.post('/api/config', {
+      const saved = await axios.post('/api/config', {
         tmdb: { key: form.tmdbKey, language: form.tmdbLanguage, region: form.tmdbRegion },
         indexer: { name: form.indexerName, url: form.indexerUrl, key: form.indexerKey },
         downloader: form.downloader, downloadFolder: form.dlFolder.trim(), downloadPaths: form.dlPaths.trim(),
@@ -460,12 +486,17 @@ function App() {
         processingTimeSeconds: form.processingTime === '' ? '' : parseFloat(form.processingTime)
       });
       setForm(f => ({ ...f, tmdbKey: '', indexerKey: '', qbitPass: '', plexToken: '', jellyfinKey: '' }));
+      // Les réglages de l'appli d'abord (le Rangement en reprend les connexions, la langue et le dossier de téléchargement), puis ceux du Rangement.
+      const rg = rgSave.current ? await rgSave.current() : { ok: true };
+      if (!rg.ok) { await loadConfig(); setSmsg({ type: 'err', text: t('Réglages de l\'appli enregistrés, mais pas ceux du Rangement : {msg}', { msg: rg.error }) }); return; }
       await loadConfig();
       loadMedia();
       // On vérifie tout de suite que ça marche : le panneau reste ouvert tant qu'une connexion pose problème.
       const h = await loadHealth(true);
       const broken = h && ['tmdb', 'indexer', 'qbit', 'media'].some(k => h[k].ok === false);
-      if (broken) setSmsg({ type: 'warn', text: t('Configuration enregistrée, mais une connexion pose problème : voir ci-dessous.') });
+      const cleared = (saved.data && saved.data.cleared) || [];
+      if (cleared.length) setSmsg({ type: 'warn', text: t('Adresse modifiée : saisissez à nouveau la clé ou le mot de passe de {list} (l\'ancien n\'est jamais envoyé à une autre adresse).', { list: cleared.map(k => ({ qbittorrent: t('client de téléchargement'), plex: 'Plex', jellyfin: 'Jellyfin', indexer: t('indexeur') }[k] || k)).join(', ') }) });
+      else if (broken) setSmsg({ type: 'warn', text: t('Configuration enregistrée, mais une connexion pose problème : voir ci-dessous.') });
       else { setSmsg(null); setNotice({ type: 'ok', text: t('Configuration enregistrée.') }); leaveSettings(); }
     } catch (e) {
       setSmsg({ type: 'err', text: t('Erreur : {msg}', { msg: e.response?.data?.error || e.message }) });
@@ -893,7 +924,7 @@ function App() {
               <div>
                 <label htmlFor="dl-paths">{t('Correspondance des dossiers (facultatif)')}</label>
                 <textarea id="dl-paths" rows="2" spellCheck="false" value={form.dlPaths} onChange={e => set('dlPaths')(e.target.value)} placeholder="/downloads = /mnt/torrents" />
-                <span className="small" style={{ display: 'block' }}>{t('Seulement si {client} voit un autre chemin que cette appli (Docker, NAS…) : une ligne « chemin vu par {client} = chemin ici ». Sert au rangement, qui sait ainsi qu\'un téléchargement est fini.', { client: CLIENT_NAMES[form.downloader] })}</span>
+                <span className="small" style={{ display: 'block' }}>{t('Seulement si {client} voit un autre chemin que cette appli (Docker, NAS…) : une ligne « chemin vu par {client} = chemin ici ». Le Rangement en déduit le dossier à surveiller (ci-dessous) et sait qu\'un téléchargement est fini.', { client: CLIENT_NAMES[form.downloader] })}</span>
               </div>
             </>}
           </Group>
@@ -913,13 +944,6 @@ function App() {
               <Field label={t('Token Plex') + (status?.plexTokenSet ? t(' (déjà enregistré)') : '')} type="password" value={form.plexToken} onChange={set('plexToken')} placeholder={status?.plexTokenSet ? t('•••••• (laisser vide pour garder)') : ''} />
             </>}
           </Group>
-          {status?.rangement && (
-            <section className="group" id="rg-settings">
-              <div className="ghead"><h3>{t('🗂️ Rangement')}</h3></div>
-              <div className="small">{t('Où arrivent les téléchargements, où les ranger, comment nommer les fichiers, et le mode (Simulation, Manuel ou Auto). Ce bloc a son propre bouton Enregistrer. Les connexions (TMDB, serveur de médias, client de téléchargement) sont celles du dessus.')}</div>
-              <RangementSettings />
-            </section>
-          )}
           <Group title={t('Versions proposées')} hint={t('Détermine quelle version passe en premier (★ MEILLEURE VERSION) et laquelle est téléchargée automatiquement pour les titres suivis. Les autres restent dans la liste.')}>
             <div>
               <label htmlFor="release-lang">{t('Langue préférée des versions')}</label>
@@ -942,6 +966,13 @@ function App() {
               </select>
             </div>
           </Group>
+          {status?.rangement && (
+            <section className="group" id="rg-settings">
+              <div className="ghead"><h3>{t('🗂️ Rangement')}</h3></div>
+              <div className="small">{t('Où surveiller les téléchargements, où ranger, comment nommer les fichiers. Les connexions, la langue des titres et le dossier de téléchargement sont ceux de cette page ; le mode (Simulation, Manuel, Auto) se choisit en haut de l\'onglet Rangement. Enregistré avec le bouton Enregistrer de la page.')}</div>
+              <RangementSettings saveRef={rgSave} />
+            </section>
+          )}
           {!noAuth && status && (
             <section className="group">
               <div className="ghead">

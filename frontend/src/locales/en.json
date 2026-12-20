@@ -331,6 +331,11 @@
  "Catégorie": "Category",
  "Étiquette": "Label",
  "Correspondance des dossiers (facultatif)": "Folder mapping (optional)",
- "Seulement si {client} voit un autre chemin que cette appli (Docker, NAS…) : une ligne « chemin vu par {client} = chemin ici ». Sert au rangement, qui sait ainsi qu'un téléchargement est fini.": "Only if {client} sees a different path than this app (Docker, NAS…): one line “path seen by {client} = path here”. Used by the sorting tool, which then knows a download is finished.",
- "Où arrivent les téléchargements, où les ranger, comment nommer les fichiers, et le mode (Simulation, Manuel ou Auto). Ce bloc a son propre bouton Enregistrer. Les connexions (TMDB, serveur de médias, client de téléchargement) sont celles du dessus.": "Where downloads arrive, where to file them, how to name files, and the mode (Simulation, Manual or Auto). This block has its own Save button. The connections (TMDB, media server, download client) are the ones above."
+ "Adresse modifiée : saisissez à nouveau la clé ou le mot de passe de {list} (l'ancien n'est jamais envoyé à une autre adresse).": "Address changed: enter the key or password of {list} again (the old one is never sent to another address).",
+ "client de téléchargement": "download client",
+ "indexeur": "indexer",
+ "Où surveiller les téléchargements, où ranger, comment nommer les fichiers. Les connexions, la langue des titres et le dossier de téléchargement sont ceux de cette page ; le mode (Simulation, Manuel, Auto) se choisit en haut de l'onglet Rangement. Enregistré avec le bouton Enregistrer de la page.": "Which folders to watch, where to file, how to name files. Connections, title language and the download folder are the ones on this page; the mode (Simulation, Manual, Auto) is chosen at the top of the Library organizer tab. Saved with the page's Save button.",
+ "Réglages de l'appli enregistrés, mais pas ceux du Rangement : {msg}": "App settings saved, but not the Library organizer ones: {msg}",
+ "pas de réponse": "no answer",
+ "Seulement si {client} voit un autre chemin que cette appli (Docker, NAS…) : une ligne « chemin vu par {client} = chemin ici ». Le Rangement en déduit le dossier à surveiller (ci-dessous) et sait qu'un téléchargement est fini.": "Only if {client} sees a different path than this app (Docker, NAS…): one line “path seen by {client} = path here”. The Library organizer derives the folder to watch from it (below) and knows when a download is finished."
 }

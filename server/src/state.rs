@@ -173,7 +173,7 @@ impl AppState {
         let category = self.c("qbittorrent.category");
         DlConf {
             kind: DlKind::parse(&self.c("downloader")),
-            url: self.c("qbittorrent.url"),
+            url: self.c("qbittorrent.url").trim().trim_end_matches('/').to_string(),
             user: self.c("qbittorrent.user"),
             pass: self.c("qbittorrent.pass"),
             savepath: self.c("qbittorrent.savepath"),
@@ -231,6 +231,17 @@ impl AppState {
         self.torznab.configure(&if name.is_empty() { t("Indexeur") } else { name });
         let (tl, tr) = (self.c("tmdb.language"), self.c("tmdb.region"));
         self.tmdb.configure(if tl.is_empty() { language } else { &tl }, if tr.is_empty() { region } else { &tr });
+    }
+
+    /// Langue des titres TMDB réellement utilisée par l'appli (réglage explicite, sinon celle de l'interface). Le Rangement la reprend :
+    /// une seule langue pour toute l'appli.
+    pub fn tmdb_language(&self) -> String {
+        let l = self.c("tmdb.language");
+        if !l.is_empty() {
+            return l;
+        }
+        let lang = i18n::get_lang();
+        TMDB_BY_LANG.iter().find(|(k, _, _)| *k == lang).copied().unwrap_or(TMDB_BY_LANG[1]).1.to_string()
     }
 
     pub fn tmdb_key(&self) -> String {
