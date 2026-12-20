@@ -108,5 +108,7 @@
  "Seuls les invités font des demandes.": "Solo los invitados hacen solicitudes.",
  "Trop de demandes en attente ({n} maximum).": "Demasiadas solicitudes pendientes (máximo {n}).",
  "Seuls les invités ont une liste.": "Solo los invitados tienen una lista.",
- "Votre liste est pleine ({n} titres maximum).": "Tu lista está llena (máximo {n} títulos)."
+ "Votre liste est pleine ({n} titres maximum).": "Tu lista está llena (máximo {n} títulos).",
+ "Ce jeton n'ouvre pas cette route.": "Este token no abre esta ruta.",
+ "MCP_TOKEN ignoré : {n} caractères minimum.": "MCP_TOKEN ignorado: mínimo {n} caracteres."
 }

@@ -29,6 +29,7 @@ const SHORT_MS: i64 = 12 * 3600 * 1000; // décochée : cookie de session (effac
 const MAX_FAILS: u32 = 5;
 const LOCK_MS: i64 = 15 * 60 * 1000;
 pub const MIN_LENGTH: usize = 8;
+pub const MCP_TOKEN_MIN: usize = 32;
 const NAME_MIN: usize = 2;
 const NAME_MAX: usize = 30;
 const MAX_GUESTS: usize = 50;
@@ -54,6 +55,25 @@ static GUEST_ALWAYS: LazyLock<Allow> = LazyLock::new(|| {
         ("GET", r"^/api/mylist$"),
         ("POST", r"^/api/mylist$"),
         ("DELETE", r"^/api/mylist/(movie|tv)/[0-9]{1,10}$"), // leur liste « à voir »
+    ])
+});
+// Ce que le jeton MCP (assistant IA) peut appeler : le propriétaire, mais ni les réglages (clés, mots de passe), ni les comptes invités,
+// ni la déconnexion. Liste blanche, comme pour les invités : une route ajoutée plus tard reste fermée tant qu'on ne l'ouvre pas ici.
+static MCP_ALLOWED: LazyLock<Allow> = LazyLock::new(|| {
+    allow(&[
+        ("GET", r"^/api/(config|health|history|alerts|qbit/status|search|series/overview|watch|requests)$"),
+        ("GET", r"^/api/tmdb/"),
+        ("GET", r"^/api/media/(info|check)$"),
+        ("POST", r"^/api/media/(presence|batch)$"),
+        ("POST", r"^/api/download$"),
+        ("POST", r"^/api/alerts/dismiss$"),
+        ("POST", r"^/api/watch$"),
+        ("DELETE", r"^/api/watch/[^/]{1,200}$"),
+        ("POST", r"^/api/watch/(prefs|enabled|run)$"),
+        ("POST", r"^/api/requests/[^/]{1,64}$"),
+        ("DELETE", r"^/api/requests/[^/]{1,64}$"),
+        ("GET", r"^/api/rangement/"),
+        ("POST", r"^/api/rangement/"),
     ])
 });
 static GUEST_DOWNLOAD: LazyLock<Allow> = LazyLock::new(|| allow(&[("GET", r"^/api/search$"), ("POST", r"^/api/download$"), ("GET", r"^/api/qbit/status$")]));
@@ -160,6 +180,8 @@ pub struct Auth {
     file: PathBuf,
     env_password: Option<String>,
     pub disabled: bool,
+    /// Jeton d'accès de l'assistant IA (variable MCP_TOKEN), 32 caractères au moins. Sans lui, le MCP est fermé.
+    mcp_token: Option<String>,
     state: Mutex<State>,
     pub setup_code: String,
     fails: Mutex<HashMap<String, (u32, i64)>>, // adresse → (essais, bloquée jusqu'à)
@@ -208,7 +230,25 @@ impl Auth {
                 let _ = write_json(&file, &serde_json::to_value(&state).unwrap(), true); // lecture seule : tant pis
             }
         }
-        Auth { file, env_password: env_password.filter(|p| !p.is_empty()), disabled, state: Mutex::new(state), setup_code: rand_hex(4).to_uppercase(), fails: Mutex::new(HashMap::new()) }
+        let mcp_token = std::env::var("MCP_TOKEN").ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+        let mcp_token = match mcp_token {
+            Some(t) if t.chars().count() < MCP_TOKEN_MIN => {
+                eprintln!("{}", tf("MCP_TOKEN ignoré : {n} caractères minimum.", &[("n", &MCP_TOKEN_MIN)]));
+                None
+            }
+            t => t,
+        };
+        Auth { file, env_password: env_password.filter(|p| !p.is_empty()), disabled, mcp_token, state: Mutex::new(state), setup_code: rand_hex(4).to_uppercase(), fails: Mutex::new(HashMap::new()) }
+    }
+
+    /// Active (ou coupe) le jeton MCP : pour les tests ; en service, il vient de MCP_TOKEN.
+    pub fn with_mcp_token(mut self, token: Option<&str>) -> Self {
+        self.mcp_token = token.filter(|t| t.chars().count() >= MCP_TOKEN_MIN).map(String::from);
+        self
+    }
+
+    pub fn mcp_enabled(&self) -> bool {
+        self.mcp_token.is_some()
     }
 
     pub fn is_set_up(&self) -> bool {
@@ -328,12 +368,18 @@ impl Auth {
     }
 
     /// Bloque tout /api sauf l'identification elle-même ; un invité n'accède qu'à la liste blanche ci-dessus.
-    pub fn guard(&self, method: &str, path: &str, cookie_header: &str) -> Verdict {
+    /// `authorization` : en-tête Authorization de la requête (« Bearer <jeton> » pour l'assistant IA).
+    pub fn guard(&self, method: &str, path: &str, cookie_header: &str, authorization: &str) -> Verdict {
         if self.disabled {
             return Verdict::Pass(Some(Who { admin: true, guest: None }));
         }
         if OPEN.contains(&path) || !path.starts_with("/api/") {
             return Verdict::Pass(None);
+        }
+        if let (Some(tok), Some(sent)) = (&self.mcp_token, authorization.strip_prefix("Bearer ")) {
+            if same(sent.trim(), tok) {
+                return if allowed(&MCP_ALLOWED, method, path) { Verdict::Pass(Some(Who { admin: true, guest: None })) } else { Verdict::Deny(Self::denied(t("Ce jeton n'ouvre pas cette route."))) };
+            }
         }
         let Some(w) = self.who(cookie_header) else {
             return Verdict::Deny(Reply { status: 401, body: json!({ "error": t("Connexion requise"), "setup": !self.is_set_up() }), cookie: None });

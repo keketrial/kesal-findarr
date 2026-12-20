@@ -22,6 +22,10 @@ async fn rangement_proprietaire_seulement_et_essai_a_blanc() {
     assert_eq!(st.status, 200);
     let run = s.post_as("/api/rangement/run", json!({}), &owner).await;
     assert_eq!(run.status, 403, "rien ne s'écrit en essai à blanc");
+    // Supprimer (retirer du dossier d'arrivée) : fermé aux invités et refusé en simulation.
+    assert_eq!(s.call("POST", "/api/rangement/delete", Some(json!({ "noms": ["x"] })), &guest).await.status, 403);
+    let del = s.post_as("/api/rangement/delete", json!({ "noms": ["x"] }), &owner).await;
+    assert_eq!(del.status, 403, "rien ne se supprime en simulation");
 
     // Connexions reprises de findarr, sans rien exposer : le jeton n'est jamais renvoyé.
     let set = s.get_as("/api/rangement/settings", &owner).await;

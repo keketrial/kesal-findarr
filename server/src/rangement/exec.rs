@@ -650,6 +650,29 @@ fn restore(list: &[Remplace]) -> Result<(), ExecError> {
     Ok(())
 }
 
+/// « Supprimer » un élément du dossier d'arrivée : il part dans la corbeille de CE dossier (simple renommage, donc instantané et
+/// sans copie), où il reste `CORBEILLE_JOURS` jours avant d'être effacé pour de bon. Refuse tout ce qui n'est pas dans le dossier
+/// d'arrivée (ni le dossier lui-même, ni sa corbeille), même si le nom contient `..` ou passe par un lien.
+pub fn corbeille_arrivee(entree: &Path, source: &Path, id: &str) -> Result<PathBuf, ExecError> {
+    let racine = fs::canonicalize(entree).map_err(|e| io_err("lecture du dossier d'arrivée", e))?;
+    let src = match fs::canonicalize(source) {
+        Ok(p) => p,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(ExecError::SourceAbsente(source.to_path_buf())),
+        Err(e) => return Err(io_err("lecture de l'élément", e)),
+    };
+    if src == racine || !src.starts_with(&racine) || src.starts_with(racine.join(CORBEILLE)) {
+        return Err(ExecError::Fatal(format!("{} n'est pas dans le dossier d'arrivée", source.display())));
+    }
+    // Un lien symbolique est retiré lui-même, jamais ce vers quoi il pointe.
+    let src = if fs::symlink_metadata(source).map_or(false, |m| m.file_type().is_symlink()) { racine.join(source.strip_prefix(entree).unwrap_or(source)) } else { src };
+    let nom = src.file_name().ok_or_else(|| ExecError::Fatal("élément sans nom".into()))?;
+    let dossier = racine.join(CORBEILLE).join(id);
+    fs::create_dir_all(&dossier).map_err(|e| io_err("création de la corbeille", e))?;
+    let to = dossier.join(nom);
+    fs::rename(&src, &to).map_err(|e| io_err(&format!("mise à la corbeille de {}", src.display()), e))?;
+    Ok(to)
+}
+
 /// Vide ce qui est dans la corbeille depuis plus de `max_age_secs` (la date est dans le nom du dossier).
 pub fn purge_trash(roots: &[PathBuf], max_age_secs: u64) -> usize {
     let mut removed = 0;
@@ -1248,4 +1271,71 @@ pub fn sweep_staging(roots: &[PathBuf], min_age_secs: u64) -> usize {
         }
     }
     removed
+}
+
+#[cfg(test)]
+mod tests_suppression {
+    use super::*;
+
+    fn arrivee() -> (tempfile::TempDir, PathBuf) {
+        let t = tempfile::tempdir().unwrap();
+        let a = t.path().join("Torrents");
+        fs::create_dir_all(&a).unwrap();
+        (t, a)
+    }
+
+    #[test]
+    fn un_fichier_et_un_dossier_vont_a_la_corbeille_du_dossier_d_arrivee() {
+        let (_t, a) = arrivee();
+        fs::write(a.join("Film.2020.mkv"), b"video").unwrap();
+        fs::create_dir_all(a.join("Serie.S01")).unwrap();
+        fs::write(a.join("Serie.S01/e01.mkv"), b"e1").unwrap();
+        let to = corbeille_arrivee(&a, &a.join("Film.2020.mkv"), "100-supp-0").unwrap();
+        assert!(!a.join("Film.2020.mkv").exists());
+        assert_eq!(fs::read(&to).unwrap(), b"video");
+        assert!(to.starts_with(fs::canonicalize(&a).unwrap().join(CORBEILLE)));
+        let to2 = corbeille_arrivee(&a, &a.join("Serie.S01"), "100-supp-1").unwrap();
+        assert!(!a.join("Serie.S01").exists());
+        assert_eq!(fs::read(to2.join("e01.mkv")).unwrap(), b"e1");
+        // ce qui reste dans la corbeille n'est plus vu comme du contenu à ranger
+        assert!(crate::rangement::library::is_junk_name(CORBEILLE));
+    }
+
+    #[test]
+    fn refuse_tout_ce_qui_n_est_pas_dans_le_dossier_d_arrivee() {
+        let (t, a) = arrivee();
+        let dehors = t.path().join("Bibliotheque");
+        fs::create_dir_all(&dehors).unwrap();
+        fs::write(dehors.join("Precieux.mkv"), b"x").unwrap();
+        // hors dossier, avec « .. », le dossier lui-même, sa corbeille
+        assert!(corbeille_arrivee(&a, &dehors.join("Precieux.mkv"), "1-supp-0").is_err());
+        assert!(corbeille_arrivee(&a, &a.join("../Bibliotheque/Precieux.mkv"), "1-supp-0").is_err());
+        assert!(corbeille_arrivee(&a, &a, "1-supp-0").is_err());
+        fs::write(a.join("a.mkv"), b"a").unwrap();
+        let to = corbeille_arrivee(&a, &a.join("a.mkv"), "2-supp-0").unwrap();
+        assert!(corbeille_arrivee(&a, &to, "3-supp-0").is_err(), "pas de corbeille de la corbeille");
+        // un lien qui sort du dossier ne permet pas d'atteindre l'extérieur
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&dehors, a.join("lien")).unwrap();
+            assert!(corbeille_arrivee(&a, &a.join("lien"), "4-supp-0").is_err());
+            assert!(corbeille_arrivee(&a, &a.join("lien/Precieux.mkv"), "4-supp-1").is_err());
+        }
+        assert!(dehors.join("Precieux.mkv").exists(), "rien d'extérieur n'a bougé");
+        // élément disparu
+        assert!(matches!(corbeille_arrivee(&a, &a.join("absent.mkv"), "5-supp-0"), Err(ExecError::SourceAbsente(_))));
+    }
+
+    #[test]
+    fn la_corbeille_du_dossier_d_arrivee_est_videe_apres_sept_jours() {
+        let (_t, a) = arrivee();
+        fs::write(a.join("vieux.mkv"), b"v").unwrap();
+        fs::write(a.join("recent.mkv"), b"r").unwrap();
+        let ancien = now() - (CORBEILLE_JOURS + 1) * 86400;
+        corbeille_arrivee(&a, &a.join("vieux.mkv"), &format!("{ancien}-supp-0")).unwrap();
+        let to = corbeille_arrivee(&a, &a.join("recent.mkv"), &format!("{}-supp-1", now())).unwrap();
+        assert_eq!(purge_trash(&[a.clone()], CORBEILLE_JOURS * 86400), 1);
+        assert!(to.exists(), "l'élément récent reste récupérable");
+        assert_eq!(fs::read_dir(a.join(CORBEILLE)).unwrap().count(), 1);
+    }
 }

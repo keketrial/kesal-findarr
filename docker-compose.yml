@@ -28,6 +28,7 @@ services:
       - PUBLIC_URL=${PUBLIC_URL:-}
       - RELEASE_LANG=${RELEASE_LANG:-}
       - RANGEMENT=${RANGEMENT:-}          # off = pas d'onglet Rangement
+      - MCP_TOKEN=${MCP_TOKEN:-}          # active le serveur MCP (assistant IA) : 32 caractères au moins, voir docs/mcp.md
     volumes:
       - ./data:/data
       # Onglet Rangement (facultatif) : donnez accès aux dossiers, à la même adresse que dans qBittorrent si possible.

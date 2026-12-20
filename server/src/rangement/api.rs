@@ -150,6 +150,7 @@ pub fn router(st: S) -> Router {
         .route("/history", get(api_history))
         .route("/ignores", get(api_ignores))
         .route("/ignore", post(api_ignore))
+        .route("/delete", post(api_delete))
         .route("/unignore", post(api_unignore))
         .route("/undo", post(api_undo))
         .route("/regroup", get(api_regroup))
@@ -1072,6 +1073,67 @@ async fn api_ignore(State(st): State<S>, Json(req): Json<IgnoreReq>) -> R<Value>
 }
 
 #[derive(Deserialize)]
+struct DeleteReq {
+    noms: Vec<String>,
+}
+
+/// « Supprimer » : ce qui ne doit pas être rangé (« À ranger » ou « À trier ») quitte la liste ET le dossier d'arrivée.
+/// Rien n'est effacé tout de suite : l'élément va dans `.kesal-corbeille` du dossier d'arrivée, vidée après 7 jours. Refusé en simulation.
+async fn api_delete(State(st): State<S>, Json(req): Json<DeleteReq>) -> R<Value> {
+    if st.cfg.read().await.essai {
+        return Err((StatusCode::FORBIDDEN, "Mode simulation actif : rien n'est supprimé. Passez en mode Manuel ou Auto (en haut) quand vous êtes prêt.".into()));
+    }
+    if req.noms.is_empty() || req.noms.len() > 200 {
+        return Err(bad("aucun élément à supprimer (200 au plus à la fois)"));
+    }
+    let entrees: Vec<PathBuf> = st.cfg.read().await.inputs.iter().map(|i| i.path.clone()).collect();
+    let cibles: Vec<(String, PathBuf, PathBuf)> = {
+        let items = st.items.read().await;
+        items
+            .iter()
+            .filter(|i| req.noms.contains(&i.nom) && matches!(i.decision, Decision::Ranger { .. } | Decision::ATrier { .. }) && entrees.contains(&i.entree))
+            .map(|i| (i.nom.clone(), i.entree.clone(), i.source.clone()))
+            .collect()
+    };
+    if cibles.is_empty() {
+        return Err(bad("rien à supprimer : seuls les éléments « À ranger » et « À trier » le peuvent (relancez une analyse si la liste a changé)"));
+    }
+    let base = now();
+    let a_faire = cibles.clone();
+    let resultats = tokio::task::spawn_blocking(move || {
+        a_faire
+            .iter()
+            .enumerate()
+            .map(|(n, (nom, entree, source))| (nom.clone(), entree.clone(), exec::corbeille_arrivee(entree, source, &format!("{base}-supp-{n}")).map_err(|e| e.to_string())))
+            .collect::<Vec<_>>()
+    })
+    .await
+    .map_err(|e| bad(e))?;
+    let mut faits = Vec::new();
+    let mut echecs = Vec::new();
+    for (nom, entree, r) in resultats {
+        match r {
+            Ok(_) => faits.push((nom, entree)),
+            Err(e) => echecs.push(json!({"nom": nom, "erreur": e})),
+        }
+    }
+    if !faits.is_empty() {
+        let mut items = st.items.write().await;
+        items.retain(|i| !faits.iter().any(|(n, e)| *n == i.nom && *e == i.entree));
+    }
+    for (nom, _) in &faits {
+        st.log("info", format!("« {nom} » supprimé du dossier d'arrivée (corbeille {} jours)", exec::CORBEILLE_JOURS));
+    }
+    for e in &echecs {
+        st.log("erreur", format!("Suppression de « {} » impossible : {}", e["nom"].as_str().unwrap_or("?"), e["erreur"].as_str().unwrap_or("?")));
+    }
+    if faits.is_empty() {
+        return Err(bad(format!("suppression impossible : {}", echecs.first().and_then(|e| e["erreur"].as_str()).unwrap_or("erreur inconnue"))));
+    }
+    Ok(Json(json!({"ok": true, "n": faits.len(), "echecs": echecs, "corbeille_jours": exec::CORBEILLE_JOURS})))
+}
+
+#[derive(Deserialize)]
 struct UnignoreReq {
     nom: String,
     entree: PathBuf,
@@ -1236,14 +1298,15 @@ async fn run_scan_guarded(st: S) {
 /// Retire de temps en temps les dossiers provisoires abandonnés (arrêt brutal pendant une copie).
 async fn sweep_loop(st: S) {
     loop {
-        let (roots, essai) = {
+        let (roots, entrees, essai) = {
             let c = st.cfg.read().await;
             let mut r: Vec<PathBuf> = c.destinations.values().cloned().collect();
             r.extend(c.film_libraries.iter().cloned());
-            (r, c.essai)
+            (r, c.inputs.iter().map(|i| i.path.clone()).collect::<Vec<_>>(), c.essai)
         };
         if !essai {
-            let trash_roots = roots.clone();
+            let mut trash_roots = roots.clone();
+            trash_roots.extend(entrees);
             if let Ok(n) = tokio::task::spawn_blocking(move || exec::purge_trash(&trash_roots, exec::CORBEILLE_JOURS * 86400)).await {
                 if n > 0 {
                     st.log("info", format!("Corbeille : {n} ancienne(s) version(s) supprimée(s) après {} jours", exec::CORBEILLE_JOURS));

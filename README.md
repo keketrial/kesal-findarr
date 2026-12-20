@@ -86,7 +86,16 @@ L'onglet **🗂️ Rangement** (propriétaire seulement) range ce que qBittorren
 
 - **Rien n'est écrit au départ** : il démarre en *simulation* (il propose, il ne touche à rien). Passez en *Manuel* (vous validez chaque élément) ou *Auto* quand le résultat vous convient.
 - Il reprend tout seul vos connexions TMDB, Plex/Jellyfin et qBittorrent. Il faut seulement lui donner accès aux dossiers : décommentez les volumes dans `docker-compose.yml` (dossier de téléchargement, dossiers de la bibliothèque), puis réglez-les dans 🗂️ Rangement → Réglages. Les chemins sont ceux **vus depuis le conteneur**.
+- **Supprimer** (sur « À ranger » et « À trier ») : l'élément quitte la liste et le dossier d'arrivée, mais il va d'abord dans une corbeille (`.kesal-corbeille`, dans ce dossier) et n'est effacé qu'après 7 jours. Il faut pour cela monter le dossier de téléchargement **en écriture** ; la bibliothèque n'est jamais touchée.
 - Réglages gardés dans `data/rangement/`. `RANGEMENT=off` désactive l'onglet.
+
+### Assistant IA (MCP, facultatif)
+
+`kesal-findarr mcp` est un serveur [MCP](https://modelcontextprotocol.io) : Claude Code, Claude Desktop ou tout client MCP peut, **à votre demande**, chercher un titre, voir s'il est déjà sur Plex ou Jellyfin, choisir une version et l'envoyer à qBittorrent, gérer le suivi automatique, les alertes et les demandes des invités, et piloter le Rangement. Fermé par défaut : il s'active avec la variable `MCP_TOKEN` (32 caractères au moins, par exemple `openssl rand -hex 24`). Le jeton agit comme le propriétaire mais seulement sur une liste de routes : il n'ouvre ni les réglages (clés, adresses), ni les comptes invités, ni le mot de passe. Le rangement reste en simulation tant que vous n'avez pas explicitement dit le contraire. Installation et liste des outils : [docs/mcp.md](docs/mcp.md) (en anglais).
+
+```sh
+claude mcp add kesal-findarr -- docker exec -i <nom-du-conteneur> kesal-findarr mcp
+```
 
 ### Invités (famille, amis)
 

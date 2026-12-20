@@ -86,7 +86,16 @@ The **🗂️ Library organizer** tab (owner only) files what qBittorrent downlo
 
 - **Nothing is written at first**: it starts in *simulation* (it proposes, it touches nothing). Switch to *Manual* (you approve each item) or *Auto* once you like the result.
 - It reuses your TMDB, Plex/Jellyfin and qBittorrent connections. You only need to give it access to the folders: uncomment the volumes in `docker-compose.yml` (download folder, library folders), then set them in 🗂️ Library organizer → Settings. Paths are the ones **seen from inside the container**.
+- **Delete** (on "To file" and "To sort"): the item leaves the list and the arrival folder, but goes to a trash (`.kesal-corbeille`, inside that folder) first and is only erased after 7 days. The download folder must be mounted **writable** for this; the library is never touched.
 - Settings are kept in `data/rangement/`. `RANGEMENT=off` disables the tab.
+
+### AI assistant (MCP, optional)
+
+`kesal-findarr mcp` is an [MCP](https://modelcontextprotocol.io) server: Claude Code, Claude Desktop or any MCP client can, **when you ask**, look a title up, check whether it is already on Plex or Jellyfin, pick a release and send it to qBittorrent, manage the automatic follow-up, the alerts and the guests' requests, and run Rangement. It is off by default: set the `MCP_TOKEN` variable (32 characters minimum, for example `openssl rand -hex 24`) to turn it on. The token acts as the owner but only on a fixed list of routes: it does not open the settings (keys, URLs), the guest accounts or the password. Rangement stays in simulation until you explicitly say otherwise. Setup and the list of tools: [docs/mcp.md](docs/mcp.md).
+
+```sh
+claude mcp add kesal-findarr -- docker exec -i <container-name> kesal-findarr mcp
+```
 
 ### Guests (family, friends)
 

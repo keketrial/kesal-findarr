@@ -86,7 +86,16 @@ La pestaña **🗂️ Organizar biblioteca** (solo el propietario) coloca lo que
 
 - **Al principio no se escribe nada**: arranca en *simulación* (propone, no toca nada). Pase a *Manual* (usted valida cada elemento) o *Auto* cuando el resultado le convenza.
 - Reutiliza sus conexiones de TMDB, Plex/Jellyfin y qBittorrent. Solo hay que darle acceso a las carpetas: descomente los volúmenes de `docker-compose.yml` (carpeta de descargas, carpetas de la biblioteca) y configúrelos en 🗂️ Organizar biblioteca → Ajustes. Las rutas son las **vistas desde el contenedor**.
+- **Eliminar** (en «Por archivar» y «Por clasificar»): el elemento sale de la lista y de la carpeta de llegada, pero antes va a una papelera (`.kesal-corbeille`, dentro de esa carpeta) y solo se borra tras 7 días. Para ello la carpeta de descargas debe montarse **con escritura**; la biblioteca nunca se toca.
 - Los ajustes se guardan en `data/rangement/`. `RANGEMENT=off` desactiva la pestaña.
+
+### Asistente de IA (MCP, opcional)
+
+`kesal-findarr mcp` es un servidor [MCP](https://modelcontextprotocol.io): Claude Code, Claude Desktop o cualquier cliente MCP puede, **cuando usted lo pide**, buscar un título, ver si ya está en Plex o Jellyfin, elegir una versión y enviarla a qBittorrent, gestionar el seguimiento automático, las alertas y las solicitudes de los invitados, y manejar el Rangement. Está desactivado por defecto: se activa con la variable `MCP_TOKEN` (32 caracteres como mínimo, por ejemplo `openssl rand -hex 24`). El token actúa como el propietario, pero solo en una lista fija de rutas: no abre los ajustes (claves, direcciones), las cuentas de invitado ni la contraseña. El Rangement sigue en simulación mientras usted no diga explícitamente lo contrario. Instalación y lista de herramientas: [docs/mcp.md](docs/mcp.md) (en inglés).
+
+```sh
+claude mcp add kesal-findarr -- docker exec -i <nombre-del-contenedor> kesal-findarr mcp
+```
 
 ### Invitados (familia, amigos)
 

@@ -108,5 +108,7 @@
  "Seuls les invités font des demandes.": "Only guests make requests.",
  "Trop de demandes en attente ({n} maximum).": "Too many pending requests ({n} maximum).",
  "Seuls les invités ont une liste.": "Only guests have a list.",
- "Votre liste est pleine ({n} titres maximum).": "Your list is full ({n} titles maximum)."
+ "Votre liste est pleine ({n} titres maximum).": "Your list is full ({n} titles maximum).",
+ "Ce jeton n'ouvre pas cette route.": "This token does not open this route.",
+ "MCP_TOKEN ignoré : {n} caractères minimum.": "MCP_TOKEN ignored: {n} characters minimum."
 }

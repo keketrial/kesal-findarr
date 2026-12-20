@@ -18,6 +18,8 @@ pub struct Opts {
     pub config: Option<Value>,
     /// Monte aussi le rangement (réglages dans `<dossier>/rangement`).
     pub rangement: bool,
+    /// Jeton d'accès de l'assistant IA (MCP), 32 caractères au moins.
+    pub mcp_token: Option<String>,
 }
 
 pub struct Server {
@@ -77,7 +79,7 @@ pub async fn start(o: Opts) -> Server {
     if config.get("lang").is_none() {
         config["lang"] = json!("fr"); // les messages attendus par les tests sont en français (le programme démarre en anglais sans réglage)
     }
-    let auth = Auth::new(dir.join("auth.json"), o.env_password, o.disabled);
+    let auth = Auth::new(dir.join("auth.json"), o.env_password, o.disabled).with_mcp_token(o.mcp_token.as_deref());
     std::fs::write(dir.join("index.html"), "<html>ok</html>").ok();
     let state = AppState::new(config, dir.join("config.json"), &dir, auth, o.trust.unwrap_or(Trust::None), Some(dir.clone()));
     if o.rangement {

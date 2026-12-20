@@ -284,11 +284,13 @@ function itemCard(it, opts = {}) {
   }
   const real = S.status && !S.status.essai;
   const canRun = d.decision === "ranger";
+  const canDelete = d.decision === "ranger" || d.decision === "a_trier";
   const dest = canRun && r && (S.dests || []).length > 1 ? `<label class="dest-pick">Ranger dans :
       <select data-dest="${esc(it.nom)}" data-id="${r.tmdb_id}" data-media="${r.media}" data-cur="${r.categorie}">${S.dests.map((c) => `<option value="${c}" ${c === r.categorie ? "selected" : ""}>${catName(c)}</option>`).join("")}</select></label>` : "";
   const actions = opts.noActions || d.decision === "fait" ? "" : `<div class="actions">
       <button class="btn small" data-fix="${esc(it.nom)}">Corriger la fiche…</button>${dest}
       ${d.decision === "doublon" ? `<button class="btn small" data-ignore="${esc(it.nom)}" title="Ne plus proposer cet élément (il reste où il est, rien n'est déplacé ni supprimé). Utile pour ce qu'on remet dans le dossier d'arrivée seulement pour le partager.">Ignorer</button>` : ""}
+      ${canDelete ? deleteBtn(it.nom, real) : ""}
       ${canRun ? (real ? `<button class="btn small primary" data-run="${esc(it.nom)}">Valider et ranger</button>` : `<button class="btn small" data-test="${esc(it.nom)}" title="Copie ce seul élément pour voir le résultat. L'original reste, annulable depuis l'Historique.">Essayer sur cet élément</button>`) : ""}</div>`;
   return `<div class="item">${poster(r && r.affiche)}<div class="body">
     <div class="orig mono">${esc(it.nom)}</div><div class="title">${title}</div>
@@ -352,7 +354,7 @@ async function vPlan(v) {
     ${S.items.length === 0 ? `<div class="empty"><b>Rien à afficher</b>Lancez une analyse avec le bouton en haut à droite.</div>` :
       list.length === 0 ? `<div class="empty"><b>Aucun élément dans cette catégorie</b></div>` : list.map((i) => itemCard(i)).join("")}`;
   v.querySelectorAll("[data-f]").forEach((b) => b.addEventListener("click", () => { S.filter = b.dataset.f; vPlan(v); }));
-  bindFix(v); bindRun(v); bindTest(v); bindDest(v); bindReplace(v); bindIgnore(v);
+  bindFix(v); bindRun(v); bindTest(v); bindDest(v); bindReplace(v); bindIgnore(v); bindDelete(v);
   const ia = $("#ignAll");
   if (ia) ia.onclick = async () => {
     if (!confirm(`Ne plus proposer ces ${list.length} doublon(s) ?\n\nRien n'est déplacé, copié ni supprimé : ils disparaissent simplement de la liste, et vous pouvez les remettre depuis « Mis de côté ».`)) return;
@@ -365,6 +367,25 @@ async function vPlan(v) {
     ra.disabled = true;
     try { await api("/api/rangement/run", { method: "POST", body: {} }); toast("Rangement lancé…"); setTimeout(async () => { await loadPlan(); invalidate("accueil", "plan", "trier", "historique"); await refreshStatus(); render(); }, 3000); } catch (e) { toast(e.message); ra.disabled = false; }
   };
+}
+
+// « Supprimer » : l'élément quitte la liste ET le dossier d'arrivée. Il va dans une corbeille gardée 7 jours (rien n'est effacé tout de suite).
+function deleteBtn(nom, real) {
+  return real
+    ? `<button class="btn small danger" data-delete="${esc(nom)}" title="Retire cet élément du dossier d'arrivée (gardé 7 jours dans une corbeille). Rien n'est touché dans la bibliothèque.">Supprimer</button>`
+    : `<button class="btn small danger" disabled title="Disponible en mode Manuel ou Auto : en simulation, rien n'est supprimé.">Supprimer</button>`;
+}
+function bindDelete(root) {
+  root.querySelectorAll("[data-delete]").forEach((b) => b.addEventListener("click", async () => {
+    const nom = b.dataset.delete;
+    if (!confirm(`Supprimer cet élément du dossier d'arrivée ?\n\n${nom}\n\nIl quitte la liste et le dossier d'arrivée : il est déplacé dans une corbeille (.kesal-corbeille) et définitivement effacé après 7 jours. Rien n'est touché dans la bibliothèque.\n\nSi le téléchargement est encore dans qBittorrent, il n'y retrouvera plus ses fichiers : retirez-le aussi de qBittorrent.`)) return;
+    b.disabled = true;
+    try {
+      const r = await api("/api/rangement/delete", { method: "POST", body: { noms: [nom] } });
+      toast(`Supprimé : gardé ${r.corbeille_jours} jours dans la corbeille du dossier d'arrivée`);
+      await loadPlan(); invalidate("accueil", "plan", "trier"); await refreshStatus(); render();
+    } catch (e) { toast(e.message); b.disabled = false; }
+  }));
 }
 
 // « Ignorer » : l'élément n'est plus proposé (il reste où il est).
@@ -395,8 +416,8 @@ async function vSort(v) {
     ${list.length === 0 ? `<div class="empty"><b>Rien à trier 🎉</b>Tous les éléments reconnus sont sûrs.</div>` : ""}
     ${list.map((it) => `<div class="card"><div class="orig mono">${esc(it.nom)}</div><p style="margin:6px 0"><span class="tag warn">${esc(it.decision.raison)}</span></p>
       <div class="cands" style="padding:0">${it.candidats.slice(0, 4).map((c) => candCard(c, it.nom)).join("") || `<span class="muted">Aucune fiche proposée.</span>`}</div>
-      <div class="actions"><button class="btn small" data-fix="${esc(it.nom)}">Chercher autre chose…</button></div></div>`).join("")}`;
-  bindFix(v); bindPick(v);
+      <div class="actions"><button class="btn small" data-fix="${esc(it.nom)}">Chercher autre chose…</button>${deleteBtn(it.nom, S.status && !S.status.essai)}</div></div>`).join("")}`;
+  bindFix(v); bindPick(v); bindDelete(v);
 }
 function candCard(c, nom) {
   const cat = c.genres.includes(10764) || c.genres.includes(10767) ? "telerealite" : c.genres.includes(99) ? "documentaire" : c.genres.includes(16) ? "dessin_anime" : c.media === "tv" ? "serie" : "film";

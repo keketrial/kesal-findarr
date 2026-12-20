@@ -4,6 +4,14 @@ use std::net::SocketAddr;
 #[tokio::main]
 async fn main() {
     dotenvy::dotenv().ok();
+    // `kesal-findarr mcp` : serveur MCP (stdio) pour un assistant IA ; il relaie vers l'application déjà lancée.
+    if std::env::args().nth(1).as_deref() == Some("mcp") {
+        if let Err(e) = kesal_findarr::mcp::run().await {
+            eprintln!("[mcp] {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let state = kesal_findarr::from_env();
     state.watcher().start();
     kesal_findarr::rangement::init(&state).await;

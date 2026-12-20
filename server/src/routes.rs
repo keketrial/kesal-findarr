@@ -113,8 +113,9 @@ pub async fn gate(State(st): S, ConnectInfo(peer): ConnectInfo<SocketAddr>, mut 
     let method = req.method().as_str().to_string();
     let path = req.uri().path().to_string();
     let cookie = req.headers().get(header::COOKIE).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let authorization = req.headers().get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     let ctx = crate::net::context(&st.trust, req.headers(), &peer);
-    let mut resp = match st.auth.guard(&method, &path, &cookie) {
+    let mut resp = match st.auth.guard(&method, &path, &cookie, &authorization) {
         Verdict::Deny(r) => reply(r),
         Verdict::Pass(who) => {
             req.extensions_mut().insert(who);
