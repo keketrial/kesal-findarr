@@ -50,6 +50,9 @@ async fn rangement_proprietaire_seulement_et_essai_a_blanc() {
 
     // Le drapeau de l'interface principale.
     assert_eq!(s.get_as("/api/config", &owner).await.json["rangement"], true);
+    // La version du serveur s'affiche en bas de l'interface : propriétaire comme invité.
+    assert_eq!(s.get_as("/api/config", &owner).await.json["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(s.get_as("/api/config", &guest).await.json["version"], env!("CARGO_PKG_VERSION"));
 }
 
 // Sans rangement monté (RANGEMENT=off), l'onglet n'apparaît pas et les routes n'existent pas.

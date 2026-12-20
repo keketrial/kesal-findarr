@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.2.1
+
+- **La version du serveur s'affiche en bas de l'interface** (« kesal-findarr v2.2.1 », avec un lien vers les notes de version), pour le propriétaire comme pour les invités. Elle vient du serveur (`version` dans `/api/config`) : c'est bien celle du programme qui tourne, pas celle de la page restée en cache.
+
 ## 2.2.0
 
 - **Serveur MCP pour assistant IA** (`kesal-findarr mcp`, même programme que l'appli) : Claude Code, Claude Desktop ou tout client MCP peut chercher un titre, voir s'il est déjà sur Plex/Jellyfin, choisir une version et l'envoyer à qBittorrent, gérer le suivi automatique, les alertes et les demandes des invités, et piloter l'onglet Rangement (analyse, plan, choix TMDB, copie, annulation). 33 outils (`findarr_*` et `rangement_*`), le guide de rangement en ressource, et un assistant de première configuration. Reprend le serveur MCP de l'ancien kesal-rangeur, adapté au rangement intégré. Voir [docs/mcp.md](docs/mcp.md).

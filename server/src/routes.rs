@@ -317,7 +317,7 @@ async fn get_config(State(st): S, Extension(me): Me) -> Response {
     // Un invité ne reçoit que de quoi afficher l'interface : ni adresses, ni indicateurs de clés.
     if let Some(g) = me.as_ref().and_then(|w| w.guest.as_ref()) {
         let can = g.download;
-        return json_res(json!({ "guest": true, "canDownload": can, "server": st.active_server(), "mediaServer": st.c("mediaServer"), "lang": i18n::get_lang(), "indexerName": if can { st.c("indexer.name") } else { String::new() } }));
+        return json_res(json!({ "version": env!("CARGO_PKG_VERSION"), "guest": true, "canDownload": can, "server": st.active_server(), "mediaServer": st.c("mediaServer"), "lang": i18n::get_lang(), "indexerName": if can { st.c("indexer.name") } else { String::new() } }));
     }
     let set = |p: &str| !st.c(p).is_empty();
     let category = { let c = st.c("qbittorrent.category"); if c.is_empty() { "arr".to_string() } else { c } };
@@ -327,6 +327,7 @@ async fn get_config(State(st): S, Extension(me): Me) -> Response {
         (cfg.get("downloadSpeedMbps").cloned().unwrap_or(Value::Null), cfg.get("processingTimeSeconds").cloned().unwrap_or(Value::Null))
     };
     json_res(json!({
+        "version": env!("CARGO_PKG_VERSION"),
         "publicUrl": st.c("publicUrl"),
         "indexerName": st.c("indexer.name"), "indexerUrl": st.c("indexer.url"), "indexerKeySet": set("indexer.key"),
         "tmdbLanguage": st.c("tmdb.language"), "tmdbRegion": st.c("tmdb.region"),

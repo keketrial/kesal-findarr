@@ -1225,6 +1225,11 @@ function App() {
       <footer className="small tmdbnote">
         {t('Ce produit utilise l\'API TMDB mais n\'est ni approuvé ni certifié par TMDB.')}{' '}
         <a href="https://www.themoviedb.org" target="_blank" rel="noreferrer">themoviedb.org</a>
+        {status?.version && (
+          <div className="appversion">
+            kesal-findarr <a href={`https://github.com/keketrial/kesal-findarr/releases/tag/v${status.version}`} target="_blank" rel="noreferrer">v{status.version}</a>
+          </div>
+        )}
       </footer>
     </div>
     </SiteContext.Provider>
