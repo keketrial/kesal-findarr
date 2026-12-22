@@ -55,6 +55,11 @@ static GUEST_ALWAYS: LazyLock<Allow> = LazyLock::new(|| {
         ("GET", r"^/api/mylist$"),
         ("POST", r"^/api/mylist$"),
         ("DELETE", r"^/api/mylist/(movie|tv)/[0-9]{1,10}$"), // leur liste « à voir »
+        ("GET", r"^/api/watchlist$"),       // LEUR watchlist Plex : la route n'emploie que leur propre jeton, jamais celui du propriétaire
+        ("POST", r"^/api/watchlist$"),
+        ("GET", r"^/api/plexlink$"),        // relier / délier leur compte Plex
+        ("POST", r"^/api/plexlink(/check)?$"),
+        ("DELETE", r"^/api/plexlink$"),
     ])
 });
 // Ce que le jeton MCP (assistant IA) peut appeler : le propriétaire, mais ni les réglages (clés, mots de passe), ni les comptes invités,

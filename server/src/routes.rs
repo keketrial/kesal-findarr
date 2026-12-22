@@ -4,6 +4,7 @@ use crate::http::{AppError, Res};
 use crate::i18n::{self, t, tf};
 use crate::matching::Query;
 use crate::mylist::{self, Saved};
+use crate::plexlink::Link;
 use crate::release::*;
 use crate::requests::{self, NewRequest};
 use crate::state::{merge_defined, AppState};
@@ -159,6 +160,8 @@ pub fn router(st: Arc<AppState>) -> Router {
         .route("/api/media/info", get(media_info))
         .route("/api/media/check", get(media_check))
         .route("/api/watchlist", get(wl_get).post(wl_set))
+        .route("/api/plexlink", get(plexlink_state).post(plexlink_start).delete(plexlink_remove))
+        .route("/api/plexlink/check", post(plexlink_check))
         // séries, recherche, téléchargement
         .route("/api/series/overview", get(series_overview))
         .route("/api/search", get(search))
@@ -250,6 +253,7 @@ async fn guests_delete(State(st): S, Path(id): Path<String>) -> Response {
     .await;
     if let Some(id) = removed {
         st.mylist.forget(&id);
+        st.plexlinks.forget(&id);
     }
     reply(r)
 }
@@ -623,29 +627,109 @@ fn wl_item(kind: &Value, tmdb_id: &Value, title: &Value, year: &Value) -> watchl
     }
 }
 
-async fn wl_get(State(st): S, q: Q) -> Response {
-    if st.active_server() != Some("plex") {
-        return json_res(json!({ "available": false }));
+/// Le jeton à employer : le sien pour un invité (None tant qu'il n'a pas relié son compte), celui des réglages pour le propriétaire.
+/// Un invité ne doit JAMAIS retomber sur le jeton du propriétaire.
+fn wl_token(st: &AppState, me: &Option<Who>) -> Option<String> {
+    match me.as_ref().and_then(|w| w.guest.as_ref()) {
+        Some(g) => st.plexlinks.get(&g.id).map(|l| l.token),
+        None => Some(st.c("plex.token")),
     }
+}
+
+/// Jeton d'invité refusé par Plex (accès retiré depuis son compte) : on délie, il pourra relier à nouveau.
+fn wl_revoked(st: &AppState, me: &Option<Who>, e: &AppError) -> bool {
+    let Some(g) = me.as_ref().and_then(|w| w.guest.as_ref()) else { return false };
+    if e.status != Some(401) {
+        return false;
+    }
+    st.plexlinks.forget(&g.id);
+    true
+}
+
+async fn wl_get(State(st): S, Extension(me): Me, q: Q) -> Response {
+    let off = || json_res(json!({ "available": false }));
+    if st.active_server() != Some("plex") {
+        return off();
+    }
+    let Some(token) = wl_token(&st, &me) else { return off() };
     let it = wl_item(&json!(q.s("type")), &json!(q.s("tmdbId")), &json!(q.s("title")), &json!(q.s("year")));
-    match watchlist::state(&st.c("plex.token"), &it).await {
+    match watchlist::state(&token, &it).await {
         Ok((found, in_list)) => json_res(json!({ "available": true, "found": found, "inList": in_list })),
+        Err(e) if wl_revoked(&st, &me, &e) => json_res(json!({ "available": false, "relink": true })),
         Err(e) => err(StatusCode::BAD_GATEWAY, e.msg),
     }
 }
 
-async fn wl_set(State(st): S, Body(b): Body) -> Response {
+async fn wl_set(State(st): S, Extension(me): Me, Body(b): Body) -> Response {
     if st.active_server() != Some("plex") {
         return err(StatusCode::BAD_REQUEST, t("La watchlist n'existe qu'avec Plex."));
     }
+    let Some(token) = wl_token(&st, &me) else { return err(StatusCode::BAD_REQUEST, t("Reliez d'abord votre compte Plex.")) };
     let it = wl_item(&b["type"], &b["tmdbId"], &b["title"], &b["year"]);
     if it.tmdb_id.is_empty() && it.title.is_none() {
         return err(StatusCode::BAD_REQUEST, t("Titre requis"));
     }
-    match watchlist::set(&st.c("plex.token"), &it, truthy(b.get("on"))).await {
+    match watchlist::set(&token, &it, truthy(b.get("on"))).await {
         Ok((found, in_list)) => json_res(json!({ "found": found, "inList": in_list })),
+        Err(e) if wl_revoked(&st, &me, &e) => err(StatusCode::BAD_REQUEST, t("Reliez d'abord votre compte Plex.")),
         Err(e) => err(StatusCode::BAD_GATEWAY, e.msg),
     }
+}
+
+// Liaison du compte Plex d'un invité (le propriétaire, lui, a son jeton dans les réglages).
+fn link_state(st: &AppState, link: Option<Link>) -> Value {
+    json!({ "available": st.active_server() == Some("plex"), "linked": link.is_some(), "name": link.map(|l| l.name).unwrap_or_default() })
+}
+
+async fn plexlink_state(State(st): S, Extension(me): Me) -> Response {
+    let Some(g) = me.as_ref().and_then(|w| w.guest.as_ref()) else { return json_res(json!({ "available": false, "linked": false, "name": "" })) };
+    json_res(link_state(&st, st.plexlinks.get(&g.id)))
+}
+
+async fn plexlink_start(State(st): S, Extension(me): Me) -> Response {
+    let Some(g) = me.as_ref().and_then(|w| w.guest.as_ref()) else { return err(StatusCode::BAD_REQUEST, t("Réservé aux invités.")) };
+    if st.active_server() != Some("plex") {
+        return err(StatusCode::BAD_REQUEST, t("La watchlist n'existe qu'avec Plex."));
+    }
+    match st.plexlinks.start(&g.id).await {
+        Ok(url) => json_res(json!({ "url": url })),
+        Err(e) => err(StatusCode::BAD_GATEWAY, tf("Erreur watchlist Plex : {msg}", &[("msg", &e.msg)])),
+    }
+}
+
+async fn plexlink_check(State(st): S, Extension(me): Me) -> Response {
+    let Some(g) = me.as_ref().and_then(|w| w.guest.as_ref()) else { return err(StatusCode::BAD_REQUEST, t("Réservé aux invités.")) };
+    match st.plexlinks.check(&g.id).await {
+        Ok(Some(link)) => {
+            copy_my_list(st.clone(), g.id.clone(), link.token.clone());
+            json_res(link_state(&st, Some(link)))
+        }
+        Ok(None) => json_res(link_state(&st, st.plexlinks.get(&g.id))),
+        Err(e) => err(StatusCode::BAD_GATEWAY, tf("Erreur watchlist Plex : {msg}", &[("msg", &e.msg)])),
+    }
+}
+
+async fn plexlink_remove(State(st): S, Extension(me): Me) -> Response {
+    let Some(g) = me.as_ref().and_then(|w| w.guest.as_ref()) else { return err(StatusCode::BAD_REQUEST, t("Réservé aux invités.")) };
+    st.plexlinks.forget(&g.id);
+    json_res(link_state(&st, None))
+}
+
+/// À la liaison, « Ma liste » est recopiée dans la watchlist Plex, en arrière-plan. Rien n'est effacé : un titre que Plex ne
+/// connaît pas reste affiché dans « Ma liste ».
+fn copy_my_list(st: Arc<AppState>, guest_id: String, token: String) {
+    tokio::spawn(async move {
+        // du plus ancien au plus récent : la watchlist garde le même ordre
+        for x in st.mylist.list(&guest_id).into_iter().rev().filter(|x| !x.copied) {
+            if st.plexlinks.get(&guest_id).map(|l| l.token) != Some(token.clone()) {
+                return; // délié entre-temps
+            }
+            let it = wl_item(&json!(x.kind), &json!(x.tmdb_id), &json!(x.title), &json!(x.year));
+            if watchlist::set(&token, &it, true).await.is_ok() {
+                st.mylist.mark_copied(&guest_id, &x.kind, &x.tmdb_id);
+            }
+        }
+    });
 }
 
 // ------------------------------------------------------------------ releases
@@ -1026,7 +1110,7 @@ async fn requests_remove(State(st): S, Path(id): Path<String>) -> Response {
     json_res(json!({ "items": st.requests.list() }))
 }
 
-// « Ma liste » : un invité garde des titres pour plus tard (le propriétaire a la watchlist Plex). Chacun ne voit que la sienne.
+// « Ma liste » : un invité sans compte Plex relié garde des titres pour plus tard. Chacun ne voit que la sienne.
 async fn mylist_list(State(st): S, Extension(me): Me) -> Response {
     json_res(json!({ "items": me.as_ref().and_then(|w| w.guest.as_ref()).map(|g| st.mylist.list(&g.id)).unwrap_or_default() }))
 }
@@ -1034,7 +1118,7 @@ async fn mylist_list(State(st): S, Extension(me): Me) -> Response {
 async fn mylist_add(State(st): S, Extension(me): Me, Body(b): Body) -> Response {
     let Some(g) = me.as_ref().and_then(|w| w.guest.as_ref()) else { return err(StatusCode::BAD_REQUEST, t("Seuls les invités ont une liste.")) };
     let Some((kind, tmdb_id, title, year, poster)) = checked(&b) else { return err(StatusCode::BAD_REQUEST, t("id, type et title requis")) };
-    match st.mylist.add(&g.id, Saved { kind, tmdb_id, title, year, poster, at: String::new() }) {
+    match st.mylist.add(&g.id, Saved { kind, tmdb_id, title, year, poster, at: String::new(), copied: false }) {
         mylist::Added::Full => err(StatusCode::TOO_MANY_REQUESTS, tf("Votre liste est pleine ({n} titres maximum).", &[("n", &mylist::MAX)])),
         mylist::Added::Duplicate => json_res(json!({ "ok": true, "duplicate": true })),
         mylist::Added::Ok => json_res(json!({ "ok": true, "duplicate": false })),

@@ -34,11 +34,11 @@ async fn droits_dun_invite_avec_et_sans_le_droit_de_telecharger() {
     let text = lite.to_string();
     assert!(!text.contains("indexeur") && !text.contains("qbit"));
 
-    // Fermé aux invités : réglages, comptes, historique, suivi, alertes, état des connexions, watchlist, langue, téléchargement.
+    // Fermé aux invités : réglages, comptes, historique, suivi, alertes, état des connexions, langue, téléchargement.
     let closed: Vec<(&str, String, Option<Value>)> = vec![
         ("POST", "/api/config".into(), Some(json!({ "tmdb": { "key": "x" } }))), ("POST", "/api/lang".into(), Some(json!({ "lang": "en" }))), ("GET", "/api/health".into(), None), ("GET", "/api/history".into(), None),
         ("GET", "/api/watch".into(), None), ("POST", "/api/watch".into(), Some(json!({}))), ("DELETE", "/api/watch/movie1".into(), None), ("POST", "/api/watch/run".into(), None), ("POST", "/api/watch/prefs".into(), Some(json!({}))), ("POST", "/api/watch/enabled".into(), Some(json!({}))),
-        ("GET", "/api/alerts".into(), None), ("POST", "/api/alerts/dismiss".into(), Some(json!({ "all": true }))), ("GET", "/api/watchlist".into(), None), ("POST", "/api/watchlist".into(), Some(json!({}))),
+        ("GET", "/api/alerts".into(), None), ("POST", "/api/alerts/dismiss".into(), Some(json!({ "all": true }))),
         ("GET", "/api/search?title=x".into(), None), ("POST", "/api/download".into(), Some(json!({ "releaseId": "1" }))), ("GET", "/api/qbit/status".into(), None),
         ("POST", "/api/password".into(), Some(json!({ "current": "a", "password": "b" }))),
         ("GET", "/api/auth/guests".into(), None), ("POST", "/api/auth/guests".into(), Some(json!({ "name": "Intrus", "password": "pirate-2026" }))), ("PATCH", format!("/api/auth/guests/{sophie}"), Some(json!({ "download": true }))), ("DELETE", format!("/api/auth/guests/{sophie}"), None),
@@ -48,6 +48,8 @@ async fn droits_dun_invite_avec_et_sans_le_droit_de_telecharger() {
         assert_eq!(r.status, 403, "{m} {p}");
     }
     assert_eq!(s.get_as("/api/search?title=x", &guest).await.json["access"], true);
+    // La watchlist est la leur : sans compte Plex relié, rien (voir tests/plexlink.rs).
+    assert_eq!(s.get_as("/api/watchlist", &guest).await.json, json!({ "available": false }));
     // Ouvert aux invités : on arrive jusqu'à la route (400 = « paramètre manquant »), pas au 403.
     assert_eq!(s.get_as("/api/tmdb/search", &guest).await.status, 400);
     assert_eq!(s.get_as("/api/media/check", &guest).await.status, 400);

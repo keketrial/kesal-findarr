@@ -7,6 +7,7 @@ use crate::i18n::{self, t};
 use crate::jellyfin::Jellyfin;
 use crate::matching::Query;
 use crate::mylist::MyList;
+use crate::plexlink::PlexLinks;
 use crate::plex::{Plex, SeasonsOnServer};
 use crate::downloader::{Conf as DlConf, Downloader, Kind as DlKind};
 use crate::qbit::Added;
@@ -35,6 +36,7 @@ pub struct AppState {
     pub history: Arc<History>,
     pub requests: Requests,
     pub mylist: MyList,
+    pub plexlinks: PlexLinks,
     pub auth: Auth,
     pub watcher: OnceLock<Arc<Watcher>>,
     pub alerts: OnceLock<Alerts>,
@@ -137,6 +139,7 @@ impl AppState {
             history: Arc::new(History::new(dir("history.json", "HISTORY_FILE"))),
             requests: Requests::new(dir("requests.json", "REQUESTS_FILE")),
             mylist: MyList::new(dir("mylist.json", "MYLIST_FILE")),
+            plexlinks: PlexLinks::new(dir("plexlinks.json", "PLEXLINKS_FILE")),
             auth,
             watcher: OnceLock::new(),
             alerts: OnceLock::new(),
@@ -147,6 +150,7 @@ impl AppState {
             static_dir,
         });
         state.mylist.prune(&state.auth.guest_ids());
+        state.plexlinks.prune(&state.auth.guest_ids());
         if let Some(l) = state.cfg("lang").filter(|l| !l.is_empty()) {
             i18n::set_lang(&l);
         }

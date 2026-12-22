@@ -36,7 +36,8 @@ async fn call(token: &str, method: reqwest::Method, url: &str, params: &[(&str, 
 
 fn explain(e: AppError) -> AppError {
     if e.is_auth() {
-        return AppError::new(t("La watchlist Plex n'est pas accessible avec ce token (il faut celui de votre compte Plex)."));
+        let msg = t("La watchlist Plex n'est pas accessible avec ce token (il faut celui de votre compte Plex).");
+        return AppError { msg, status: e.status, ..Default::default() };
     }
     AppError::new(tf("Erreur watchlist Plex : {msg}", &[("msg", &e.msg)]))
 }

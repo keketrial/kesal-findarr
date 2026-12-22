@@ -105,6 +105,10 @@ div.poster { cursor: pointer; }
 .poster button.listbtn { margin-top: 6px; width: 100%; background: transparent; border: 1px dashed var(--accent); color: var(--accent); padding: 5px 8px; font-size: 13px; }
 .poster button.listbtn.on { background: #17352a; border: 1px solid var(--ok); color: var(--ok); }
 .calcard button.followed { background: #17352a; border: 1px solid var(--ok); color: var(--ok); padding: 5px 8px; font-size: 13px; }
+.sel button.follow { background: transparent; border: 1px dashed var(--accent); color: var(--accent); }
+.sel button.followed { background: #17352a; border: 1px solid var(--ok); color: var(--ok); }
+.plexacc { margin-bottom: 14px; }
+.card.plexacc { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .watchrow { display: flex; gap: 12px; align-items: center; margin-bottom: 8px; }
 .watchrow img { width: 44px; border-radius: 4px; flex: none; }
 

@@ -1,5 +1,5 @@
-//! « Ma liste » des invités : les titres qu'ils veulent garder pour plus tard. Un invité n'a pas de compte Plex dans l'appli
-//! (la watchlist Plex est celle du propriétaire) : chacun a donc sa liste ici, qu'il est seul à voir. Conservé dans /data/mylist.json,
+//! « Ma liste » des invités : les titres qu'ils veulent garder pour plus tard, tant qu'ils n'ont pas relié leur compte Plex
+//! (voir `plexlink`) ou avec Jellyfin : chacun a sa liste ici, qu'il est seul à voir. Conservé dans /data/mylist.json,
 //! rangé par identifiant d'invité ; la liste d'un invité supprimé est effacée avec lui.
 use crate::store::*;
 use crate::util::iso_now;
@@ -24,6 +24,9 @@ pub struct Saved {
     pub poster: String,
     #[serde(default)]
     pub at: String,
+    /// Recopié dans la watchlist Plex de l'invité quand il a relié son compte : n'est plus montré tant qu'il est relié.
+    #[serde(default)]
+    pub copied: bool,
 }
 
 pub enum Added {
@@ -80,6 +83,13 @@ impl MyList {
         data.insert(guest_id.to_string(), next);
         self.save(&data);
         true
+    }
+
+    pub fn mark_copied(&self, guest_id: &str, kind: &str, tmdb_id: &str) {
+        let mut data = self.data.lock().unwrap();
+        let Some(x) = data.get_mut(guest_id).and_then(|l| l.iter_mut().find(|x| x.kind == kind && x.tmdb_id == tmdb_id)) else { return };
+        x.copied = true;
+        self.save(&data);
     }
 
     /// Invité supprimé : sa liste part avec lui.

@@ -47,7 +47,8 @@
  "Acteur": "Actor",
  "Réalisateur": "Director",
  "en français": "in French",
- "H265 ou AV1": "H265 or AV1",
+ "🔎 Seulement en H265 : j'attends l'AV1 jusqu'au {date}": "🔎 Only in H265: waiting for the AV1 until {date}",
+ "AV1 ou H265": "AV1 or H265",
  "⏳ Sort le {date} · flux {site} surveillé": "⏳ Out on {date} · {site} feed watched",
  "✅ Déjà sur {srv}": "✅ Already on {srv}",
  "🔎 Pas encore sur {site}": "🔎 Not on {site} yet",
@@ -127,5 +128,7 @@
  "Le client de téléchargement a refusé le fichier": "The download client refused the file",
  "ℹ️ {label} : déjà dans le client de téléchargement ({name})": "ℹ️ {label}: already in the download client ({name})",
  "Correspondance des dossiers invalide : {msg}": "Invalid folder mapping: {msg}",
- "🔎 Seulement en VOSTFR : j'attends la version française jusqu'au {date}": "🔎 Only in VOSTFR: waiting for the French version until {date}"
+ "🔎 Seulement en VOSTFR : j'attends la version française jusqu'au {date}": "🔎 Only in VOSTFR: waiting for the French version until {date}",
+ "Reliez d'abord votre compte Plex.": "Link your Plex account first.",
+ "Réservé aux invités.": "For guests only."
 }

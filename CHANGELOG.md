@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.3.5
+
+- **Invités avec Plex : leur propre watchlist.** « Relier mon compte Plex » (accueil ou fiche) : l'invité s'identifie sur la page de Plex, puis « Ajouter à ma watchlist Plex » écrit dans sa watchlist, jamais dans celle du propriétaire. « Ma liste » y est recopiée. L'appli garde son jeton dans `/data/plexlinks.json` jusqu'à ce qu'il le délie, que Plex le refuse ou que l'invité soit supprimé.
+- **Faire une demande plus facilement** : bouton en haut de la fiche, et « Demander » directement dans « Ma liste » pour les titres absents.
+- **Téléchargement automatique depuis la fiche** d'un titre trouvé par la recherche (propriétaire).
+- **Suivi automatique : option « Si l'AV1 tarde »** : avec « AV1 de préférence, sinon H265 » (nouveau nom de « H265 ou AV1 »), attendre l'AV1 1 à 7 jours avant de prendre le H265. Par défaut le H265 est pris tout de suite, comme avant. Réglable par l'assistant IA (`av1_after_days`).
+- Correctif : sur la fiche d'une série, la liste des saisons s'affichait deux fois chez les invités qui ne peuvent pas télécharger.
+
 ## 2.3.4
 
 - **Sorties selon votre pays** (onglets « Récentes » et « À venir » des plateformes) : les films sont cherchés et datés d'après leur sortie dans votre pays (salles ou numérique, d'après TMDB), plus d'après leur première sortie mondiale. Un film sorti aux États-Unis en mars et chez vous en mai apparaît en mai, avec la date française. Les films pour lesquels TMDB n'a aucune date dans votre pays gardent leur date mondiale ; les rediffusions télé et sorties en DVD ne comptent pas.

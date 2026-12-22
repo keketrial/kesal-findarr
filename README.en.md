@@ -101,7 +101,7 @@ claude mcp add kesal-findarr -- docker exec -i <container-name> kesal-findarr mc
 
 ### Guests (family, friends)
 
-In ⚙️ Settings → **Guests**, create **one account per person**: a username and a password. A “Username” field appears on the login page (the owner leaves it empty). A guest can search movies, shows and actors, see what is already on Plex or Jellyfin and browse the release calendar. Settings, history, followed titles, the watchlist, alerts and running downloads are closed to them **on the server** (not just hidden), and the indexer is not queried for them.
+In ⚙️ Settings → **Guests**, create **one account per person**: a username and a password. A “Username” field appears on the login page (the owner leaves it empty). A guest can search movies, shows and actors, see what is already on Plex or Jellyfin and browse the release calendar. Settings, history, followed titles, your watchlist, alerts and running downloads are closed to them **on the server** (not just hidden), and the indexer is not queried for them.
 
 By default, **a guest cannot download**. Tick “Can download” on their account to let them look for a version and send it to your download client; their sends are marked with their name in the history. The right applies immediately. Changing a guest's password or deleting the account signs that guest out, without touching the others.
 
@@ -109,7 +109,9 @@ By default, **a guest cannot download**. Tick “Can download” on their accoun
 
 **Stay signed in.** On the login screen, the **Stay signed in** box is ticked by default (30-day session on that device); unticked, the session ends when the browser is closed. **First-login help.** On their first login, a guest sees a short 5-step tutorial (reopen it with the ❓ button).
 
-**My list.** A guest has no Plex account in the app: the Plex watchlist stays the owner's. Each guest therefore gets their own “to watch” list — a **☆ My list** button on search results, on a title's page and on calendar cards. It shows on their home page with each title's status (“✅ Available on Plex” or “Not on Plex yet”), also works with Jellyfin, and nobody else sees it. 200 titles at most; deleting the guest erases their list.
+**Guests' Plex watchlist.** With Plex, a guest can tap **Link my Plex account** (home page or a title's page): they sign in on Plex's page, then **☆ Add to my Plex watchlist** writes to *their* watchlist, never the owner's. Titles from “My list” are copied there. The app keeps their Plex token in `/data/plexlinks.json` (access to their account) until they unlink, Plex rejects it, or the guest is deleted.
+
+**My list.** Until a Plex account is linked, or with Jellyfin, a guest has their own “to watch” list — a **☆ My list** button on search results, on a title's page and on calendar cards. It shows on their home page with each title's status (“✅ Available on Plex” or “Not on Plex yet”), also works with Jellyfin, and nobody else sees it. 200 titles at most; deleting the guest erases their list.
 
 **Requests.** A guest without download rights sees a **🙋 Make a request** button (with an optional note) on the page of a title that is not on Plex or Jellyfin. You receive them in the **🙋 Requests** tab (count badge, banner on the home page): one entry per title even when several guests ask for it, flagged “now on Plex” if it arrived in the meantime. “Open the page” leads to the available versions; “✓ Handled” or “✕ Decline” informs the guest, who follows the status in “My requests” on their home page. At most twenty pending requests per guest.
 ## Security

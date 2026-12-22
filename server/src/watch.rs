@@ -58,7 +58,7 @@ fn lang_pref(k: &str) -> Option<Pref> {
 fn codec_pref(k: &str) -> Option<Pref> {
     Some(match k {
         "h265" => Pref { label: "H265", test: |n| H265.is_match(n) },
-        "h265av1" => Pref { label: "H265 ou AV1", test: |n| H265_AV1.is_match(n) },
+        "h265av1" => Pref { label: "AV1 ou H265", test: |n| H265_AV1.is_match(n) },
         "av1" => Pref { label: "AV1", test: |n| AV1.is_match(n) },
         "any" => Pref { label: "", test: |_| true },
         _ => return None,
@@ -106,6 +106,8 @@ struct WState {
     prefs: (String, String), // (lang, codec)
     /// Jours à attendre la version française avant d'accepter une VOSTFR (0 = jamais : on n'en prend pas).
     vostfr_days: i64,
+    /// Jours à attendre un AV1 quand seul du H265 est sorti (0 = on prend le H265 tout de suite). Sans effet hors du choix « AV1 de préférence, sinon H265 ».
+    av1_days: i64,
     rss: i64,
 }
 
@@ -150,6 +152,7 @@ impl Watcher {
             log: raw["log"].as_array().cloned().unwrap_or_default(),
             prefs: (lang, codec),
             vostfr_days: (js_num(&raw["prefs"]["vostfrDays"]) as i64).clamp(0, 60),
+            av1_days: (js_num(&raw["prefs"]["av1Days"]) as i64).clamp(0, 30),
             rss: js_num(&raw["rss"]).max(0.0) as i64,
         };
         let pause = std::env::var("ASK_PAUSE_MS").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(2000);
@@ -158,7 +161,7 @@ impl Watcher {
 
     fn save(&self) {
         let s = self.state.lock().unwrap();
-        let v = json!({ "enabled": s.enabled, "items": s.items, "log": s.log, "prefs": { "lang": s.prefs.0, "codec": s.prefs.1, "vostfrDays": s.vostfr_days }, "rss": s.rss });
+        let v = json!({ "enabled": s.enabled, "items": s.items, "log": s.log, "prefs": { "lang": s.prefs.0, "codec": s.prefs.1, "vostfrDays": s.vostfr_days, "av1Days": s.av1_days }, "rss": s.rss });
         drop(s);
         if let Err(e) = write_json(&self.file, &v, false) {
             eprintln!("watchlist : écriture impossible {e}");
@@ -201,6 +204,24 @@ impl Watcher {
         } else {
             Fb::Wait(until)
         }
+    }
+
+    /// Choix « AV1 de préférence, sinon H265 » avec un délai : si les versions trouvées n'ont pas d'AV1, on laisse N jours à l'AV1 pour sortir
+    /// (compté depuis la première fois où l'on voit du H265), puis on prend le H265. Renvoie l'instant (ms) jusqu'auquel on attend, ou None
+    /// s'il faut télécharger maintenant (AV1 présent, délai écoulé, ou réglage non concerné). `key` : « film » ou « S01E02 ».
+    fn av1_wait(&self, it: &mut It, key: &str, list: &[Release]) -> Option<i64> {
+        let (codec, days) = { let s = self.state.lock().unwrap(); (s.prefs.1.clone(), s.av1_days) };
+        if codec != "h265av1" || days <= 0 || list.is_empty() || list.iter().any(|r| AV1.is_match(&r.name)) {
+            return None;
+        }
+        let mut since = it.get("av1Since").and_then(|v| v.as_object().cloned()).unwrap_or_default();
+        if !truthy(since.get(key)) {
+            since.insert(key.to_string(), json!(now_ms()));
+        }
+        let first = js_num(&since[key]) as i64;
+        it.insert("av1Since".into(), Value::Object(since));
+        let until = first + days * DAY_MS;
+        (now_ms() < until).then_some(until)
     }
 
     /// Au moins 2 s entre deux demandes à l'indexeur (pas de rafale).
@@ -334,6 +355,11 @@ impl Watcher {
                 }
             }
         }
+        if let Some(at) = self.av1_wait(it, "film", &good) {
+            it.insert("retryAt".into(), json!(at));
+            it.insert("note".into(), json!(tf("🔎 Seulement en H265 : j'attends l'AV1 jusqu'au {date}", &[("date", &fr(&crate::util::day_of(at)))])));
+            return Ok(0);
+        }
         let best = pick(&good).expect("liste non vide");
         if !has(&best.name, &RE_1080) && !has(&best.name, &RE_4K) {
             if !b(it, "lowSince") {
@@ -453,7 +479,11 @@ impl Watcher {
             // Saison terminée, rien dessus : un pack complet vaut mieux que N épisodes.
             let prefix = format!("S{}E", s.number);
             let nothing_yet = have.is_empty() && !grabbed.iter().any(|g| g.starts_with(&prefix));
-            let good_packs = self.wanted(packs.get(&s.number).map(|v| v.as_slice()).unwrap_or(&[]));
+            let mut good_packs = self.wanted(packs.get(&s.number).map(|v| v.as_slice()).unwrap_or(&[]));
+            if let Some(at) = self.av1_wait(it, &format!("S{}pack", s.number), &good_packs) {
+                retry_at = if retry_at != 0 { retry_at.min(at) } else { at };
+                good_packs.clear(); // pas de pack H265 pour l'instant : on regarde les épisodes
+            }
             if nothing_yet && out >= s.episodes && !good_packs.is_empty() && budget - done >= 1 {
                 let best = pick(&good_packs).unwrap();
                 if let Err(e) = self.grab(&best, &format!("{} S{} (pack)", st(it, "title"), pad2(&s.number.to_string()))).await {
@@ -484,6 +514,11 @@ impl Watcher {
                             continue;
                         }
                     }
+                }
+                if let Some(at) = self.av1_wait(it, &format!("S{}E{}", s.number, e), &list) {
+                    retry_at = if retry_at != 0 { retry_at.min(at) } else { at };
+                    wait.push(*e);
+                    continue;
                 }
                 if budget - done < 1 {
                     wait.push(*e);
@@ -604,7 +639,7 @@ impl Watcher {
 
     pub fn list(&self) -> Value {
         let s = self.state.lock().unwrap();
-        json!({ "enabled": s.enabled, "prefs": { "lang": s.prefs.0, "codec": s.prefs.1, "vostfrDays": s.vostfr_days }, "lastRun": *self.last_run.lock().unwrap(), "running": self.running.load(Ordering::SeqCst), "items": s.items, "log": s.log })
+        json!({ "enabled": s.enabled, "prefs": { "lang": s.prefs.0, "codec": s.prefs.1, "vostfrDays": s.vostfr_days, "av1Days": s.av1_days }, "lastRun": *self.last_run.lock().unwrap(), "running": self.running.load(Ordering::SeqCst), "items": s.items, "log": s.log })
     }
 
     pub fn items(&self) -> Vec<It> {
@@ -627,6 +662,9 @@ impl Watcher {
             }
             if p.get("vostfrDays").is_some() {
                 s.vostfr_days = (js_num(&p["vostfrDays"]) as i64).clamp(0, 60);
+            }
+            if p.get("av1Days").is_some() {
+                s.av1_days = (js_num(&p["av1Days"]) as i64).clamp(0, 30);
             }
             for i in s.items.iter_mut() {
                 i.insert("hit".into(), json!(true)); // une version déjà en ligne peut convenir désormais

@@ -209,7 +209,7 @@ fn personne_sans_photo_ni_titre_connu_ecartee_six_au_plus_reponse_vide_sans_plan
 // ── Ma liste ──────────────────────────────────────────────────────────────────
 
 fn saved(kind: &str, id: &str, title: &str, year: &str) -> Saved {
-    Saved { kind: kind.into(), tmdb_id: id.into(), title: title.into(), year: year.into(), poster: String::new(), at: String::new() }
+    Saved { kind: kind.into(), tmdb_id: id.into(), title: title.into(), year: year.into(), poster: String::new(), at: String::new(), copied: false }
 }
 fn dune() -> Saved {
     saved("movie", "438631", "Dune", "2021")

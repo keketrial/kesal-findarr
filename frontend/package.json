@@ -1,6 +1,6 @@
 {
   "name": "kesal-findarr-ui",
-  "version": "2.3.4",
+  "version": "2.3.5",
   "private": true,
   "dependencies": {
     "react": "^18.3.1",

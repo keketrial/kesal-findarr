@@ -131,11 +131,20 @@ export default function Calendar({ onOpen, listed, onList }) {
               <label htmlFor="pref-codec">{t('Codec exigé')}</label>
               <select id="pref-codec" value={watch.prefs.codec} onChange={e => setPref('codec', e.target.value)}>
                 <option value="h265">H265</option>
-                <option value="h265av1">{t('H265 ou AV1')}</option>
+                <option value="h265av1">{t('AV1 de préférence, sinon H265')}</option>
                 <option value="av1">AV1</option>
                 <option value="any">{t('Peu importe')}</option>
               </select>
             </div>
+            {watch.prefs.codec === 'h265av1' && (
+              <div>
+                <label htmlFor="pref-av1">{t('Si l\'AV1 tarde')}</label>
+                <select id="pref-av1" value={String(watch.prefs.av1Days || 0)} onChange={e => setPref('av1Days', Number(e.target.value))}>
+                  <option value="0">{t('Prendre le H265 tout de suite')}</option>
+                  {[1, 2, 3, 5, 7].map(d => <option key={d} value={d}>{t('Attendre l\'AV1 {n} jours avant le H265', { n: d })}</option>)}
+                </select>
+              </div>
+            )}
             {watch.prefs.lang !== 'any' && (
               <div>
                 <label htmlFor="pref-vost">{t('Si la version française tarde')}</label>

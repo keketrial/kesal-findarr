@@ -130,7 +130,9 @@ function MyRequests({ items, onOpen }) {
 }
 
 // Accueil d'un invité : sa liste « à voir », avec ce qui est déjà arrivé sur Plex ou Jellyfin.
-function MyList({ items, onOpen, onRemove }) {
+// mine + onAsk : un invité sans droit de téléchargement demande un titre absent directement depuis sa liste.
+function MyList({ items, onOpen, onRemove, mine, onAsk }) {
+  const [asking, setAsking] = useState(null);
   const [present, setPresent] = useState({});
   const [all, setAll] = useState(false);
   const key = it => it.type + it.tmdbId;
@@ -162,10 +164,34 @@ function MyList({ items, onOpen, onRemove }) {
                 {p && <div className="small">{p.present ? <span className="astate plex">{t('✅ Disponible sur {srv}')}</span> : <span className="astate wait">{t('Pas encore sur {srv}')}</span>}</div>}
               </div>
             </div>
+            {onAsk && p && !p.present && (mine.some(m => m.type === r.type && String(m.tmdbId) === String(r.tmdbId) && m.status === 'pending')
+              ? <span className="small">{t('⏳ Demandé')}</span>
+              : <button disabled={asking === key(r)} onClick={async () => { setAsking(key(r)); await onAsk(asItem(r)); setAsking(null); }}>{t('🙋 Demander')}</button>)}
             <button className="ghost" title={t('Retirer de ma liste')} aria-label={t('Retirer de ma liste')} onClick={() => onRemove(asItem(r))}>✕</button>
           </div>
         );
       })}
+    </div>
+  );
+}
+
+// Liaison du compte Plex d'un invité : il s'identifie sur la page de Plex, puis « Ajouter à ma watchlist Plex » écrit dans SA watchlist.
+function PlexAccount({ account, onLink, onUnlink }) {
+  if (account.linked) {
+    return (
+      <div className="small plexacc">
+        {account.name ? t('✓ Compte Plex relié : {name}', { name: account.name }) : t('✓ Compte Plex relié')}
+        {' '}<button className="chipbtn" onClick={onUnlink}>{t('Délier')}</button>
+      </div>
+    );
+  }
+  return (
+    <div className="card plexacc">
+      <div><b>{t('Votre watchlist Plex')}</b></div>
+      <div className="small">{t('Reliez votre compte Plex pour ajouter des titres à votre watchlist, et les retrouver dans Plex sur la télé ou le téléphone. La connexion se fait sur la page de Plex (votre mot de passe n\'est pas vu par cette application), qui garde ensuite un accès à votre compte jusqu\'à ce que vous le déliiez.')}</div>
+      <button onClick={onLink}>{t('Relier mon compte Plex')}</button>
+      {account.url && <div className="small">{t('En attente de votre accord chez Plex…')} <a href={account.url} target="_blank" rel="noreferrer">{t('Ouvrir la page Plex ↗')}</a></div>}
+      {account.error && <div className="small graberr">{account.error}</div>}
     </div>
   );
 }
@@ -262,6 +288,7 @@ function App() {
   const [mine, setMine] = useState([]);           // mes demandes (invité)
   const [myList, setMyList] = useState([]);       // ma liste « à voir » (invité)
   const [tuto, setTuto] = useState(false);        // aide de première connexion (invité)
+  const [account, setAccount] = useState({ available: false, linked: false, name: '' }); // compte Plex relié (invité) ; url = accord en attente
   const [smsg, setSmsg] = useState(null);       // message de la page Réglages
   const [alerts, setAlerts] = useState([]);   // nouveautés des titres suivis
   const [notice, setNotice] = useState(null);   // confirmation affichée sous l'en-tête, quel que soit l'écran
@@ -522,6 +549,8 @@ function App() {
     await axios.post('/api/requests', { type: item.type, id: item.id, title: item.title, year: item.year, poster: item.poster, note });
     loadMine();
   };
+  const askNow = item => sendRequest(item, '').catch(reqFail);
+  const askedFor = it => mine.some(m => m.type === it.type && String(m.tmdbId) === String(it.id) && m.status === 'pending');
   const pendingReqs = reqs.filter(r => r.status === 'pending');
 
   // Ma liste (invités) : le propriétaire a la watchlist Plex, un invité garde ses titres ici.
@@ -533,6 +562,7 @@ function App() {
   const sameTitle = (r, it) => r.type === it.type && String(r.tmdbId) === String(it.id);
   const inMyList = it => myList.some(r => sameTitle(r, it));
   const listedKeys = new Set(myList.map(r => r.type + r.tmdbId));
+  const shownList = isGuest && account.linked ? myList.filter(r => !r.copied) : myList;
   // La liste réagit tout de suite ; si le serveur refuse, on la relit.
   const toggleMyList = async it => {
     const was = inMyList(it);
@@ -542,6 +572,48 @@ function App() {
       else await axios.post('/api/mylist', { type: it.type, id: it.id, title: it.title, year: it.year, poster: it.poster });
     } catch (e) { loadMyList(); reqFail(e); }
   };
+
+  // Compte Plex de l'invité : relié, il a la watchlist Plex à la place de « Ma liste ».
+  const linked = isGuest && account.linked;
+  const loadAccount = useCallback(() => {
+    if (!isGuest) return;
+    axios.get('/api/plexlink').then(r => setAccount(r.data)).catch(() => {});
+  }, [isGuest]);
+  useEffect(() => { loadAccount(); }, [loadAccount]);
+  const linkPlex = async () => {
+    // La fenêtre doit s'ouvrir pendant le clic, sinon le navigateur la bloque ; le lien « Ouvrir la page Plex » reste en secours.
+    const win = window.open('', '_blank');
+    if (win) win.opener = null;
+    try {
+      const { data } = await axios.post('/api/plexlink');
+      if (win) win.location = data.url;
+      setAccount(a => ({ ...a, url: data.url, error: null }));
+    } catch (e) {
+      if (win) win.close();
+      setAccount(a => ({ ...a, error: e.response?.data?.error || e.message }));
+    }
+  };
+  const unlinkPlex = async () => {
+    if (!window.confirm(t('Délier votre compte Plex ?'))) return;
+    try { setAccount((await axios.delete('/api/plexlink')).data); loadMyList(); } catch (e) { reqFail(e); }
+  };
+  // Tant qu'un accord est attendu : on demande au serveur toutes les 3 s (et au retour sur la page), 10 minutes au plus.
+  useEffect(() => {
+    if (!account.url) return;
+    let stale = false;
+    const ask = () => axios.post('/api/plexlink/check').then(r => {
+      if (stale || !r.data.linked) return;
+      setAccount(r.data);
+      setNotice({ type: 'ok', text: t('Compte Plex relié. Les titres de « Ma liste » sont recopiés dans votre watchlist.') });
+      // la recopie se fait côté serveur, en arrière-plan
+      setTimeout(loadMyList, 5000);
+      setTimeout(loadMyList, 30000);
+    }).catch(() => {});
+    const timer = setInterval(ask, 3000);
+    const stop = setTimeout(() => setAccount(a => ({ ...a, url: null })), 10 * 60 * 1000);
+    window.addEventListener('focus', ask);
+    return () => { stale = true; clearInterval(timer); clearTimeout(stop); window.removeEventListener('focus', ask); };
+  }, [account.url, loadMyList]);
 
   // Tuto de première connexion d'un invité, une fois par compte et par navigateur.
   const tutoKey = 'tuto1:' + (user || '');
@@ -553,20 +625,40 @@ function App() {
   const wlParams = it => ({ type: it.type, tmdbId: it.id, title: it.title, year: it.year });
   useEffect(() => {
     setWl(null);
-    if (!selected || plexInfo?.server !== 'plex' || isGuest) return; // la watchlist est celle du propriétaire
+    if (!selected || plexInfo?.server !== 'plex' || (isGuest && !linked)) return; // un invité n'a que la sienne, une fois son compte relié
     let stale = false;
     axios.get('/api/watchlist', { params: wlParams(selected) })
-      .then(r => { if (!stale && r.data.available) setWl({ found: r.data.found, inList: r.data.inList }); })
+      .then(r => { if (stale) return; if (r.data.relink) loadAccount(); else if (r.data.available) setWl({ found: r.data.found, inList: r.data.inList }); })
       .catch(() => {});
     return () => { stale = true; };
-  }, [selected, plexInfo, isGuest]);
+  }, [selected, plexInfo, isGuest, linked, loadAccount]);
   const toggleWatchlist = async () => {
     const on = !wl.inList;
     setWl(w => ({ ...w, busy: true, error: null }));
     try {
       const { data } = await axios.post('/api/watchlist', { ...wlParams(selected), on });
       setWl({ found: true, inList: data.inList });
-    } catch (e) { setWl(w => ({ ...w, busy: false, error: e.response?.data?.error || e.message })); }
+    } catch (e) { setWl(w => ({ ...w, busy: false, error: e.response?.data?.error || e.message })); loadAccount(); }
+  };
+
+  // Suivi (téléchargement automatique) : même liste que le calendrier. Le titre ouvert se suit ou se retire en un clic.
+  const [followed, setFollowed] = useState(null); // clés « movie123 » des titres suivis, null tant que non lues
+  const [followErr, setFollowErr] = useState(null);
+  useEffect(() => {
+    if (isGuest || !canGet) return;
+    axios.get('/api/watch').then(r => setFollowed((r.data.items || []).map(i => i.type + i.id))).catch(() => {});
+  }, [isGuest, canGet]);
+  const toggleFollow = async it => {
+    const key = it.type + it.id;
+    const on = followed.includes(key);
+    if (on && !window.confirm(t('Ne plus suivre « {title} » ?', { title: it.title }))) return;
+    setFollowErr(null);
+    try {
+      const { data } = on
+        ? await axios.delete(`/api/watch/${key}`)
+        : await axios.post('/api/watch', { id: it.id, type: it.type, title: it.title, originalTitle: it.originalTitle, year: it.year, poster: it.poster });
+      setFollowed((data.items || []).map(i => i.type + i.id));
+    } catch (e) { setFollowErr(e.response?.data?.error || e.message); }
   };
 
   const resetSelection = () => { gen.current.sel++; gen.current.rel++; setCast([]); setSelected(null); setOverview(null); setSeason(null); setEpisode(''); setPlex(null); setReleases([]); setSummary(null); setBundle(null); };
@@ -834,6 +926,11 @@ function App() {
     return <span className={'chip ' + (state === true ? 'ok' : state === false ? 'bad' : '')} title={h ? h.msg : ''}>{state === true ? '●' : '○'}</span>;
   };
 
+  // Un invité sans droit de téléchargement peut demander ce titre : même règle pour le bouton du haut et le cadre du bas de la fiche.
+  const canAsk = isGuest && !canGet && !!selected && (selected.type === 'movie'
+    ? !!plex && !plex.available && !loading
+    : !!overview && overview !== 'loading' && !season && overview.seasons.some(s => s.status !== 'upcoming' && !s.plexComplete));
+
   return (
     <SiteContext.Provider value={site}>
     <div className="wrap">
@@ -855,7 +952,7 @@ function App() {
       </header>
 
       {notice && <div className={'banner ' + notice.type} role="status" onClick={() => setNotice(null)}>{notice.text}</div>}
-      {tuto && isGuest && <Tutorial name={user} canDownload={canGet} onClose={closeTuto} />}
+      {tuto && isGuest && <Tutorial name={user} canDownload={canGet} plex={account.available} onClose={closeTuto} />}
 
       {view === 'settings' && !isGuest && (
         <div className="settings">
@@ -1041,7 +1138,7 @@ function App() {
         {!isGuest && status?.rangement && <button className={'tab' + (view === 'rg' ? ' on' : '')} onClick={() => openTab('rg')}>{t('🗂️ Rangement')}</button>}
       </div>
 
-      {view === 'cal' && <Calendar onOpen={openFromCalendar} listed={isGuest ? listedKeys : null} onList={toggleMyList} />}
+      {view === 'cal' && <Calendar onOpen={openFromCalendar} listed={isGuest ? (linked ? false : listedKeys) : null} onList={toggleMyList} />}
       {view === 'req' && !isGuest && <Requests items={reqs} onOpen={openFromCalendar} onStatus={setReqStatus} onRemove={removeReq} />}
       {view === 'hist' && !isGuest && <History />}
       {view === 'rg' && !isGuest && <iframe className="rgframe" title={t('🗂️ Rangement')} src="/rangement/?embed=1" />}
@@ -1099,7 +1196,8 @@ function App() {
         </div>
       )}
 
-      {isGuest && myList.length > 0 && !results && !selected && !person && <MyList items={myList} onOpen={openFromCalendar} onRemove={toggleMyList} />}
+      {isGuest && account.available && !results && !selected && !person && <PlexAccount account={account} onLink={linkPlex} onUnlink={unlinkPlex} />}
+      {isGuest && shownList.length > 0 && !results && !selected && !person && <MyList items={shownList} onOpen={openFromCalendar} onRemove={toggleMyList} mine={mine} onAsk={canGet ? null : askNow} />}
       {isGuest && mine.length > 0 && !results && !selected && !person && <MyRequests items={mine} onOpen={openFromCalendar} />}
 
       {alerts.length > 0 && !results && !selected && !person && (
@@ -1130,7 +1228,7 @@ function App() {
                   if (p.state === 'partial') return <div className="plexb mid"><PlexLink ratingKey={p.ratingKey}>{t('⚠️ Incomplète sur {srv} ({have}/{total} ép.)', { have: p.have, total: p.total })}</PlexLink></div>;
                   return <div className="plexb bad">{t('Pas sur {srv}')}</div>;
                 })()}
-                {isGuest && (
+                {isGuest && !linked && (
                   <button className={'listbtn' + (inMyList(it) ? ' on' : '')} title={inMyList(it) ? t('Retirer de ma liste') : ''}
                     onClick={e => { e.stopPropagation(); toggleMyList(it); }} onKeyDown={e => e.stopPropagation()}>
                     {inMyList(it) ? t('★ Dans ma liste') : t('☆ Ma liste')}
@@ -1168,7 +1266,24 @@ function App() {
                 </button>
               : <span className="small">{t('Introuvable dans le catalogue Plex')}</span>)}
             {wl?.error && <span className="small graberr">{wl.error}</span>}
-            {isGuest && (
+            {!isGuest && canGet && followed && (
+              <button className={followed.includes(selected.type + selected.id) ? 'followed' : 'follow'} onClick={() => toggleFollow(selected)}
+                title={t('Télécharger automatiquement dès que c\'est sur {site}', { site })}>
+                {followed.includes(selected.type + selected.id) ? t('✓ Téléchargement automatique') : t('＋ Téléchargement automatique')}
+              </button>
+            )}
+            {followErr && <span className="small graberr">{followErr}</span>}
+            {canAsk && (askedFor(selected)
+              ? <span className="small">{t('⏳ Demande envoyée')}</span>
+              : <button onClick={() => askNow(selected)}>{t('🙋 Faire une demande')}</button>)}
+            {isGuest && account.available && !linked && (
+              <>
+                <button className="ghost" onClick={linkPlex}>{t('Relier mon compte Plex')}</button>
+                {account.url && <a className="small" href={account.url} target="_blank" rel="noreferrer">{t('Ouvrir la page Plex ↗')}</a>}
+                {account.error && <span className="small graberr">{account.error}</span>}
+              </>
+            )}
+            {isGuest && !linked && (
               <button className={inMyList(selected) ? 'ghost' : ''} onClick={() => toggleMyList(selected)}
                 title={inMyList(selected) ? t('Retirer de ma liste') : ''}>
                 {inMyList(selected) ? t('★ Dans ma liste') : t('☆ Ajouter à ma liste')}
@@ -1196,7 +1311,7 @@ function App() {
       {selected?.type === 'tv' && overview === 'loading' && <div className="banner">{canGet ? t('⏳ Analyse des saisons sur {site} et {srv}…', { site }) : t('⏳ Analyse des saisons sur {srv}…')}</div>}
 
       {selected?.type === 'tv' && overview && overview !== 'loading' && !season && (
-        <Seasons key={selected.id} seasons={overview.seasons} sent={sent} busy={bulk !== null} grabAll={grabAll} onOpen={openSeason} readOnly={!canGet} />
+        <Seasons key={'saisons' + selected.id} seasons={overview.seasons} sent={sent} busy={bulk !== null} grabAll={grabAll} onOpen={openSeason} readOnly={!canGet} />
       )}
 
       {selected?.type === 'tv' && season && (
@@ -1219,8 +1334,7 @@ function App() {
 
       {plex && plex.detail && <div className={'banner ' + (plex.available ? 'ok' : plex.present === false ? 'err' : 'warn')}>{plex.available ? '✅ ' : plex.present === false ? '❌ ' : 'ℹ️ '}{plex.detail}</div>}
 
-      {selected?.type === 'movie' && plex && !plex.available && !canGet && !loading && <RequestBox key={selected.id} item={selected} mine={mine} onSend={sendRequest} />}
-      {selected?.type === 'tv' && overview && overview !== 'loading' && !canGet && !season && overview.seasons.some(s => s.status !== 'upcoming' && !s.plexComplete) && <RequestBox key={selected.id} item={selected} mine={mine} onSend={sendRequest} />}
+      {canAsk && <RequestBox key={'demande' + selected.id} item={selected} mine={mine} onSend={sendRequest} />}
 
       {summary && summary.onPlex && summary.onPlex.length > 0 && releases.length > 0 && (
         <div className="small" style={{ margin: '6px 2px' }}>

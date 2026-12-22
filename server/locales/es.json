@@ -47,7 +47,8 @@
  "Acteur": "Actor",
  "Réalisateur": "Director",
  "en français": "en francés",
- "H265 ou AV1": "H265 o AV1",
+ "🔎 Seulement en H265 : j'attends l'AV1 jusqu'au {date}": "🔎 Solo en H265: espero el AV1 hasta el {date}",
+ "AV1 ou H265": "AV1 o H265",
  "⏳ Sort le {date} · flux {site} surveillé": "⏳ Sale el {date} · feed de {site} vigilado",
  "✅ Déjà sur {srv}": "✅ Ya está en {srv}",
  "🔎 Pas encore sur {site}": "🔎 Aún no está en {site}",
@@ -127,5 +128,7 @@
  "Le client de téléchargement a refusé le fichier": "El cliente de descargas rechazó el archivo",
  "ℹ️ {label} : déjà dans le client de téléchargement ({name})": "ℹ️ {label}: ya está en el cliente de descargas ({name})",
  "Correspondance des dossiers invalide : {msg}": "Correspondencia de carpetas no válida: {msg}",
- "🔎 Seulement en VOSTFR : j'attends la version française jusqu'au {date}": "🔎 Solo en VOSTFR: espero la versión francesa hasta el {date}"
+ "🔎 Seulement en VOSTFR : j'attends la version française jusqu'au {date}": "🔎 Solo en VOSTFR: espero la versión francesa hasta el {date}",
+ "Reliez d'abord votre compte Plex.": "Primero vincula tu cuenta de Plex.",
+ "Réservé aux invités.": "Solo para invitados."
 }

@@ -2,7 +2,7 @@ import React, { useEffect } from 'react';
 import { t } from './i18n';
 
 // Aide affichée à la première connexion d'un invité (puis à la demande, avec le bouton ❓).
-export default function Tutorial({ name, canDownload, onClose }) {
+export default function Tutorial({ name, canDownload, plex, onClose }) {
   useEffect(() => {
     const onKey = e => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
@@ -19,6 +19,7 @@ export default function Tutorial({ name, canDownload, onClose }) {
             ? t('📥 Pas encore dessus ? Ouvrez la fiche, choisissez une version et touchez « Récupérer » : elle est ajoutée toute seule.')
             : t('🙋 Pas encore dessus ? Ouvrez la fiche et touchez « Faire une demande » : le propriétaire la reçoit. Vous suivez son état dans « Mes demandes », sur la page d\'accueil.')}</li>
           <li>{t('⭐ Un titre vous tente ? « Ajouter à ma liste » le garde sur votre page d\'accueil, avec son état : vous voyez quand il arrive sur {srv}.')}</li>
+          {plex && <li>{t('🍿 « Relier mon compte Plex » (page d\'accueil) remplace « Ma liste » par votre watchlist Plex.')}</li>}
           <li>{t('📅 L\'onglet Calendrier montre les prochaines sorties. Le bouton ❓ en haut de la page rouvre cette aide.')}</li>
         </ol>
         <button onClick={onClose} autoFocus>{t('C\'est compris')}</button>

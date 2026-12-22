@@ -114,7 +114,7 @@ async fn reglages_langue_et_codec_exiges_valeur_inconnue_refusee() {
     s.mock.w().movie = vec![rel("F.FRENCH.1080p.x264")];
     assert!(s.pass(false).await.1.is_empty());
     s.w.set_prefs(&json!({ "lang": "vf", "codec": "bidon" }));
-    assert_eq!(s.w.list()["prefs"], json!({ "lang": "vf", "codec": "h265", "vostfrDays": 0 }));
+    assert_eq!(s.w.list()["prefs"], json!({ "lang": "vf", "codec": "h265", "vostfrDays": 0, "av1Days": 0 }));
     s.w.set_prefs(&json!({ "codec": "any" }));
     assert_eq!(s.pass(false).await.1, vec!["F.FRENCH.1080p.x264"]);
 }
@@ -214,4 +214,82 @@ async fn serie_vostfr_acceptee_apres_le_delai_seulement_pour_l_episode_concerne(
     s.mock.w().taken.clear();
     w2.run_once(true).await;
     assert_eq!(s.mock.w().taken, vec!["S.S01E02.VOSTFR.1080p.H265"]);
+}
+
+// Option « Si l'AV1 tarde » : sans délai (défaut) le H265 part de suite ; avec délai on attend l'AV1, puis on prend le H265.
+#[tokio::test]
+async fn av1_attendu_n_jours_puis_h265_si_l_av1_ne_vient_pas() {
+    let s = setup(0, true);
+    s.w.set_prefs(&json!({ "lang": "any", "codec": "h265av1" }));
+    assert_eq!(s.w.list()["prefs"]["av1Days"], 0, "sans attente par défaut");
+    s.w.add(&json!({ "id": 1, "type": "movie", "title": "Film", "date": "2020-01-01" })).await.unwrap();
+    s.mock.w().movie = vec![rel("F.MULTi.VFF.1080p.H265")];
+    assert_eq!(s.pass(true).await.1, vec!["F.MULTi.VFF.1080p.H265"], "délai 0 : le H265 part tout de suite");
+
+    let s = setup(0, true);
+    s.w.set_prefs(&json!({ "lang": "any", "codec": "h265av1", "av1Days": 3 }));
+    s.w.add(&json!({ "id": 1, "type": "movie", "title": "Film", "date": "2020-01-01" })).await.unwrap();
+    s.mock.w().movie = vec![rel("F.MULTi.VFF.1080p.H265")];
+    assert!(s.pass(true).await.1.is_empty(), "on attend l'AV1");
+    let note = s.w.list()["items"][0]["note"].as_str().unwrap().to_string();
+    assert!(note.contains("H265") && note.contains("AV1"), "{note}");
+    // 4 jours plus tard (date de première vue reculée), toujours pas d'AV1 : le H265 part.
+    let file = s._dir.path().join("watch.json");
+    let mut v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let vieux = v["items"][0]["av1Since"]["film"].as_i64().expect("attente notée") - 4 * 24 * 3600 * 1000;
+    v["items"][0]["av1Since"]["film"] = json!(vieux);
+    std::fs::write(&file, serde_json::to_string(&v).unwrap()).unwrap();
+    let w2 = Watcher::new(file, s.mock.clone());
+    s.mock.w().taken.clear();
+    w2.run_once(true).await;
+    assert_eq!(s.mock.w().taken, vec!["F.MULTi.VFF.1080p.H265"]);
+    assert_eq!(w2.list()["items"][0]["done"], true);
+}
+
+#[tokio::test]
+async fn l_av1_sorti_pendant_l_attente_est_pris_a_la_place_du_h265() {
+    let s = setup(0, true);
+    s.w.set_prefs(&json!({ "lang": "any", "codec": "h265av1", "av1Days": 5 }));
+    s.w.add(&json!({ "id": 1, "type": "movie", "title": "Film", "date": "2020-01-01" })).await.unwrap();
+    s.mock.w().movie = vec![rel("F.MULTi.VFF.1080p.H265")];
+    assert!(s.pass(true).await.1.is_empty());
+    s.mock.w().movie.push(rel("F.MULTi.VFF.1080p.AV1"));
+    assert_eq!(s.pass(true).await.1, vec!["F.MULTi.VFF.1080p.AV1"]);
+}
+
+#[tokio::test]
+async fn l_attente_de_l_av1_ne_concerne_que_le_choix_av1_de_preference() {
+    let s = setup(0, true);
+    s.w.set_prefs(&json!({ "lang": "any", "codec": "h265", "av1Days": 5 }));
+    s.w.add(&json!({ "id": 1, "type": "movie", "title": "Film", "date": "2020-01-01" })).await.unwrap();
+    s.mock.w().movie = vec![rel("F.MULTi.VFF.1080p.H265")];
+    assert_eq!(s.pass(true).await.1, vec!["F.MULTi.VFF.1080p.H265"], "codec « H265 » : jamais d'attente");
+}
+
+#[tokio::test]
+async fn reglage_av1_borne() {
+    let s = setup(0, true);
+    s.w.set_prefs(&json!({ "av1Days": 9999 }));
+    assert_eq!(s.w.list()["prefs"]["av1Days"], 30);
+    s.w.set_prefs(&json!({ "av1Days": -2 }));
+    assert_eq!(s.w.list()["prefs"]["av1Days"], 0);
+}
+
+// Série : l'attente se compte épisode par épisode ; l'épisode déjà en AV1 part, celui qui n'a que du H265 attend.
+#[tokio::test]
+async fn serie_av1_attendu_seulement_pour_l_episode_sans_av1() {
+    let s = setup(2, false);
+    s.w.set_prefs(&json!({ "lang": "any", "codec": "h265av1", "av1Days": 2 }));
+    s.w.add(&json!({ "id": 2, "type": "tv", "title": "Serie", "season": 1 })).await.unwrap();
+    s.mock.w().series = vec![rel("S.S01E01.MULTi.VFF.1080p.AV1"), rel("S.S01E02.MULTi.VFF.1080p.H265")];
+    assert_eq!(s.pass(false).await.1, vec!["S.S01E01.MULTi.VFF.1080p.AV1"], "l'AV1 part, le H265 attend");
+    let file = s._dir.path().join("watch.json");
+    let mut v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let vieux = v["items"][0]["av1Since"]["S1E2"].as_i64().expect("attente notée pour E02") - 3 * 24 * 3600 * 1000;
+    v["items"][0]["av1Since"]["S1E2"] = json!(vieux);
+    std::fs::write(&file, serde_json::to_string(&v).unwrap()).unwrap();
+    let w2 = Watcher::new(file, s.mock.clone());
+    s.mock.w().taken.clear();
+    w2.run_once(true).await;
+    assert_eq!(s.mock.w().taken, vec!["S.S01E02.MULTi.VFF.1080p.H265"]);
 }

@@ -101,7 +101,7 @@ claude mcp add kesal-findarr -- docker exec -i <nombre-del-contenedor> kesal-fin
 
 ### Invitados (familia, amigos)
 
-En ⚙️ Ajustes → **Invitados**, crea **una cuenta por persona**: un nombre de usuario y una contraseña. En la página de acceso aparece un campo «Nombre de usuario» (el propietario lo deja vacío). Un invitado puede buscar películas, series y actores, ver lo que ya está en Plex o Jellyfin y consultar el calendario de estrenos. Los ajustes, el historial, los títulos seguidos, la watchlist, las alertas y las descargas en curso les están cerrados **en el servidor** (no solo ocultos), y el indexador no se consulta para ellos.
+En ⚙️ Ajustes → **Invitados**, crea **una cuenta por persona**: un nombre de usuario y una contraseña. En la página de acceso aparece un campo «Nombre de usuario» (el propietario lo deja vacío). Un invitado puede buscar películas, series y actores, ver lo que ya está en Plex o Jellyfin y consultar el calendario de estrenos. Los ajustes, el historial, los títulos seguidos, tu watchlist, las alertas y las descargas en curso les están cerrados **en el servidor** (no solo ocultos), y el indexador no se consulta para ellos.
 
 Por defecto, **un invitado no puede descargar**. Marca «Puede descargar» en su cuenta para que pueda buscar una versión y enviarla al cliente de descargas; sus envíos aparecen con su nombre en el historial. El derecho se aplica al instante. Cambiar la contraseña de un invitado o borrar su cuenta cierra su sesión, sin tocar a los demás.
 
@@ -109,7 +109,9 @@ Por defecto, **un invitado no puede descargar**. Marca «Puede descargar» en su
 
 **Mantener la sesión.** En la pantalla de acceso, la casilla **Mantener la sesión iniciada** viene marcada (sesión de 30 días en ese dispositivo); sin marcar, la sesión se cierra al cerrar el navegador. **Ayuda de primer acceso.** En su primer acceso, el invitado ve un pequeño tutorial de 5 pasos (se reabre con el botón ❓).
 
-**Mi lista.** Un invitado no tiene cuenta de Plex en la app: la watchlist de Plex sigue siendo la del propietario. Cada invitado tiene por tanto su propia lista «para ver» — botón **☆ Mi lista** en los resultados de búsqueda, en la ficha de un título y en las tarjetas del calendario. Aparece en su inicio con el estado de cada título («✅ Disponible en Plex» o «Aún no está en Plex»), también funciona con Jellyfin y nadie más la ve. Máximo 200 títulos; borrar al invitado borra su lista.
+**Watchlist de Plex de los invitados.** Con Plex, un invitado puede tocar **Vincular mi cuenta de Plex** (en su inicio o en una ficha): inicia sesión en la página de Plex y después **☆ Añadir a mi watchlist de Plex** escribe en *su* watchlist, nunca en la del propietario. Los títulos de «Mi lista» se copian allí. La app conserva su token de Plex en `/data/plexlinks.json` (acceso a su cuenta) hasta que la desvincule, Plex lo rechace o se borre al invitado.
+
+**Mi lista.** Mientras no haya vinculado una cuenta de Plex, o con Jellyfin, un invitado tiene su propia lista «para ver» — botón **☆ Mi lista** en los resultados de búsqueda, en la ficha de un título y en las tarjetas del calendario. Aparece en su inicio con el estado de cada título («✅ Disponible en Plex» o «Aún no está en Plex»), también funciona con Jellyfin y nadie más la ve. Máximo 200 títulos; borrar al invitado borra su lista.
 
 **Solicitudes.** Un invitado sin derecho de descarga ve un botón **🙋 Hacer una solicitud** (con una nota opcional) en la ficha de un título que no está en Plex o Jellyfin. Las recibes en la pestaña **🙋 Solicitudes** (contador, aviso en la página de inicio): una sola entrada por título aunque varios invitados lo pidan, con la mención «ya está en Plex» si llegó entretanto. «Abrir la ficha» lleva a las versiones disponibles; «✓ Atendida» o «✕ Rechazar» informa al invitado, que sigue el estado en «Mis solicitudes» en su inicio. Como máximo veinte solicitudes pendientes por invitado.
 ## Seguridad

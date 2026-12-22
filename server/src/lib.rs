@@ -10,6 +10,7 @@ pub mod matching;
 pub mod mylist;
 pub mod net;
 pub mod plex;
+pub mod plexlink;
 pub mod downloader;
 pub mod qbit;
 pub mod mcp;
