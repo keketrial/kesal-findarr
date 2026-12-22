@@ -480,5 +480,13 @@
  "Compte Plex relié. Les titres de « Ma liste » sont recopiés dans votre watchlist.": "Plex account linked. The titles in “My list” are being copied to your watchlist.",
  "🍿 « Relier mon compte Plex » (page d'accueil) remplace « Ma liste » par votre watchlist Plex.": "🍿 “Link my Plex account” (home page) replaces “My list” with your Plex watchlist.",
  "⏳ Demandé": "⏳ Requested",
- "🙋 Demander": "🙋 Request"
+ "🙋 Demander": "🙋 Request",
+ "Indexeurs de secours (facultatif)": "Backup indexers (optional)",
+ "Interrogés quand l'indexeur principal est en panne. Le suivi automatique n'accepte d'eux que les résultats identifiés par leur numéro TMDB, pour ne pas télécharger le mauvais titre.": "Queried when the main indexer is down. Automatic follow-up only accepts their results that carry the TMDB number, so it never downloads the wrong title.",
+ "Nom du secours {n}": "Backup {n} name",
+ "URL (Torznab)": "URL (Torznab)",
+ "Clé API": "API key",
+ "＋ Ajouter un indexeur de secours": "＋ Add a backup indexer",
+ "Les interroger aussi quand le principal ne trouve rien": "Also query them when the main one finds nothing",
+ "un indexeur de secours": "a backup indexer"
 }

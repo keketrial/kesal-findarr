@@ -14,13 +14,41 @@ import './App.css';
 const SERVER_NAMES = { plex: 'Plex', jellyfin: 'Jellyfin' };
 const CLIENT_NAMES = { qbittorrent: 'qBittorrent', transmission: 'Transmission', deluge: 'Deluge', folder: 'Dossier surveillé' };
 const CLIENT_PLACEHOLDERS = { qbittorrent: 'http://host.docker.internal:8080', transmission: 'http://host.docker.internal:9091', deluge: 'http://host.docker.internal:8112' };
-const EMPTY = { tmdbKey: '', indexerName: '', indexerUrl: '', indexerKey: '', tmdbLanguage: '', tmdbRegion: '', qbitUrl: '', qbitUser: '', qbitPass: '', qbitSavepath: '', qbitCategory: '', downloader: 'qbittorrent', dlFolder: '', dlPaths: '', plexUrl: '', plexToken: '', jellyfinUrl: '', jellyfinKey: '', mediaServer: 'plex', speed: '', processingTime: '', releaseLang: 'fr', publicUrl: '', gName: '', gPw: '', gDl: false };
+const EMPTY = { tmdbKey: '', indexerName: '', indexerUrl: '', indexerKey: '', tmdbLanguage: '', tmdbRegion: '', qbitUrl: '', qbitUser: '', qbitPass: '', qbitSavepath: '', qbitCategory: '', downloader: 'qbittorrent', dlFolder: '', dlPaths: '', plexUrl: '', plexToken: '', jellyfinUrl: '', jellyfinKey: '', mediaServer: 'plex', speed: '', processingTime: '', releaseLang: 'fr', publicUrl: '', gName: '', gPw: '', gDl: false, backups: null, searchEmpty: false };
 
 function Field({ label, value, onChange, type = 'text', placeholder }) {
   return (
     <div>
       <label>{label}</label>
       <input type={type} value={value} placeholder={placeholder} onChange={e => onChange(e.target.value)} autoComplete="off" />
+    </div>
+  );
+}
+
+// Indexeurs de secours (3 au plus) : interrogés quand le principal est en panne. La clé enregistrée n'est jamais renvoyée au navigateur.
+function Backups({ list, searchEmpty, health, onList, onSearchEmpty }) {
+  const change = (i, k, v) => onList(list.map((b, j) => (j === i ? { ...b, [k]: v } : b)));
+  return (
+    <div className="backups">
+      <div><b>{t('Indexeurs de secours (facultatif)')}</b>
+        <div className="small">{t('Interrogés quand l\'indexeur principal est en panne. Le suivi automatique n\'accepte d\'eux que les résultats identifiés par leur numéro TMDB, pour ne pas télécharger le mauvais titre.')}</div></div>
+      {list.map((b, i) => {
+        const h = (health || []).find(x => x.url === b.url);
+        return (
+          <div key={i} className="backup">
+            <Field label={t('Nom du secours {n}', { n: i + 1 })} value={b.name} onChange={v => change(i, 'name', v)} />
+            <Field label={t('URL (Torznab)')} value={b.url} onChange={v => change(i, 'url', v)} placeholder="http://prowlarr:9696/2/" />
+            <Field label={t('Clé API') + (b.keySet ? t(' (déjà enregistrée)') : '')} type="password" value={b.key} onChange={v => change(i, 'key', v)} placeholder={b.keySet ? t('•••••• (laisser vide pour garder)') : t('Collez la clé ici')} />
+            {h && <span className={'conn ' + (h.ok ? 'ok' : 'bad')}>{h.ok ? '✅' : '❌'} {h.msg}</span>}
+            <button type="button" className="ghost" onClick={() => onList(list.filter((_, j) => j !== i))}>{t('Retirer')}</button>
+          </div>
+        );
+      })}
+      {list.length < 3 && <button type="button" className="ghost" onClick={() => onList([...list, { name: '', url: '', key: '', keySet: false }])}>{t('＋ Ajouter un indexeur de secours')}</button>}
+      {list.length > 0 && (
+        <label className="check"><input type="checkbox" checked={searchEmpty} onChange={e => onSearchEmpty(e.target.checked)} />
+          {t('Les interroger aussi quand le principal ne trouve rien')}</label>
+      )}
     </div>
   );
 }
@@ -418,7 +446,8 @@ function App() {
         ...f, publicUrl: data.publicUrl || '', indexerName: data.indexerName, indexerUrl: data.indexerUrl, tmdbLanguage: data.tmdbLanguage, tmdbRegion: data.tmdbRegion, qbitUrl: data.qbitUrl, qbitUser: data.qbitUser,
         qbitSavepath: data.qbitSavepath, qbitCategory: data.qbitCategory, downloader: data.downloader || 'qbittorrent', dlFolder: data.downloadFolder || '', dlPaths: data.downloadPaths || '', plexUrl: data.plexUrl, jellyfinUrl: data.jellyfinUrl,
         mediaServer: data.mediaServer || data.server || 'plex',
-        speed: String(data.speed ?? ''), processingTime: String(data.processingTime ?? ''), releaseLang: data.releaseLang || 'fr'
+        speed: String(data.speed ?? ''), processingTime: String(data.processingTime ?? ''), releaseLang: data.releaseLang || 'fr',
+        backups: (data.indexerBackups || []).map(b => ({ name: b.name || '', url: b.url || '', key: '', keySet: b.keySet })), searchEmpty: !!data.indexerSearchEmpty
       }));
       if (data.lang !== getLang()) axios.post('/api/lang', { lang: getLang() }).catch(() => {});
       return data;
@@ -467,6 +496,8 @@ function App() {
       const saved = await axios.post('/api/config', {
         tmdb: { key: form.tmdbKey, language: form.tmdbLanguage, region: form.tmdbRegion },
         indexer: { name: form.indexerName, url: form.indexerUrl, key: form.indexerKey },
+        // Pas de liste tant que les réglages ne sont pas chargés : un envoi vide effacerait les secours.
+        ...(form.backups ? { indexerBackups: form.backups.map(b => ({ name: b.name, url: b.url, key: b.key })), indexerSearchEmpty: form.searchEmpty } : {}),
         downloader: form.downloader, downloadFolder: form.dlFolder.trim(), downloadPaths: form.dlPaths.trim(),
         qbittorrent: { url: form.qbitUrl, user: form.qbitUser, pass: form.qbitPass, savepath: form.qbitSavepath, category: form.qbitCategory },
         mediaServer: form.mediaServer,
@@ -489,7 +520,7 @@ function App() {
       const h = await loadHealth(true);
       const broken = h && ['tmdb', 'indexer', 'qbit', 'media'].some(k => h[k].ok === false);
       const cleared = [...((saved.data && saved.data.cleared) || []), ...(rg.cleared || [])];
-      if (cleared.length) setSmsg({ type: 'warn', text: t('Adresse modifiée : saisissez à nouveau la clé ou le mot de passe de {list} (l\'ancien n\'est jamais envoyé à une autre adresse).', { list: cleared.map(k => ({ qbittorrent: t('client de téléchargement'), plex: 'Plex', jellyfin: 'Jellyfin', indexer: t('indexeur') }[k] || k)).join(', ') }) });
+      if (cleared.length) setSmsg({ type: 'warn', text: t('Adresse modifiée : saisissez à nouveau la clé ou le mot de passe de {list} (l\'ancien n\'est jamais envoyé à une autre adresse).', { list: cleared.map(k => ({ qbittorrent: t('client de téléchargement'), plex: 'Plex', jellyfin: 'Jellyfin', indexer: t('indexeur'), indexerBackups: t('un indexeur de secours') }[k] || k)).join(', ') }) });
       else if (broken) setSmsg({ type: 'warn', text: t('Configuration enregistrée, mais une connexion pose problème : voir ci-dessous.') });
       // Le dossier du client vient d'être connu et le Rangement n'est pas réglé : on le propose tout de suite (une seule fois), au lieu de fermer la page.
       else if (now?.rangement && !hadDir && now.clientDir && rgRef.current?.isEmpty()) {
@@ -976,6 +1007,7 @@ function App() {
             <Field label={t('Nom de l\'indexeur (affiché dans l\'interface)')} value={form.indexerName} onChange={set('indexerName')} placeholder={t('Indexeur')} />
             <Field label={t('URL de l\'indexeur (Torznab)')} value={form.indexerUrl} onChange={set('indexerUrl')} placeholder="http://prowlarr:9696/1/" />
             <Field label={t('Clé API de l\'indexeur') + (status?.indexerKeySet ? t(' (déjà enregistrée)') : '')} type="password" value={form.indexerKey} onChange={set('indexerKey')} placeholder={status?.indexerKeySet ? t('•••••• (laisser vide pour garder)') : t('Collez la clé ici')} />
+            {form.backups && <Backups list={form.backups} searchEmpty={form.searchEmpty} health={health?.indexerBackups} onList={set('backups')} onSearchEmpty={set('searchEmpty')} />}
           </Group>
           <h2 className="sstep"><span>2</span>{t('Télécharger')}</h2>
           <Group title={t('Client de téléchargement')} hint={t('Là où partent les téléchargements. Choisissez celui que vous utilisez ; avec « Dossier surveillé », le fichier .torrent est simplement déposé dans un dossier (rTorrent, aria2, Synology Download Station… le prennent de là).')} h={health?.qbit}>

@@ -3,7 +3,7 @@ use crate::alerts::Alerts;
 use crate::auth::Auth;
 use crate::history::History;
 use crate::http::Res;
-use crate::i18n::{self, t};
+use crate::i18n::{self, t, tf};
 use crate::jellyfin::Jellyfin;
 use crate::matching::Query;
 use crate::mylist::MyList;
@@ -24,6 +24,8 @@ use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Instant;
+
+pub const MAX_BACKUPS: usize = 3;
 
 pub struct AppState {
     pub config: RwLock<Value>,
@@ -301,6 +303,78 @@ impl AppState {
         (self.c("indexer.url"), self.c("indexer.key"))
     }
 
+    // ---- indexeurs : le principal, puis ceux de secours
+    //
+    // Un indexeur de secours n'est interrogé que si le principal est en erreur (ou, si l'option est cochée, s'il ne trouve rien).
+    // Le premier qui a des résultats l'emporte. Pour une recherche par numéro TMDB, on n'accepte d'un secours que les résultats qui
+    // portent CE numéro : un site qui l'ignore renverrait n'importe quoi, et le suivi automatique le téléchargerait.
+
+    /// Indexeurs de secours complets (nom, adresse, clé), dans l'ordre.
+    pub fn backup_indexers(&self) -> Vec<(String, String, String)> {
+        let cfg = self.config.read().unwrap();
+        let text = |v: &Value, k: &str| v[k].as_str().unwrap_or("").trim().to_string();
+        cfg["indexerBackups"]
+            .as_array()
+            .map(|a| a.iter().map(|b| (text(b, "name"), text(b, "url"), text(b, "key"))).filter(|(_, u, k)| !u.is_empty() && !k.is_empty()).take(MAX_BACKUPS).collect())
+            .unwrap_or_default()
+    }
+
+    fn search_when_empty(&self) -> bool {
+        self.config.read().unwrap()["indexerSearchEmpty"].as_bool() == Some(true)
+    }
+
+    async fn with_backups<F, Fut>(&self, tmdb_id: Option<&str>, ask: F) -> Res<Vec<Release>>
+    where
+        F: Fn(String, String) -> Fut,
+        Fut: std::future::Future<Output = Res<Vec<Release>>>,
+    {
+        let (url, key) = self.indexer();
+        let first = ask(url, key).await;
+        if matches!(&first, Ok(r) if !r.is_empty() || !self.search_when_empty()) {
+            return first;
+        }
+        let mut answered = false;
+        for (i, (name, url, key)) in self.backup_indexers().into_iter().enumerate() {
+            let Ok(mut found) = ask(url, key).await else { continue };
+            answered = true;
+            if let Some(id) = tmdb_id {
+                found.retain(|r| r.tmdbid == id);
+            }
+            if !found.is_empty() {
+                self.torznab.label(&found, &if name.is_empty() { tf("Indexeur de secours {n}", &[("n", &(i + 1))]) } else { name });
+                return Ok(found);
+            }
+        }
+        // Le principal est en panne mais un secours a répondu « rien » : ce n'est pas une erreur.
+        if answered && first.is_err() {
+            return Ok(vec![]);
+        }
+        first
+    }
+
+    pub async fn search_releases(&self, title: &str, opts: &Opts) -> Res<Vec<Release>> {
+        let id = opts.tmdb_id.as_deref().filter(|i| !i.is_empty());
+        self.with_backups(id, |u, k| async move { self.torznab.search_releases(&u, &k, title, opts).await }).await
+    }
+
+    pub async fn list_series(&self, tmdb_id: &str) -> Res<Vec<Release>> {
+        self.with_backups(Some(tmdb_id), |u, k| async move { self.torznab.list_series(&u, &k, tmdb_id).await }).await
+    }
+
+    /// Flux des derniers ajouts : celui du principal, sinon (en panne) celui du premier secours qui répond.
+    pub async fn latest_releases(&self, since: i64) -> Res<Feed> {
+        let (url, key) = self.indexer();
+        let first = self.torznab.latest(&url, &key, since).await;
+        if first.is_err() {
+            for (_, url, key) in self.backup_indexers() {
+                if let Ok(feed) = self.torznab.latest(&url, &key, since).await {
+                    return Ok(feed);
+                }
+            }
+        }
+        first
+    }
+
     // ---- serveur de médias (Plex ou Jellyfin)
 
     pub async fn media_presence(&self, items: &[Value]) -> Res<Vec<Value>> {
@@ -383,20 +457,16 @@ impl Deps for LiveDeps {
         if n.is_empty() { t("Indexeur") } else { n }
     }
     async fn latest(&self, since: i64) -> Res<Feed> {
-        let (u, k) = self.state.indexer();
-        self.state.torznab.latest(&u, &k, since).await
+        self.state.latest_releases(since).await
     }
     async fn search_movie(&self, tmdb_id: &str, title: &str) -> Res<Vec<Release>> {
-        let (u, k) = self.state.indexer();
-        self.state.torznab.search_releases(&u, &k, title, &Opts { kind_tv: false, tmdb_id: Some(tmdb_id.to_string()), ..Default::default() }).await
+        self.state.search_releases(title, &Opts { kind_tv: false, tmdb_id: Some(tmdb_id.to_string()), ..Default::default() }).await
     }
     async fn list_series(&self, tmdb_id: &str) -> Res<Vec<Release>> {
-        let (u, k) = self.state.indexer();
-        self.state.torznab.list_series(&u, &k, tmdb_id).await
+        self.state.list_series(tmdb_id).await
     }
     async fn get_file(&self, id: &str) -> Res<Vec<u8>> {
-        let (u, k) = self.state.indexer();
-        self.state.torznab.get_release_file(&u, &k, id).await
+        self.state.torznab.get_release_file(id).await
     }
     async fn qbit_add(&self, buf: &[u8], filename: &str) -> Res<Option<Added>> {
         let s = &self.state;

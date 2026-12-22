@@ -480,5 +480,13 @@
  "Compte Plex relié. Les titres de « Ma liste » sont recopiés dans votre watchlist.": "Cuenta de Plex vinculada. Los títulos de «Mi lista» se están copiando a tu watchlist.",
  "🍿 « Relier mon compte Plex » (page d'accueil) remplace « Ma liste » par votre watchlist Plex.": "🍿 «Vincular mi cuenta de Plex» (página de inicio) sustituye «Mi lista» por tu watchlist de Plex.",
  "⏳ Demandé": "⏳ Pedido",
- "🙋 Demander": "🙋 Pedir"
+ "🙋 Demander": "🙋 Pedir",
+ "Indexeurs de secours (facultatif)": "Indexadores de respaldo (opcional)",
+ "Interrogés quand l'indexeur principal est en panne. Le suivi automatique n'accepte d'eux que les résultats identifiés par leur numéro TMDB, pour ne pas télécharger le mauvais titre.": "Se consultan cuando el indexador principal está caído. El seguimiento automático solo acepta de ellos los resultados con su número TMDB, para no descargar un título equivocado.",
+ "Nom du secours {n}": "Nombre del respaldo {n}",
+ "URL (Torznab)": "URL (Torznab)",
+ "Clé API": "Clave API",
+ "＋ Ajouter un indexeur de secours": "＋ Añadir un indexador de respaldo",
+ "Les interroger aussi quand le principal ne trouve rien": "Consultarlos también cuando el principal no encuentra nada",
+ "un indexeur de secours": "un indexador de respaldo"
 }

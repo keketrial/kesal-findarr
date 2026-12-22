@@ -130,5 +130,7 @@
  "Correspondance des dossiers invalide : {msg}": "Invalid folder mapping: {msg}",
  "🔎 Seulement en VOSTFR : j'attends la version française jusqu'au {date}": "🔎 Only in VOSTFR: waiting for the French version until {date}",
  "Reliez d'abord votre compte Plex.": "Link your Plex account first.",
- "Réservé aux invités.": "For guests only."
+ "Réservé aux invités.": "For guests only.",
+ "Indexeur de secours {n}": "Backup indexer {n}",
+ "Adresse d'indexeur de secours invalide (elle commence par http:// ou https://).": "Invalid backup indexer address (it starts with http:// or https://)."
 }

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.3.6
+
+- **Indexeurs de secours** (⚙️ Réglages → Indexeur, 3 au plus) : si le principal est en panne, l'appli interroge les suivants, chacun avec sa propre clé. Option pour les interroger aussi quand le principal ne trouve rien. « Tester les connexions » dit l'état de chacun.
+- Pour le suivi automatique, seuls les résultats d'un indexeur de secours **portant le numéro TMDB du titre** sont acceptés, pour ne jamais télécharger le mauvais film : un site qui ne fournit pas ce numéro sert surtout à la recherche à la main.
+
 ## 2.3.5
 
 - **Invités avec Plex : leur propre watchlist.** « Relier mon compte Plex » (accueil ou fiche) : l'invité s'identifie sur la page de Plex, puis « Ajouter à ma watchlist Plex » écrit dans sa watchlist, jamais dans celle du propriétaire. « Ma liste » y est recopiée. L'appli garde son jeton dans `/data/plexlinks.json` jusqu'à ce qu'il le délie, que Plex le refuse ou que l'invité soit supprimé.

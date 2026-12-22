@@ -109,6 +109,11 @@ div.poster { cursor: pointer; }
 .sel button.followed { background: #17352a; border: 1px solid var(--ok); color: var(--ok); }
 .plexacc { margin-bottom: 14px; }
 .card.plexacc { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.backups { display: flex; flex-direction: column; gap: 10px; grid-column: 1 / -1; align-items: flex-start; }
+.backup { display: flex; flex-direction: column; gap: 8px; width: 100%; border-top: 1px solid rgba(128,128,128,.25); padding-top: 10px; align-items: flex-start; }
+.backup > div { width: 100%; }
+.backups label.check { display: flex; gap: 8px; align-items: center; }
+.backups label.check input { width: auto; }
 .watchrow { display: flex; gap: 12px; align-items: center; margin-bottom: 8px; }
 .watchrow img { width: 44px; border-radius: 4px; flex: none; }
 

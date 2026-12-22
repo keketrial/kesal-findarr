@@ -130,5 +130,7 @@
  "Correspondance des dossiers invalide : {msg}": "Correspondencia de carpetas no válida: {msg}",
  "🔎 Seulement en VOSTFR : j'attends la version française jusqu'au {date}": "🔎 Solo en VOSTFR: espero la versión francesa hasta el {date}",
  "Reliez d'abord votre compte Plex.": "Primero vincula tu cuenta de Plex.",
- "Réservé aux invités.": "Solo para invitados."
+ "Réservé aux invités.": "Solo para invitados.",
+ "Indexeur de secours {n}": "Indexador de respaldo {n}",
+ "Adresse d'indexeur de secours invalide (elle commence par http:// ou https://).": "Dirección de indexador de respaldo no válida (empieza por http:// o https://)."
 }

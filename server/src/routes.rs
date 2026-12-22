@@ -7,7 +7,7 @@ use crate::mylist::{self, Saved};
 use crate::plexlink::Link;
 use crate::release::*;
 use crate::requests::{self, NewRequest};
-use crate::state::{merge_defined, AppState};
+use crate::state::{merge_defined, AppState, MAX_BACKUPS};
 use crate::tmdb::{platform_name, PLATFORM_KEYS};
 use crate::torznab::{Opts, Release};
 use crate::util::*;
@@ -305,8 +305,37 @@ async fn post_config(State(st): S, Body(mut body): Body) -> Response {
         }
     }
     let mut cleared: Vec<&str> = vec![];
+    let mut body = body;
+    // Indexeurs de secours : la liste envoyée remplace l'ancienne. Une clé laissée vide est reprise, mais seulement pour la même adresse.
+    let backups = body.as_object_mut().and_then(|o| o.remove("indexerBackups"));
+    if let Some(list) = backups.as_ref().and_then(|b| b.as_array()) {
+        if list.iter().any(|b| b["url"].as_str().map(str::trim).map_or(false, |u| !u.is_empty() && !u.starts_with("http://") && !u.starts_with("https://"))) {
+            return err(StatusCode::BAD_REQUEST, t("Adresse d'indexeur de secours invalide (elle commence par http:// ou https://)."));
+        }
+    }
     {
         let mut cfg = st.config.write().unwrap();
+        if let Some(list) = backups.as_ref().and_then(|b| b.as_array()) {
+            let norm = |u: &Value| u.as_str().unwrap_or("").trim().trim_end_matches('/').to_string();
+            let text = |v: &Value| v.as_str().unwrap_or("").trim().to_string();
+            let old = cfg["indexerBackups"].as_array().cloned().unwrap_or_default();
+            let next: Vec<Value> = list
+                .iter()
+                .filter(|b| !norm(&b["url"]).is_empty())
+                .take(MAX_BACKUPS)
+                .map(|b| {
+                    let mut key = text(&b["key"]);
+                    if key.is_empty() {
+                        key = old.iter().find(|o| norm(&o["url"]) == norm(&b["url"])).map(|o| text(&o["key"])).unwrap_or_default();
+                        if key.is_empty() && !old.is_empty() && !cleared.contains(&"indexerBackups") {
+                            cleared.push("indexerBackups");
+                        }
+                    }
+                    json!({ "name": text(&b["name"]), "url": text(&b["url"]), "key": key })
+                })
+                .collect();
+            cfg["indexerBackups"] = json!(next);
+        }
         // Un secret n'est valable que pour l'adresse à laquelle il a été saisi : si l'adresse change sans nouveau secret, l'ancien est
         // effacé (sinon changer l'adresse suffirait à envoyer le mot de passe ou la clé ailleurs).
         let norm = |u: &str| u.trim().trim_end_matches('/').to_string();
@@ -355,6 +384,11 @@ async fn get_config(State(st): S, Extension(me): Me) -> Response {
         return json_res(json!({ "version": env!("CARGO_PKG_VERSION"), "guest": true, "canDownload": can, "client": if can { st.dl_conf().kind.label() } else { "" }, "server": st.active_server(), "mediaServer": st.c("mediaServer"), "lang": i18n::get_lang(), "indexerName": if can { st.c("indexer.name") } else { String::new() } }));
     }
     let set = |p: &str| !st.c(p).is_empty();
+    let (backups, search_empty) = {
+        let cfg = st.config.read().unwrap();
+        let list: Vec<Value> = cfg["indexerBackups"].as_array().map(|a| a.iter().map(|b| json!({ "name": b["name"], "url": b["url"], "keySet": b["key"].as_str().map_or(false, |k| !k.is_empty()) })).collect()).unwrap_or_default();
+        (list, cfg["indexerSearchEmpty"].as_bool() == Some(true))
+    };
     let category = { let c = st.c("qbittorrent.category"); if c.is_empty() { "arr".to_string() } else { c } };
     let release_lang = { let l = st.c("releaseLang").to_lowercase(); if l == "vostfr" || l == "any" { l } else { "fr".to_string() } };
     let (speed, processing) = {
@@ -365,6 +399,7 @@ async fn get_config(State(st): S, Extension(me): Me) -> Response {
         "version": env!("CARGO_PKG_VERSION"),
         "publicUrl": st.c("publicUrl"),
         "indexerName": st.c("indexer.name"), "indexerUrl": st.c("indexer.url"), "indexerKeySet": set("indexer.key"),
+        "indexerBackups": backups, "indexerSearchEmpty": search_empty,
         "tmdbLanguage": st.c("tmdb.language"), "tmdbRegion": st.c("tmdb.region"),
         "downloader": st.dl_conf().kind.id(), "downloadFolder": st.c("downloadFolder"), "downloadPaths": st.c("downloadPaths"),
         "qbitUrl": st.c("qbittorrent.url"), "qbitUser": st.c("qbittorrent.user"),
@@ -408,7 +443,16 @@ async fn check_connections(st: &AppState) -> Value {
         Ok(tf("{srv} connecté : {detail}", &[("detail", &detail)]))
     });
     let (tm, ix, qb, md) = futures::join!(tm, ix, qb, md);
-    json!({ "tmdb": tm, "indexer": ix, "qbit": qb, "media": md, "server": srv, "client": dlc.kind.label(), "clientId": dlc.kind.id() })
+    let secours = join_all(st.backup_indexers().into_iter().map(|(name, url, key)| async move {
+        let label = if name.is_empty() { t("Indexeur") } else { name };
+        let r = st.torznab.ping(&url, &key).await;
+        match r {
+            Ok(()) => json!({ "name": label, "url": url, "ok": true, "msg": tf("{site} répond.", &[("site", &label)]) }),
+            Err(e) => json!({ "name": label, "url": url, "ok": false, "msg": e.msg.replace(&st.torznab.name(), &label) }),
+        }
+    }))
+    .await;
+    json!({ "indexerBackups": secours, "tmdb": tm, "indexer": ix, "qbit": qb, "media": md, "server": srv, "client": dlc.kind.label(), "clientId": dlc.kind.id() })
 }
 
 /// Gardé 60 s : l'en-tête interroge à chaque ouverture de la page ; ?fresh=1 (bouton « Tester ») force une vraie vérification.
@@ -780,11 +824,10 @@ fn plan_for(st: &AppState, releases: &[Release], s: &crate::tmdb::Season, plex_c
 /// Vue d'ensemble d'une série : pour chaque saison, l'indexeur (pack complet / épisodes / rien) et Plex.
 /// lite = sans interroger l'indexeur (invité qui ne peut pas télécharger : seule la présence sur le serveur de médias compte).
 async fn overview(st: &AppState, tmdb_id: &str, titles: &[String], lite: bool) -> Res<Value> {
-    let (idx_url, idx_key) = st.indexer();
     let tmdb_key = st.tmdb_key();
     let (details, releases, on_plex) = futures::join!(
         st.tmdb.tv_details(&tmdb_key, tmdb_id),
-        async { if lite { Ok(vec![]) } else { st.torznab.list_series(&idx_url, &idx_key, tmdb_id).await } },
+        async { if lite { Ok(vec![]) } else { st.list_series(tmdb_id).await } },
         async { st.media_seasons(titles, Some(tmdb_id)).await.ok() }
     );
     let (details, releases) = (details?, releases?);
@@ -849,7 +892,6 @@ async fn search(State(st): S, q: Q) -> Response {
 }
 
 async fn search_inner(st: &AppState, q: &Q, title: &str) -> Res<Value> {
-    let (url, key) = st.indexer();
     let is_tv = q.get("type") == Some("tv");
     let tmdb_id = q.get("tmdbId").map(String::from);
     let season = q.get("season").map(String::from);
@@ -859,14 +901,14 @@ async fn search_inner(st: &AppState, q: &Q, title: &str) -> Res<Value> {
     let mut releases: Vec<Release> = vec![];
     // 1) Recherche exacte par identifiant TMDB (la plupart des indexeurs le gèrent) : uniquement le bon film / la bonne série.
     if let Some(id) = &tmdb_id {
-        releases = st.torznab.search_releases(&url, &key, title, &opts).await?.into_iter().filter(|r| r.tmdbid.is_empty() || r.tmdbid == *id).collect();
+        releases = st.search_releases(title, &opts).await?.into_iter().filter(|r| r.tmdbid.is_empty() || r.tmdbid == *id).collect();
     }
     // 2) Repli par texte (titre français + titre original), en écartant les résultats d'un autre TMDB.
     if releases.is_empty() {
         let year = q.get("year");
         let queries: Vec<String> = titles.iter().map(|t| if is_tv { t.clone() } else { format!("{t}{}", year.map(|y| format!(" {y}")).unwrap_or_default()).trim().to_string() }).collect();
         let o2 = Opts { tmdb_id: None, ..opts.clone() };
-        let batches = futures::future::try_join_all(queries.iter().map(|qq| st.torznab.search_releases(&url, &key, qq, &o2))).await?;
+        let batches = futures::future::try_join_all(queries.iter().map(|qq| st.search_releases(qq, &o2))).await?;
         let mut seen = HashSet::new();
         releases = batches.into_iter().flatten().filter(|r| seen.insert(r.id.clone())).filter(|r| tmdb_id.as_ref().map(|id| r.tmdbid.is_empty() || r.tmdbid == *id).unwrap_or(true)).collect();
     }
@@ -970,9 +1012,8 @@ async fn download(State(st): S, Extension(me): Me, Body(b): Body) -> Response {
         return err(StatusCode::BAD_REQUEST, t("releaseId requis"));
     }
     let id = js_str(&b["releaseId"]);
-    let (url, key) = st.indexer();
     let r: Res<Value> = async {
-        let buf = st.torznab.get_release_file(&url, &key, &id).await?;
+        let buf = st.torznab.get_release_file(&id).await?;
         let ok = st.dl.add(&st.dl_conf(), &buf, &format!("release-{id}.torrent")).await?;
         let Some(ok) = ok else { return Err(AppError::new(tf("{client} a refusé le fichier", &[("client", &st.dl_conf().kind.label())]))) };
         let (name, size) = st.torznab.release_info(&id);

@@ -80,6 +80,8 @@ Tout est dans ⚙️ Réglages ; les variables d'environnement ne servent que de
 | `RELEASE_LANG` | `fr` (défaut : français d'abord, VOSTFR en dernier), `vostfr` ou `any` (seulement codec et sources) ; réglable aussi dans ⚙️ Réglages |
 | `AUTH=off` | Désactive le mot de passe (seulement si un proxy d'authentification est devant) |
 
+**Indexeurs de secours.** Dans ⚙️ Réglages → Indexeur, ajoutez-en jusqu'à 3 : ils sont interrogés quand le principal est en panne (et, en option, quand il ne trouve rien). Le suivi automatique n'accepte d'eux que les résultats portant le numéro TMDB du titre.
+
 Plex, Jellyfin ou votre client de téléchargement sur la machine hôte : utilisez `http://host.docker.internal:PORT`. Un fichier `docker-compose.override.yml` (ignoré par git) permet d'ajouter vos réseaux Docker ou un DNS.
 
 ### Rangement des téléchargements (facultatif)

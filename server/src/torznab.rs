@@ -26,6 +26,9 @@ struct Link {
     link: String,
     name: String,
     size: f64,
+    /// La clé et le nom de l'indexeur qui a donné ce lien : la clé d'un indexeur ne part jamais chez un autre.
+    token: String,
+    site: String,
 }
 
 /// Une entrée du flux : champs utiles seulement.
@@ -206,7 +209,7 @@ impl Torznab {
             if links.len() >= MAX_LINKS {
                 links.shift_remove_index(0);
             }
-            links.insert(id.clone(), Link { link, name: item.title.clone(), size });
+            links.insert(id.clone(), Link { link, name: item.title.clone(), size, token: token.to_string(), site: self.name() });
         }
         Some(Release {
             id,
@@ -337,10 +340,19 @@ impl Torznab {
         r.map_err(|e| self.map_error(base, e, true))
     }
 
-    pub async fn get_release_file(&self, base: &str, token: &str, id: &str) -> Res<Vec<u8>> {
-        self.need_config(base, token)?;
-        let link = self.links.lock().unwrap().get(id).map(|l| l.link.clone());
-        let Some(link) = link else { return Err(AppError::new(t("Résultat expiré : relancez la recherche puis cliquez sur Récupérer."))) };
+    /// Indexeur de secours : le nom à noter sur les liens qu'il vient de donner (pour les messages d'erreur).
+    pub fn label(&self, releases: &[Release], site: &str) {
+        let mut links = self.links.lock().unwrap();
+        for r in releases {
+            if let Some(l) = links.get_mut(&r.id) {
+                l.site = site.to_string();
+            }
+        }
+    }
+
+    pub async fn get_release_file(&self, id: &str) -> Res<Vec<u8>> {
+        let found = self.links.lock().unwrap().get(id).cloned();
+        let Some(Link { link, token, site, .. }) = found else { return Err(AppError::new(t("Résultat expiré : relancez la recherche puis cliquez sur Récupérer."))) };
         let r = self
             .patient(|| send(client().get(&link).header("Authorization", format!("Bearer {token}")), 30_000))
             .await;
@@ -354,13 +366,13 @@ impl Torznab {
             }
             Err(e) => {
                 if e.is_auth() {
-                    return Err(AppError::new(tf("Clé API {site} invalide ou expirée", &[("site", &self.name())])));
+                    return Err(AppError::new(tf("Clé API {site} invalide ou expirée", &[("site", &site)])));
                 }
                 if e.status == Some(429) {
-                    return Err(AppError::new(self.too_many_message()));
+                    return Err(AppError::new(tf("{site} limite les demandes (trop rapprochées) : réessayez dans une minute.", &[("site", &site)])));
                 }
-                if let Some(u) = self.unreachable_err(base, &e) {
-                    return Err(u);
+                if is_unreachable(&e) {
+                    return Err(AppError::new(tf("{site} injoignable ({url}) : vérifiez l'adresse (le domaine est peut-être bloqué par votre DNS).", &[("site", &site), ("url", &url::Url::parse(&link).ok().and_then(|u| u.host_str().map(String::from)).unwrap_or_default())])));
                 }
                 Err(AppError::new(tf("Erreur récupération du fichier : {msg}", &[("msg", &e.msg)])))
             }

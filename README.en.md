@@ -80,6 +80,8 @@ Everything is in ⚙️ Settings; environment variables are only starting values
 | `RELEASE_LANG` | `fr` (default: French first, VOSTFR last), `vostfr` or `any` (codec and seeders only); also in ⚙️ Settings |
 | `AUTH=off` | Disables the password (only if an authenticating proxy is in front) |
 
+**Backup indexers.** In ⚙️ Settings → Indexer, add up to 3: they are queried when the main one is down (and, optionally, when it finds nothing). Automatic follow-up only accepts their results carrying the title's TMDB number.
+
 Plex, Jellyfin or your download client on the Docker host: use `http://host.docker.internal:PORT`. A `docker-compose.override.yml` file (git-ignored) lets you add your Docker networks or a DNS.
 
 ### Organizing downloads (optional)
