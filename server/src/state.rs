@@ -1,4 +1,5 @@
 //! État partagé de l'application : réglages, services, petits caches.
+use crate::pushes::{Event, Note, Pushes};
 use crate::alerts::Alerts;
 use crate::auth::Auth;
 use crate::history::History;
@@ -39,6 +40,7 @@ pub struct AppState {
     pub requests: Requests,
     pub mylist: MyList,
     pub plexlinks: PlexLinks,
+    pub pushes: Arc<Pushes>,
     pub auth: Auth,
     pub watcher: OnceLock<Arc<Watcher>>,
     pub alerts: OnceLock<Alerts>,
@@ -142,6 +144,7 @@ impl AppState {
             requests: Requests::new(dir("requests.json", "REQUESTS_FILE")),
             mylist: MyList::new(dir("mylist.json", "MYLIST_FILE")),
             plexlinks: PlexLinks::new(dir("plexlinks.json", "PLEXLINKS_FILE")),
+            pushes: Arc::new(Pushes::new(dir("notify.json", "NOTIFY_FILE"))),
             auth,
             watcher: OnceLock::new(),
             alerts: OnceLock::new(),
@@ -153,6 +156,7 @@ impl AppState {
         });
         state.mylist.prune(&state.auth.guest_ids());
         state.plexlinks.prune(&state.auth.guest_ids());
+        state.pushes.prune(&state.auth.guest_ids());
         if let Some(l) = state.cfg("lang").filter(|l| !l.is_empty()) {
             i18n::set_lang(&l);
         }
@@ -398,7 +402,18 @@ impl AppState {
         let items: Vec<Value> = pending.iter().map(|(_, v)| v.clone()).collect();
         let Ok(found) = self.media_presence(&items).await else { return 0 };
         let ids: Vec<String> = pending.iter().zip(found.iter()).filter(|(_, f)| f["present"].as_bool() == Some(true)).map(|((id, _), _)| id.clone()).collect();
-        self.requests.close_present(&ids)
+        let (closed, arrived) = self.requests.close_present(&ids);
+        for r in arrived {
+            self.tell_requesters(&r, t("C'est disponible !"), tf("{title} est maintenant sur {srv}.", &[("title", &r.title)]));
+        }
+        closed
+    }
+
+    /// Prévient sur leurs appareils les invités qui ont fait cette demande.
+    pub fn tell_requesters(&self, r: &crate::requests::Request, title: String, body: String) {
+        for by in &r.by {
+            self.pushes.guest(&by.id, Note { title: title.clone(), body: body.clone(), url: "/#search" });
+        }
     }
 
     pub async fn media_check(&self, q: &Query) -> Res<Map<String, Value>> {
@@ -483,5 +498,8 @@ impl Deps for LiveDeps {
     }
     fn history_add(&self, entry: Value) {
         self.state.history.add(entry);
+    }
+    fn grabbed(&self, label: &str, name: &str) {
+        self.state.pushes.owner(Event::Download, Note { title: t("Téléchargement lancé"), body: format!("{label} : {name}"), url: "/#history" });
     }
 }

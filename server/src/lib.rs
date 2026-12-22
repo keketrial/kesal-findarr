@@ -11,6 +11,7 @@ pub mod mylist;
 pub mod net;
 pub mod plex;
 pub mod plexlink;
+pub mod pushes;
 pub mod downloader;
 pub mod qbit;
 pub mod mcp;

@@ -97,6 +97,8 @@ pub trait Deps: Send + Sync {
     async fn media_check(&self, q: &Query) -> Res<Map<String, Value>>;
     async fn tv_details(&self, id: &str) -> Res<TvDetails>;
     fn history_add(&self, entry: Value);
+    /// Le suivi automatique vient d'envoyer une version au client de téléchargement.
+    fn grabbed(&self, _label: &str, _name: &str) {}
 }
 
 struct WState {
@@ -306,6 +308,9 @@ impl Watcher {
         let ok = self.deps.qbit_add(&buf, &format!("release-{}.torrent", rel.id)).await?;
         let Some(ok) = ok else { return Err(AppError::new(t("Le client de téléchargement a refusé le fichier"))) };
         self.deps.history_add(json!({ "name": rel.name, "size": rel.size, "source": "auto", "status": if ok == Added::Duplicate { "duplicate" } else { "added" }, "label": label }));
+        if ok != Added::Duplicate {
+            self.deps.grabbed(label, &rel.name);
+        }
         self.log(if ok == Added::Duplicate { tf("ℹ️ {label} : déjà dans le client de téléchargement ({name})", &[("label", &label), ("name", &rel.name)]) } else { format!("📥 {label} : {}", rel.name) });
         Ok(())
     }

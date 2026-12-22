@@ -116,6 +116,8 @@ Par défaut, **un invité ne peut pas télécharger**. Cochez « Peut téléchar
 **Ma liste.** Tant qu'il n'a pas relié de compte Plex, ou avec Jellyfin, un invité dispose de sa propre liste « à voir » — bouton **☆ Ma liste** sur les résultats de recherche, sur la fiche d'un titre et sur les cartes du calendrier. Elle s'affiche sur son accueil avec l'état de chaque titre (« ✅ Disponible sur Plex » ou « Pas encore sur Plex »), fonctionne aussi avec Jellyfin, et personne d'autre ne la voit. 200 titres au plus ; supprimer l'invité efface sa liste.
 
 **Demandes.** Un invité sans droit de téléchargement voit, sur la fiche d'un titre absent de Plex ou Jellyfin, un bouton **🙋 Faire une demande** (avec une précision facultative). Vous les recevez dans l'onglet **🙋 Demandes** (pastille du nombre, bandeau sur l'accueil) : un seul dossier par titre même si plusieurs invités le demandent, avec la mention « déjà sur Plex » si le titre est arrivé entre-temps. « Ouvrir la fiche » mène aux versions disponibles ; « ✓ Traitée » ou « ✕ Refuser » informe l'invité, qui suit l'état dans « Mes demandes » sur son accueil. Vingt demandes en attente au plus par invité.
+**Notifications.** Le propriétaire (⚙️ Réglages → **🔔 Notifications**) et chaque invité (sur son accueil) peuvent les activer sur leur téléphone ou leur ordinateur, sans application à installer. Le propriétaire est prévenu d'une nouvelle demande et d'un téléchargement lancé (suivi automatique ou invité) ; l'invité, quand sa demande est disponible, acceptée ou refusée. Le propriétaire peut aussi recevoir ces messages par **Home Assistant**, **ntfy** ou **Discord**. Les notifications sur l'appareil demandent une adresse en **https** ; sur iPhone et iPad, il faut d'abord ajouter l'appli à l'écran d'accueil (bouton Partager) et l'ouvrir depuis cette icône.
+
 ## Sécurité
 
 - Un mot de passe protège toute l'interface et toute l'API ; cinq essais ratés bloquent l'adresse 15 minutes. Des comptes « invités » facultatifs ouvrent un accès limité (voir plus haut).
@@ -124,6 +126,8 @@ Par défaut, **un invité ne peut pas télécharger**. Cochez « Peut téléchar
 ## Vie privée
 
 L'application contacte seulement : TMDB (vos recherches et les identifiants des titres), votre indexeur, Plex ou Jellyfin et le client de téléchargement que vous avez configurés. Votre navigateur charge les affiches depuis `image.tmdb.org`. Rien d'autre : pas de compteur d'installations, pas de vérification de mise à jour.
+
+Si vous activez les notifications : sur un appareil, elles passent par le service du navigateur (Google, Mozilla, Apple ou Microsoft), **chiffrées** de bout en bout ; par Home Assistant, ntfy ou Discord, le texte (titre demandé, nom de l'invité) est envoyé au service que vous avez choisi. Les jetons et les appareils inscrits sont dans `/data/notify.json`.
 
 ## Limites
 

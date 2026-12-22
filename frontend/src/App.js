@@ -5,6 +5,7 @@ import Seasons from './Seasons';
 import History from './History';
 import Requests from './Requests';
 import Tutorial from './Tutorial';
+import Notifications, { leaveDevice } from './Notifications';
 import Invite, { genPassword } from './Invite';
 import RangementSettings from './RangementSettings';
 import { SiteContext, AccessContext } from './site';
@@ -184,7 +185,7 @@ function MyList({ items, onOpen, onRemove, mine, onAsk }) {
       {shown.map(r => {
         const p = present[key(r)];
         return (
-          <div key={key(r)} className="card arow">
+          <div key={key(r)} className="card arow mlrow">
             <div role="button" tabIndex={0} className="amain" onClick={() => onOpen(asItem(r))} onKeyDown={e => { if (e.key === 'Enter') onOpen(asItem(r)); }}>
               {r.poster ? <img src={r.poster} alt="" /> : <div className="noimg" />}
               <div className="atxt">
@@ -978,7 +979,7 @@ function App() {
           </>}
           {!isGuest && <button className={'ghost' + (view === 'settings' ? ' on' : '')} aria-current={view === 'settings' ? 'page' : undefined}
             onClick={() => (view === 'settings' ? leaveSettings() : go('settings'))}>{t('⚙️ Réglages')}</button>}
-          <button className="ghost" title={t('Se déconnecter')} onClick={async () => { await axios.post('/api/auth/logout'); window.location.reload(); }}>⎋</button>
+          <button className="ghost" title={t('Se déconnecter')} onClick={async () => { await leaveDevice(); await axios.post('/api/auth/logout'); window.location.reload(); }}>⎋</button>
         </div>
       </header>
 
@@ -1137,6 +1138,7 @@ function App() {
               {invite && <div ref={inviteRef}><Invite inv={invite} url={siteUrl} onClose={() => setInvite(null)} /></div>}
             </section>
           )}
+          <Notifications />
           <section className="group">
             <details>
               <summary style={{ cursor: 'pointer' }}><b>{t('Changer le mot de passe')}</b></summary>
@@ -1229,6 +1231,7 @@ function App() {
       )}
 
       {isGuest && account.available && !results && !selected && !person && <PlexAccount account={account} onLink={linkPlex} onUnlink={unlinkPlex} />}
+      {isGuest && !results && !selected && !person && <Notifications guest />}
       {isGuest && shownList.length > 0 && !results && !selected && !person && <MyList items={shownList} onOpen={openFromCalendar} onRemove={toggleMyList} mine={mine} onAsk={canGet ? null : askNow} />}
       {isGuest && mine.length > 0 && !results && !selected && !person && <MyRequests items={mine} onOpen={openFromCalendar} />}
 
@@ -1280,7 +1283,7 @@ function App() {
             <div><b>{selected.title}</b> <span className="small">({selected.year}) — {kindName(selected.type)}</span></div>
             <div className="small" style={{ marginTop: 6 }}>{selected.overview.slice(0, 220)}{selected.overview.length > 220 ? '…' : ''}</div>
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-end' }}>
+          <div className="selacts">
             {fromPerson
               ? <button className="ghost" onClick={() => goBack(() => { resetSelection(); setPerson(fromPerson); })}>← {fromPerson.name}</button>
               : <button className="ghost" onClick={() => goBack(resetSelection)}>{t('← Autre résultat')}</button>}

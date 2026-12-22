@@ -116,6 +116,8 @@ Por defecto, **un invitado no puede descargar**. Marca «Puede descargar» en su
 **Mi lista.** Mientras no haya vinculado una cuenta de Plex, o con Jellyfin, un invitado tiene su propia lista «para ver» — botón **☆ Mi lista** en los resultados de búsqueda, en la ficha de un título y en las tarjetas del calendario. Aparece en su inicio con el estado de cada título («✅ Disponible en Plex» o «Aún no está en Plex»), también funciona con Jellyfin y nadie más la ve. Máximo 200 títulos; borrar al invitado borra su lista.
 
 **Solicitudes.** Un invitado sin derecho de descarga ve un botón **🙋 Hacer una solicitud** (con una nota opcional) en la ficha de un título que no está en Plex o Jellyfin. Las recibes en la pestaña **🙋 Solicitudes** (contador, aviso en la página de inicio): una sola entrada por título aunque varios invitados lo pidan, con la mención «ya está en Plex» si llegó entretanto. «Abrir la ficha» lleva a las versiones disponibles; «✓ Atendida» o «✕ Rechazar» informa al invitado, que sigue el estado en «Mis solicitudes» en su inicio. Como máximo veinte solicitudes pendientes por invitado.
+**Notificaciones.** El propietario (⚙️ Ajustes → **🔔 Notificaciones**) y cada invitado (en su página de inicio) pueden activarlas en su teléfono u ordenador, sin instalar ninguna aplicación. El propietario recibe un aviso de cada solicitud nueva y de cada descarga iniciada (seguimiento automático o invitado); el invitado, cuando su solicitud está disponible, aceptada o rechazada. El propietario también puede recibirlos por **Home Assistant**, **ntfy** o **Discord**. Las notificaciones en el dispositivo necesitan una dirección **https**; en iPhone y iPad hay que añadir primero la aplicación a la pantalla de inicio (botón Compartir) y abrirla desde ese icono.
+
 ## Seguridad
 
 - Una contraseña protege toda la interfaz y toda la API; cinco intentos fallidos bloquean la dirección 15 minutos. Unas cuentas de «invitados» opcionales dan un acceso limitado (ver arriba).
@@ -124,6 +126,8 @@ Por defecto, **un invitado no puede descargar**. Marca «Puede descargar» en su
 ## Privacidad
 
 La aplicación solo contacta con: TMDB (tus búsquedas y los identificadores de los títulos) y con el indexador, Plex o Jellyfin y cliente de descargas que hayas configurado. Tu navegador carga los pósteres desde `image.tmdb.org`. Nada más: sin contador de instalaciones, sin comprobación de actualizaciones.
+
+Si activas las notificaciones: en un dispositivo pasan por el servicio del navegador (Google, Mozilla, Apple o Microsoft), **cifradas** de extremo a extremo; por Home Assistant, ntfy o Discord, el texto (título solicitado, nombre del invitado) se envía al servicio que hayas elegido. Los tokens y los dispositivos registrados se guardan en `/data/notify.json`.
 
 ## Limitaciones
 

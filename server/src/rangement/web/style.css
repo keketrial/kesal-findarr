@@ -163,11 +163,15 @@ input:focus,select:focus{outline:2px solid var(--accent);outline-offset:-1px}
 
 /* Affiché dans un onglet de kesal-findarr : pas de titre ni de pied de page en double. */
 html.embed .brand, html.embed .foot { display: none; }
-/* Dans findarr (thème sombre) : mêmes couleurs que l'appli autour, quel que soit le thème du navigateur. */
-html.embed{color-scheme:dark;
+/* Dans findarr : mêmes couleurs que l'appli autour, claires ou sombres comme l'appareil. */
+html.embed{color-scheme:light dark;
+  --bg:#f3f4f8; --card:#ffffff; --ink:#1a1e2b; --muted:#596073; --line:#d9dce6;
+  --accent:#3b5bdb; --accent-ink:#ffffff; --ok:#0d7a4d; --okbg:#e2f5ea; --warn:#915500; --warnbg:#fcefd5;
+  --bad:#c62828; --badbg:#fde8e8; --info:#1d4ed8; --infobg:#e6ecff; --dup:#6d28d9; --dupbg:#f0eafd; --shadow:none}
+@media (prefers-color-scheme:dark){html.embed{
   --bg:#0f1117; --card:#181b24; --ink:#e6e8ef; --muted:#8b91a3; --line:#272b38;
   --accent:#6f8cff; --accent-ink:#0b1220; --ok:#4ade80; --okbg:#10291b; --warn:#fbbf24; --warnbg:#2f2410;
-  --bad:#f87171; --badbg:#321616; --info:#8ab4ff; --infobg:#14223d; --dup:#c4b5fd; --dupbg:#241b3f; --shadow:none}
+  --bad:#f87171; --badbg:#321616; --info:#8ab4ff; --infobg:#14223d; --dup:#c4b5fd; --dupbg:#241b3f}}
 html.embed .top{position:static;border-radius:12px;border:1px solid var(--line)}
 
 /* Dans les réglages de l'appli : seulement la vue Réglages, sans en-tête ni onglets ni pied de page */

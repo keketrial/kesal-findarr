@@ -45,6 +45,8 @@ fn allow(list: &[(&'static str, &str)]) -> Allow {
 // Ce qu'un invité peut appeler. Liste blanche : une route ajoutée plus tard reste fermée aux invités tant qu'on ne l'ouvre pas ici.
 static GUEST_ALWAYS: LazyLock<Allow> = LazyLock::new(|| {
     allow(&[
+        ("GET", r"^/api/notify$"), // ses propres appareils seulement
+        ("POST", r"^/api/notify/(subscribe|unsubscribe|test)$"),
         ("GET", r"^/api/config$"), // version réduite
         ("GET", r"^/api/tmdb/"),
         ("POST", r"^/api/media/(presence|batch)$"),

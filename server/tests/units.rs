@@ -341,9 +341,9 @@ fn demandes_traitee_ou_refusee_puis_une_nouvelle_demande_du_meme_titre_est_possi
     let rq = Requests::new(file(&d, "r.json"));
     rq.add(nr("movie", "438631", "Dune", ""), "s1", "Sophie");
     let id = rq.list()[0].id.clone();
-    assert!(!rq.set_status(&id, "inconnu"));
-    assert!(!rq.set_status("nimporte", "done"));
-    assert!(rq.set_status(&id, "declined"));
+    assert!(rq.set_status(&id, "inconnu").is_none());
+    assert!(rq.set_status("nimporte", "done").is_none());
+    assert!(rq.set_status(&id, "declined").is_some());
     assert_eq!(rq.list()[0].status, "declined");
     assert_eq!(rq.pending_count(), 0);
     rq.add(nr("movie", "438631", "Dune", ""), "s1", "Sophie");

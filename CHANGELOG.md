@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.3.7
+
+- **Notifications** sur téléphone et ordinateur, sans application à installer : le propriétaire est prévenu d'une demande ou d'un téléchargement lancé, l'invité quand sa demande est disponible, acceptée ou refusée. Le propriétaire peut aussi les recevoir par Home Assistant, ntfy ou Discord.
+- **Icône** et installation sur l'écran d'accueil (nécessaire pour les notifications sur iPhone).
+- **Mode jour et nuit** : l'appli (et l'onglet Rangement) est claire ou sombre selon le réglage du téléphone ou de l'ordinateur. Rien à choisir.
+- **Fiche d'un titre sur téléphone** : les boutons passent sous le résumé, qui n'est plus écrasé dans une colonne étroite.
+- Affiches aux coins arrondis.
+
 ## 2.3.6
 
 - **Indexeurs de secours** (⚙️ Réglages → Indexeur, 3 au plus) : si le principal est en panne, l'appli interroge les suivants, chacun avec sa propre clé. Option pour les interroger aussi quand le principal ne trouve rien. « Tester les connexions » dit l'état de chacun.

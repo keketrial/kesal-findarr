@@ -132,5 +132,18 @@
  "Reliez d'abord votre compte Plex.": "Primero vincula tu cuenta de Plex.",
  "Réservé aux invités.": "Solo para invitados.",
  "Indexeur de secours {n}": "Indexador de respaldo {n}",
- "Adresse d'indexeur de secours invalide (elle commence par http:// ou https://).": "Dirección de indexador de respaldo no válida (empieza por http:// o https://)."
+ "Adresse d'indexeur de secours invalide (elle commence par http:// ou https://).": "Dirección de indexador de respaldo no válida (empieza por http:// o https://).",
+ "C'est disponible !": "¡Ya está disponible!",
+ "{title} est maintenant sur {srv}.": "{title} ya está en {srv}.",
+ "Téléchargement lancé": "Descarga iniciada",
+ "Demande refusée": "Solicitud rechazada",
+ "Votre demande « {title} » a été refusée.": "Tu solicitud de «{title}» ha sido rechazada.",
+ "Demande acceptée": "Solicitud aceptada",
+ "Votre demande « {title} » a été traitée.": "Tu solicitud de «{title}» ha sido atendida.",
+ "Nouvelle demande": "Nueva solicitud",
+ "{name} demande {title}.": "{name} pide {title}.",
+ "Valeur invalide : {field}": "Valor no válido: {field}",
+ "Cet appareil ne peut pas être inscrit aux notifications.": "Este dispositivo no puede registrarse para las notificaciones.",
+ "Essai": "Prueba",
+ "Les notifications fonctionnent.": "Las notificaciones funcionan."
 }

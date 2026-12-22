@@ -1,6 +1,6 @@
 [package]
 name = "kesal-findarr"
-version = "2.3.6"
+version = "2.3.7"
 edition = "2021"
 description = "Cherche films, séries et acteurs (TMDB), vérifie Plex/Jellyfin, envoie la meilleure version à qBittorrent via un indexeur Torznab"
 license = "GPL-3.0-or-later"
@@ -35,6 +35,9 @@ anyhow = "1"
 toml = "0.8"
 deunicode = "1"
 base64 = "0.22"
+p256 = { version = "0.13", features = ["ecdh", "ecdsa"] }
+aes-gcm = "0.10"
+hkdf = "0.12"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"

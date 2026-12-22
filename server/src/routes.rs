@@ -1,4 +1,5 @@
 //! Les routes /api (l'interface web les appelle telles quelles : mêmes adresses, mêmes réponses que l'ancienne version Node).
+use crate::pushes::{self, Event, Note};
 use crate::auth::{Reply, Verdict, Who};
 use crate::http::{AppError, Res};
 use crate::i18n::{self, t, tf};
@@ -180,6 +181,12 @@ pub fn router(st: Arc<AppState>) -> Router {
         .route("/api/requests", get(requests_list).post(requests_add))
         .route("/api/requests/mine", get(requests_mine))
         .route("/api/requests/:id", post(requests_set).delete(requests_remove))
+        // notifications
+        .route("/api/notify", get(notify_get))
+        .route("/api/notify/settings", post(notify_settings))
+        .route("/api/notify/subscribe", post(notify_subscribe))
+        .route("/api/notify/unsubscribe", post(notify_unsubscribe))
+        .route("/api/notify/test", post(notify_test))
         .route("/api/mylist", get(mylist_list).post(mylist_add))
         .route("/api/mylist/:type/:id", delete(mylist_remove))
         .route("/api", axum::routing::any(not_found))
@@ -242,7 +249,17 @@ async fn guests_add(State(st): S, Body(b): Body) -> Response {
 }
 
 async fn guests_patch(State(st): S, Path(id): Path<String>, Body(b): Body) -> Response {
-    reply(blocking(move || st.auth.guest_patch(&id, &b)).await)
+    let new_password = b.get("password").is_some();
+    let r = blocking({
+        let (st, id) = (st.clone(), id.clone());
+        move || st.auth.guest_patch(&id, &b)
+    })
+    .await;
+    // Nouveau mot de passe = accès repris : les anciens appareils ne reçoivent plus rien.
+    if new_password && r.status == 200 {
+        st.pushes.forget(&id);
+    }
+    reply(r)
 }
 
 async fn guests_delete(State(st): S, Path(id): Path<String>) -> Response {
@@ -254,6 +271,7 @@ async fn guests_delete(State(st): S, Path(id): Path<String>) -> Response {
     if let Some(id) = removed {
         st.mylist.forget(&id);
         st.plexlinks.forget(&id);
+        st.pushes.forget(&id);
     }
     reply(r)
 }
@@ -1022,6 +1040,12 @@ async fn download(State(st): S, Extension(me): Me, Body(b): Body) -> Response {
             entry["by"] = json!(g.name);
         }
         // `by` vient avant `status` dans l'ancienne version : l'ordre des champs n'a pas d'importance pour l'interface.
+        if let Some(g) = me.as_ref().and_then(|w| w.guest.as_ref()) {
+            if ok != crate::qbit::Added::Duplicate {
+                let body = format!("{} : {}", g.name, entry["name"].as_str().unwrap_or(""));
+                st.pushes.owner(Event::Download, Note { title: t("Téléchargement lancé"), body, url: "/#history" });
+            }
+        }
         st.history.add(entry);
         Ok(json!({ "ok": true, "duplicate": ok == crate::qbit::Added::Duplicate }))
     }
@@ -1119,9 +1143,19 @@ async fn requests_add(State(st): S, Extension(me): Me, Body(b): Body) -> Respons
     let Some(g) = me.as_ref().and_then(|w| w.guest.as_ref()) else { return err(StatusCode::BAD_REQUEST, t("Seuls les invités font des demandes.")) };
     let Some((kind, tmdb_id, title, year, poster)) = checked(&b) else { return err(StatusCode::BAD_REQUEST, t("id, type et title requis")) };
     let note: String = js_str(&b["note"]).trim().chars().take(200).collect();
+    let label = if year.is_empty() { title.clone() } else { format!("{title} ({year})") };
+    let mut text = tf("{name} demande {title}.", &[("name", &g.name), ("title", &label)]);
+    if !note.is_empty() {
+        text = format!("{text} « {note} »");
+    }
     match st.requests.add(NewRequest { kind, tmdb_id, title, year, poster, note }, &g.id, &g.name) {
         requests::Added::Full => err(StatusCode::TOO_MANY_REQUESTS, tf("Trop de demandes en attente ({n} maximum).", &[("n", &requests::MAX_PENDING)])),
-        requests::Added::Done { duplicate } => json_res(json!({ "ok": true, "duplicate": duplicate })),
+        requests::Added::Done { duplicate } => {
+            if !duplicate {
+                st.pushes.owner(Event::Request, Note { title: t("Nouvelle demande"), body: text, url: "/#requests" });
+            }
+            json_res(json!({ "ok": true, "duplicate": duplicate }))
+        }
     }
 }
 
@@ -1138,10 +1172,30 @@ async fn requests_list(State(st): S) -> Response {
 }
 
 async fn requests_set(State(st): S, Path(id): Path<String>, Body(b): Body) -> Response {
-    if !st.requests.set_status(&id, &js_str(&b["status"])) {
-        return err(StatusCode::NOT_FOUND, t("Introuvable"));
+    let status = js_str(&b["status"]);
+    let Some(before) = st.requests.set_status(&id, &status) else { return err(StatusCode::NOT_FOUND, t("Introuvable")) };
+    // Les invités ne sont prévenus qu'à la sortie de « en attente » (pas quand on rouvre puis referme une demande déjà traitée).
+    if before.status == "pending" && status != "pending" {
+        let st = st.clone();
+        tokio::spawn(async move { tell_outcome(&st, before, &status).await });
     }
     json_res(json!({ "items": st.requests.list() }))
+}
+
+/// Ce qu'on dit aux invités quand le propriétaire ferme leur demande.
+async fn tell_outcome(st: &AppState, r: requests::Request, status: &str) {
+    let name = r.title.clone();
+    if status == "declined" {
+        return st.tell_requesters(&r, t("Demande refusée"), tf("Votre demande « {title} » a été refusée.", &[("title", &name)]));
+    }
+    let item = json!({ "id": r.tmdb_id, "type": r.kind, "title": r.title, "originalTitle": r.title, "year": r.year });
+    let present = st.media_presence(&[item]).await.ok().and_then(|p| p.first().map(|x| x["present"].as_bool() == Some(true))).unwrap_or(false);
+    if present {
+        st.tell_requesters(&r, t("C'est disponible !"), tf("{title} est maintenant sur {srv}.", &[("title", &name)]));
+    } else {
+        st.requests.wait_arrival(&r.id);
+        st.tell_requesters(&r, t("Demande acceptée"), tf("Votre demande « {title} » a été traitée.", &[("title", &name)]));
+    }
 }
 
 async fn requests_remove(State(st): S, Path(id): Path<String>) -> Response {
@@ -1149,6 +1203,58 @@ async fn requests_remove(State(st): S, Path(id): Path<String>) -> Response {
         return err(StatusCode::NOT_FOUND, t("Introuvable"));
     }
     json_res(json!({ "items": st.requests.list() }))
+}
+
+// ------------------------------------------------------------------ notifications
+
+/// Sous quel nom les appareils de la personne connectée sont rangés.
+fn device_owner(me: &Option<crate::auth::Who>) -> String {
+    me.as_ref().and_then(|w| w.guest.as_ref()).map(|g| g.id.clone()).unwrap_or_else(|| pushes::OWNER.to_string())
+}
+
+fn notify_state(st: &AppState, me: &Option<crate::auth::Who>) -> Value {
+    let mut v = json!({ "key": st.pushes.public_key(), "endpoints": st.pushes.endpoints(&device_owner(me)) });
+    // Les réglages (Home Assistant, ntfy, Discord) ne concernent que le propriétaire.
+    if !is_guest(me) {
+        v["settings"] = st.pushes.public_settings();
+    }
+    v
+}
+
+async fn notify_get(State(st): S, Extension(me): Me) -> Response {
+    json_res(notify_state(&st, &me))
+}
+
+async fn notify_settings(State(st): S, Extension(me): Me, Body(b): Body) -> Response {
+    if let Err(field) = st.pushes.set_settings(&b) {
+        return err(StatusCode::BAD_REQUEST, tf("Valeur invalide : {field}", &[("field", &field)]));
+    }
+    json_res(notify_state(&st, &me))
+}
+
+async fn notify_subscribe(State(st): S, Extension(me): Me, Body(b): Body) -> Response {
+    if !st.pushes.subscribe(&device_owner(&me), &b["subscription"]) {
+        return err(StatusCode::BAD_REQUEST, t("Cet appareil ne peut pas être inscrit aux notifications."));
+    }
+    json_res(notify_state(&st, &me))
+}
+
+async fn notify_unsubscribe(State(st): S, Extension(me): Me, Body(b): Body) -> Response {
+    st.pushes.unsubscribe(&device_owner(&me), &js_str(&b["endpoint"]));
+    json_res(notify_state(&st, &me))
+}
+
+/// Essai : aux appareils de la personne connectée et, pour le propriétaire, à ses canaux. Dit ce qui a marché.
+async fn notify_test(State(st): S, Extension(me): Me) -> Response {
+    let note = Note { title: t("Essai"), body: t("Les notifications fonctionnent."), url: "/" };
+    let (sent, errors) = st.pushes.send_devices(&device_owner(&me), &note).await;
+    let mut channels = vec![];
+    if !is_guest(&me) {
+        for (name, r) in st.pushes.send_channels(&note).await {
+            channels.push(json!({ "name": name, "ok": r.is_ok(), "error": r.err() }));
+        }
+    }
+    json_res(json!({ "devices": sent, "failed": errors.len(), "channels": channels }))
 }
 
 // « Ma liste » : un invité sans compte Plex relié garde des titres pour plus tard. Chacun ne voit que la sienne.

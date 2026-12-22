@@ -41,6 +41,9 @@ pub struct Request {
     /// Fermée toute seule parce que le titre est arrivé sur le serveur de médias.
     #[serde(default)]
     pub auto: bool,
+    /// Marquée « traitée » à la main avant que le titre soit sur le serveur de médias : on préviendra à son arrivée.
+    #[serde(default)]
+    pub waiting: bool,
 }
 
 /// Ce qu'un invité a demandé : déjà validé par l'appelant.
@@ -90,33 +93,39 @@ impl Requests {
         due
     }
 
-    /// Les demandes en attente (id de la demande, titre au format attendu par la recherche de présence), les plus récentes d'abord.
+    /// Les demandes en attente, et celles traitées dont on attend encore l'arrivée (id de la demande, titre au format attendu par la recherche de présence), les plus récentes d'abord.
     pub fn pending_items(&self, max: usize) -> Vec<(String, Value)> {
         self.items
             .lock()
             .unwrap()
             .iter()
-            .filter(|r| r.status == "pending")
+            .filter(|r| r.status == "pending" || r.waiting)
             .take(max)
             .map(|r| (r.id.clone(), json!({ "id": r.tmdb_id, "type": r.kind, "title": r.title, "originalTitle": r.title, "year": r.year })))
             .collect()
     }
 
-    /// Ferme (« traitée », marquée automatique) les demandes dont le titre est déjà sur le serveur de médias. Renvoie leur nombre.
-    pub fn close_present(&self, ids: &[String]) -> usize {
+    /// Les demandes dont le titre est arrivé sur le serveur de médias : celles en attente sont fermées (« traitée », marquée automatique).
+    /// Renvoie (nombre de demandes fermées, demandes dont les invités sont à prévenir).
+    pub fn close_present(&self, ids: &[String]) -> (usize, Vec<Request>) {
         let mut items = self.items.lock().unwrap();
         let now = iso_now();
         let mut n = 0;
-        for r in items.iter_mut().filter(|r| r.status == "pending" && ids.contains(&r.id)) {
-            r.status = "done".into();
-            r.auto = true;
-            r.updated = now.clone();
-            n += 1;
+        let mut arrived = vec![];
+        for r in items.iter_mut().filter(|r| (r.status == "pending" || r.waiting) && ids.contains(&r.id)) {
+            if r.status == "pending" {
+                r.status = "done".into();
+                r.auto = true;
+                r.updated = now.clone();
+                n += 1;
+            }
+            r.waiting = false;
+            arrived.push(r.clone());
         }
-        if n > 0 {
+        if !arrived.is_empty() {
             self.save(&items);
         }
-        n
+        (n, arrived)
     }
 
     pub fn pending_count(&self) -> usize {
@@ -160,7 +169,7 @@ impl Requests {
                 rand::thread_rng().fill_bytes(&mut raw);
                 items.insert(
                     0,
-                    Request { id: hex::encode(raw), kind: it.kind, tmdb_id: it.tmdb_id, title: it.title, year: it.year, poster: it.poster, status: "pending".into(), auto: false, at: at.clone(), updated: at, by: vec![mine] },
+                    Request { id: hex::encode(raw), kind: it.kind, tmdb_id: it.tmdb_id, title: it.title, year: it.year, poster: it.poster, status: "pending".into(), auto: false, waiting: false, at: at.clone(), updated: at, by: vec![mine] },
                 );
                 items.truncate(MAX);
             }
@@ -169,17 +178,28 @@ impl Requests {
         Added::Done { duplicate: false }
     }
 
-    pub fn set_status(&self, id: &str, status: &str) -> bool {
+    /// Change l'état d'une demande et la renvoie telle qu'elle était AVANT (None : introuvable ou état inconnu).
+    pub fn set_status(&self, id: &str, status: &str) -> Option<Request> {
         let mut items = self.items.lock().unwrap();
-        let Some(r) = items.iter_mut().find(|x| x.id == id) else { return false };
+        let r = items.iter_mut().find(|x| x.id == id)?;
         if !STATUS.contains(&status) {
-            return false;
+            return None;
         }
+        let before = r.clone();
+        r.waiting = false;
         r.status = status.to_string();
         r.auto = false;
         r.updated = iso_now();
         self.save(&items);
-        true
+        Some(before)
+    }
+
+    pub fn wait_arrival(&self, id: &str) {
+        let mut items = self.items.lock().unwrap();
+        if let Some(r) = items.iter_mut().find(|x| x.id == id && x.status == "done") {
+            r.waiting = true;
+            self.save(&items);
+        }
     }
 
     pub fn remove(&self, id: &str) -> bool {
