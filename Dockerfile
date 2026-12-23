@@ -1,5 +1,6 @@
 # Interface (React), puis serveur (Rust, binaire statique avec l'interface dedans) : une seule image minuscule, un seul port.
-FROM node:20-alpine AS ui
+# L’interface n’est que des fichiers statiques : on la prépare sur la machine qui construit, sans émuler le processeur visé.
+FROM --platform=$BUILDPLATFORM node:20-alpine AS ui
 WORKDIR /ui
 COPY frontend/package*.json ./
 RUN npm ci

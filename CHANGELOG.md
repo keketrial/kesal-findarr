@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.3.8
+
+- **Image Docker publique** : sa construction pour les processeurs ARM restait bloquée. Les images 2.3.6 et 2.3.7 n’ont pas été publiées ; la 2.3.8 reprend tout ce qu’elles contenaient. Rien d’autre ne change dans l’application.
+
 ## 2.3.7
 
 - **Notifications** sur téléphone et ordinateur, sans application à installer : le propriétaire est prévenu d'une demande ou d'un téléchargement lancé, l'invité quand sa demande est disponible, acceptée ou refusée. Le propriétaire peut aussi les recevoir par Home Assistant, ntfy ou Discord.
