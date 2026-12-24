@@ -183,3 +183,14 @@ html.embed .top{position:static;border-radius:12px;border:1px solid var(--line)}
   .spacer{display:none}
   #btnScan{margin-left:auto}
 }
+@media (pointer:coarse),(max-width:640px){
+  input,select,textarea{font-size:16px !important}
+  .modesw button{min-height:40px}
+  .btn{min-height:40px}
+  /* le « ? » reste petit à l'œil, mais se touche plus large */
+  .help-btn{position:relative}
+  .help-btn::after{content:"";position:absolute;inset:-10px}
+}
+/* petits téléphones : le troisième mode (Auto) était coupé */
+@media (max-width:420px){.modesw button{padding:5px 4px;min-width:0} .modesw .dot-s{display:none}}
+

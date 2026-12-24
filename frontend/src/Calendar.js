@@ -181,12 +181,12 @@ export default function Calendar({ onOpen, listed, onList }) {
       </>}
 
       <h2>{mode === 'soon' ? t('Calendrier des sorties') : t('Sorties récentes')}</h2>
-      <div className="row" style={{ flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+      <div className="row filters" style={{ gap: 8, marginBottom: 10 }}>
         {[['soon', t('📅 À venir')], ['new', t('🆕 Récentes')]].map(([k, l]) => <button key={k} className={'chipbtn' + (mode === k ? ' on' : '')} onClick={() => setMode(k)}>{l}</button>)}
         <span style={{ width: 10 }} />
         {[['all', t('Tout')], ['movie', t('Films')], ['tv', t('Séries')]].map(([k, l]) => <button key={k} className={'chipbtn' + (type === k ? ' on' : '')} onClick={() => setType(k)}>{l}</button>)}
       </div>
-      <div className="row" style={{ flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
+      <div className="row filters" style={{ gap: 8, marginBottom: 14 }}>
         {PLATFORMS.map(([k, l]) => <button key={k} className={'chipbtn' + (platform === k ? ' on' : '')} onClick={() => setPlatform(k)}>{l}</button>)}
       </div>
 

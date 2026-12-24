@@ -139,6 +139,12 @@ function RequestBox({ item, mine, onSend }) {
   );
 }
 
+// « 🔎 Recherche » : icône et texte séparés, pour les empiler (onglets) ou ne garder que l'icône (Réglages) au téléphone.
+function IconLabel({ text }) {
+  const i = text.indexOf(' ');
+  return <><span className="tico" aria-hidden="true">{text.slice(0, i)}</span> <span className="tlbl">{text.slice(i + 1)}</span></>;
+}
+
 // Page d'accueil d'un invité : l'état de ses demandes.
 function MyRequests({ items, onOpen }) {
   const label = s => (s === 'done' ? t('✅ Traitée') : s === 'declined' ? t('❌ Refusée') : t('⏳ En attente'));
@@ -970,15 +976,15 @@ function App() {
         <h1>{t('🎬 Films et séries')}</h1>
         <div className="row">
           {isGuest && <button className="ghost" title={t('Comment ça marche ?')} aria-label={t('Comment ça marche ?')} onClick={() => setTuto(true)}>❓</button>}
-          {isGuest && <span className="chip" title={t('Vous êtes connecté en tant qu\'invité.')}>{user ? t('👥 {name}', { name: user }) : t('👥 Invité')}</span>}
-          {status && !isGuest && <>
+          {isGuest && <span className="chip who" title={t('Vous êtes connecté en tant qu\'invité.')}>{user ? t('👥 {name}', { name: user }) : t('👥 Invité')}</span>}
+          {status && !isGuest && <div className="hstat row">
             <span className="small">TMDB {dot(status.tmdbKeySet, health?.tmdb)}</span>
             <span className="small">{site} {dot(status.indexerKeySet, health?.indexer)}</span>
             <span className="small">{SERVER_NAMES[status.server || status.mediaServer] || 'Plex'} {dot(!!status.server, health?.media)}</span>
             <span className="small">{CLIENT_NAMES[status.downloader] || 'qBit'} {dot(status.downloader === 'folder' ? !!status.downloadFolder : !!status.qbitUrl, health?.qbit)}</span>
-          </>}
+          </div>}
           {!isGuest && <button className={'ghost' + (view === 'settings' ? ' on' : '')} aria-current={view === 'settings' ? 'page' : undefined}
-            onClick={() => (view === 'settings' ? leaveSettings() : go('settings'))}>{t('⚙️ Réglages')}</button>}
+            aria-label={t('⚙️ Réglages')} onClick={() => (view === 'settings' ? leaveSettings() : go('settings'))}><IconLabel text={t('⚙️ Réglages')} /></button>}
           <button className="ghost" title={t('Se déconnecter')} onClick={async () => { await leaveDevice(); await axios.post('/api/auth/logout'); window.location.reload(); }}>⎋</button>
         </div>
       </header>
@@ -1165,11 +1171,11 @@ function App() {
 
       <div style={{ display: view === 'settings' ? 'none' : 'block' }}>
       <div className="tabs">
-        <button className={'tab' + (view === 'search' ? ' on' : '')} onClick={() => openTab('search')}>{t('🔎 Recherche')}</button>
-        <button className={'tab' + (view === 'cal' ? ' on' : '')} onClick={() => openTab('cal')}>{t('📅 Calendrier')}</button>
-        {!isGuest && <button className={'tab' + (view === 'req' ? ' on' : '')} onClick={() => openTab('req')}>{t('🙋 Demandes')}{pendingReqs.length > 0 && <span className="badgen">{pendingReqs.length}</span>}</button>}
-        {!isGuest && <button className={'tab' + (view === 'hist' ? ' on' : '')} onClick={() => openTab('hist')}>{t('🕘 Historique')}</button>}
-        {!isGuest && status?.rangement && <button className={'tab' + (view === 'rg' ? ' on' : '')} onClick={() => openTab('rg')}>{t('🗂️ Rangement')}</button>}
+        <button className={'tab' + (view === 'search' ? ' on' : '')} onClick={() => openTab('search')}><IconLabel text={t('🔎 Recherche')} /></button>
+        <button className={'tab' + (view === 'cal' ? ' on' : '')} onClick={() => openTab('cal')}><IconLabel text={t('📅 Calendrier')} /></button>
+        {!isGuest && <button className={'tab' + (view === 'req' ? ' on' : '')} onClick={() => openTab('req')}><IconLabel text={t('🙋 Demandes')} />{pendingReqs.length > 0 && <span className="badgen">{pendingReqs.length}</span>}</button>}
+        {!isGuest && <button className={'tab' + (view === 'hist' ? ' on' : '')} onClick={() => openTab('hist')}><IconLabel text={t('🕘 Historique')} /></button>}
+        {!isGuest && status?.rangement && <button className={'tab' + (view === 'rg' ? ' on' : '')} onClick={() => openTab('rg')}><IconLabel text={t('🗂️ Rangement')} /></button>}
       </div>
 
       {view === 'cal' && <Calendar onOpen={openFromCalendar} listed={isGuest ? (linked ? false : listedKeys) : null} onList={toggleMyList} />}

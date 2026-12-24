@@ -466,7 +466,14 @@ impl Tmdb {
             let region_ref = &region;
             let (lo_ref, hi_ref) = (&lo, &hi);
             Ok(join_all(rows.into_iter().map(|mut x| async move {
-                let local = match self.get(key, &format!("/movie/{}/release_dates", js_str(&x["id"])), &[]).await {
+                // Ces demandes partent toutes ensemble : un refus passager de TMDB mérite un second essai.
+                let path = format!("/movie/{}/release_dates", js_str(&x["id"]));
+                let mut answer = self.get(key, &path, &[]).await;
+                if answer.is_err() {
+                    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+                    answer = self.get(key, &path, &[]).await;
+                }
+                let local = match answer {
                     Ok(d) => release_date_in(&d, region_ref, lo_ref, hi_ref),
                     Err(_) => Local::Unknown,
                 };
@@ -476,9 +483,14 @@ impl Tmdb {
                     Local::On(d) => json!(d),
                     // Sorti dans le monde dans la période, mais chez nous avant ou après : pas une sortie d'ici.
                     Local::Outside => return None,
-                    Local::Unknown => o.get("release_date").cloned().unwrap_or(Value::Null),
+                    // Date locale inconnue : on ne garde la date du film que si elle est dans la période. Sinon une
+                    // ressortie s'afficherait à sa toute première date (« mercredi 19 octobre 1977 »).
+                    Local::Unknown => match o.get("release_date").and_then(Value::as_str) {
+                        Some(w) if w >= lo_ref.as_str() && w <= hi_ref.as_str() => json!(w),
+                        _ => return None,
+                    },
                 };
-                o.insert("release_date".into(), d.clone());
+                // « release_date » reste tel quel : l'année affichée (et cherchée sur Plex) est celle du film, pas d'une ressortie.
                 o.insert("date".into(), d);
                 Some(x)
             }))

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.3.9
+
+- **Téléphone** : en-tête compact et onglets sur une seule ligne, l'iPhone ne zoome plus sur les champs, boutons plus grands, filtres du calendrier qu'on fait glisser, « Ma liste » et l'aide des invités lisibles sur petit écran, et le mode « Auto » du Rangement n'est plus coupé.
+- **Calendrier** : un vieux film qui ressort pouvait s'afficher à sa toute première date (*La Guerre des étoiles* au 19 octobre 1977). Il apparaît à la date de sa ressortie, avec l'année du film.
+
 ## 2.3.8
 
 - **Image Docker publique** : sa construction pour les processeurs ARM restait bloquée. Les images 2.3.6 et 2.3.7 n’ont pas été publiées ; la 2.3.8 reprend tout ce qu’elles contenaient. Rien d’autre ne change dans l’application.

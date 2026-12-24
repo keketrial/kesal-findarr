@@ -181,7 +181,7 @@ async fn films_filtres_et_dates_sur_le_pays_pas_sur_la_sortie_mondiale() {
             calls.lock().unwrap().push((path.clone(), q.clone()));
             let film = |id: i64, date: &str| json!({ "id": id, "title": format!("F{id}"), "poster_path": "/p.jpg", "release_date": date, "popularity": 10 });
             match path.as_str() {
-                "/discover/movie" => jres(json!({ "results": if q["page"] == "1" { vec![film(1, "2026-03-01"), film(2, "2026-03-02"), film(3, "2026-03-03")] } else { vec![] } })),
+                "/discover/movie" => jres(json!({ "results": if q["page"] == "1" { vec![film(1, "2026-03-01"), film(2, &day(10)), film(3, "2026-03-03"), film(4, "1977-10-19")] } else { vec![] } })),
                 "/movie/1/release_dates" => jres(json!({ "results": [{ "iso_3166_1": "FR", "release_dates": [{ "type": 3, "release_date": format!("{}T00:00:00.000Z", day(20)) }] }] })),
                 "/movie/3/release_dates" => jres(json!({ "results": [{ "iso_3166_1": "FR", "release_dates": [{ "type": 4, "release_date": "2020-01-01T00:00:00.000Z" }] }] })),
                 _ => status(404),
@@ -201,10 +201,11 @@ async fn films_filtres_et_dates_sur_le_pays_pas_sur_la_sortie_mondiale() {
     assert!(d.contains_key("release_date.gte") && !d.contains_key("primary_release_date.gte"), "recherche sur le pays");
     let f1 = out.iter().find(|x| x["id"] == 1).unwrap();
     assert_eq!(f1["date"], json!(day(20)), "date française");
-    assert_eq!(f1["year"].to_string().trim_matches('"'), &day(20)[..4], "année suivant la date du pays");
+    assert_eq!(f1["year"].to_string().trim_matches('"'), "2026", "année du film, pas celle de la sortie affichée");
     let f2 = out.iter().find(|x| x["id"] == 2).unwrap();
-    assert_eq!(f2["date"], "2026-03-02", "pas de fiche de dates : on garde la date mondiale");
+    assert_eq!(f2["date"], json!(day(10)), "pas de fiche de dates : on garde la date mondiale");
     assert!(out.iter().all(|x| x["id"] != 3), "sortie mondiale dans la période mais sortie française hors période : écarté");
+    assert!(out.iter().all(|x| x["id"] != 4), "date française introuvable et vieille date : écarté, pas affiché en 1977");
     assert_eq!(out.len(), 2);
     assert_eq!(out[0]["id"], 2, "annonces triées par date croissante");
 }
