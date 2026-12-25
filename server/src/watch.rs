@@ -18,7 +18,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
-const EVERY_MS: u64 = 30 * 60 * 1000; // une vérification toutes les 30 min
+const EVERY_MIN: i64 = 15; // lecture du flux des derniers ajouts, en minutes (réglable)
+const EVERY_MIN_FLOOR: i64 = 10; // jamais plus souvent : les indexeurs peuvent bloquer un compte trop insistant
 const SAFETY_MS: i64 = 24 * 3600 * 1000; // même sans rien dans le flux, une vraie recherche par jour et par titre
 const MAX_PER_RUN: i64 = 6; // plafond de téléchargements par passage (garde-fou)
 const DAY_MS: i64 = 24 * 3600 * 1000;
@@ -109,6 +110,12 @@ pub trait Deps: Send + Sync {
     fn stuck(&self, _text: &str) {}
 }
 
+/// Le rythme demandé, ramené entre 10 minutes et une journée. Absent ou illisible : None.
+fn every_min(v: &Value) -> Option<i64> {
+    let n = js_num(v);
+    (n > 0.0).then(|| (n as i64).clamp(EVERY_MIN_FLOOR, 24 * 60))
+}
+
 struct WState {
     enabled: bool,
     items: Vec<It>,
@@ -118,6 +125,8 @@ struct WState {
     vostfr_days: i64,
     /// Jours à attendre un AV1 quand seul du H265 est sorti (0 = on prend le H265 tout de suite). Sans effet hors du choix « AV1 de préférence, sinon H265 ».
     av1_days: i64,
+    /// Minutes entre deux lectures du flux des derniers ajouts.
+    every_min: i64,
     rss: i64,
     /// Versions envoyées par le suivi, à surveiller jusqu'à la fin du téléchargement : { key, hash, label, name, at, warned }.
     sent: Vec<Value>,
@@ -165,6 +174,7 @@ impl Watcher {
             prefs: (lang, codec),
             vostfr_days: (js_num(&raw["prefs"]["vostfrDays"]) as i64).clamp(0, 60),
             av1_days: (js_num(&raw["prefs"]["av1Days"]) as i64).clamp(0, 30),
+            every_min: every_min(&raw["prefs"]["everyMin"]).unwrap_or(EVERY_MIN),
             rss: js_num(&raw["rss"]).max(0.0) as i64,
             sent: raw["sent"].as_array().cloned().unwrap_or_default(),
         };
@@ -174,7 +184,7 @@ impl Watcher {
 
     fn save(&self) {
         let s = self.state.lock().unwrap();
-        let v = json!({ "enabled": s.enabled, "items": s.items, "log": s.log, "prefs": { "lang": s.prefs.0, "codec": s.prefs.1, "vostfrDays": s.vostfr_days, "av1Days": s.av1_days }, "rss": s.rss, "sent": s.sent });
+        let v = json!({ "enabled": s.enabled, "items": s.items, "log": s.log, "prefs": { "lang": s.prefs.0, "codec": s.prefs.1, "vostfrDays": s.vostfr_days, "av1Days": s.av1_days, "everyMin": s.every_min }, "rss": s.rss, "sent": s.sent });
         drop(s);
         if let Err(e) = write_json(&self.file, &v, false) {
             eprintln!("watchlist : écriture impossible {e}");
@@ -687,23 +697,29 @@ impl Watcher {
         self.state.lock().unwrap().enabled
     }
 
+    /// Assez de temps depuis le dernier passage, d'après le réglage ?
+    pub fn pass_due(&self, since_last: Duration) -> bool {
+        since_last.as_secs() as i64 >= self.state.lock().unwrap().every_min * 60
+    }
+
     pub fn start(self: &Arc<Self>) {
         let w = self.clone();
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_secs(60)).await;
-            w.run_once(false).await;
-            let mut tick = tokio::time::interval(Duration::from_millis(EVERY_MS));
-            tick.tick().await;
             loop {
-                tick.tick().await;
+                let started = std::time::Instant::now();
                 w.run_once(false).await;
+                // Relu toutes les 20 s : un nouveau réglage s'applique sans redémarrer.
+                while !w.pass_due(started.elapsed()) {
+                    tokio::time::sleep(Duration::from_secs(20)).await;
+                }
             }
         });
     }
 
     pub fn list(&self) -> Value {
         let s = self.state.lock().unwrap();
-        json!({ "enabled": s.enabled, "prefs": { "lang": s.prefs.0, "codec": s.prefs.1, "vostfrDays": s.vostfr_days, "av1Days": s.av1_days }, "lastRun": *self.last_run.lock().unwrap(), "running": self.running.load(Ordering::SeqCst), "items": s.items, "log": s.log })
+        json!({ "enabled": s.enabled, "prefs": { "lang": s.prefs.0, "codec": s.prefs.1, "vostfrDays": s.vostfr_days, "av1Days": s.av1_days, "everyMin": s.every_min }, "lastRun": *self.last_run.lock().unwrap(), "running": self.running.load(Ordering::SeqCst), "items": s.items, "log": s.log })
     }
 
     pub fn items(&self) -> Vec<It> {
@@ -730,8 +746,13 @@ impl Watcher {
             if p.get("av1Days").is_some() {
                 s.av1_days = (js_num(&p["av1Days"]) as i64).clamp(0, 30);
             }
-            for i in s.items.iter_mut() {
-                i.insert("hit".into(), json!(true)); // une version déjà en ligne peut convenir désormais
+            if let Some(n) = every_min(&p["everyMin"]) {
+                s.every_min = n;
+            }
+            if ["lang", "codec", "vostfrDays", "av1Days"].iter().any(|k| p.get(k).is_some()) {
+                for i in s.items.iter_mut() {
+                    i.insert("hit".into(), json!(true)); // une version déjà en ligne peut convenir désormais
+                }
             }
         }
         self.save();

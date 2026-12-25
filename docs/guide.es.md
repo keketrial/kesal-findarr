@@ -30,7 +30,7 @@ Los puntos de arriba se ponen en verde cuando cada servicio está configurado. E
 3. Elige la **versión exigida** (idioma, códec): no se envía nada mientras no exista.
 4. En la página de inicio (pestaña Búsqueda), un aviso **🔔 Novedades** anuncia un episodio nuevo, una temporada nueva o una película estrenada entre tus títulos seguidos. Permanece 14 días; ✕ lo oculta. Un clic abre la ficha del título.
 
-Cada 30 minutos, la aplicación lee las últimas novedades del indexador (una sola petición) y solo busca un título si aparece ahí. Un título que ya está en Plex no se vuelve a descargar, ni uno ya enviado.
+Cada 15 minutos (ajustable de 15 minutos a 2 horas en los ajustes de la descarga automática), la aplicación lee las últimas novedades del indexador (una sola petición) y solo busca un título si aparece ahí. Un título que ya está en Plex no se vuelve a descargar, ni uno ya enviado.
 
 Salvaguardas: CAM/TS ignorados, 48 h de espera antes de aceptar 720p, 6 envíos como máximo por pasada. **Comprobar ahora** fuerza una búsqueda; el interruptor **Activado / En pausa** lo detiene todo.
 

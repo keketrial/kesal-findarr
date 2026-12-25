@@ -114,7 +114,7 @@ async fn reglages_langue_et_codec_exiges_valeur_inconnue_refusee() {
     s.mock.w().movie = vec![rel("F.FRENCH.1080p.x264")];
     assert!(s.pass(false).await.1.is_empty());
     s.w.set_prefs(&json!({ "lang": "vf", "codec": "bidon" }));
-    assert_eq!(s.w.list()["prefs"], json!({ "lang": "vf", "codec": "h265", "vostfrDays": 0, "av1Days": 0 }));
+    assert_eq!(s.w.list()["prefs"], json!({ "lang": "vf", "codec": "h265", "vostfrDays": 0, "av1Days": 0, "everyMin": 15 }));
     s.w.set_prefs(&json!({ "codec": "any" }));
     assert_eq!(s.pass(false).await.1, vec!["F.FRENCH.1080p.x264"]);
 }
@@ -347,4 +347,28 @@ async fn un_telechargement_envoye_par_le_suivi_est_surveille_jusqu_a_la_fin() {
     let (w, mock, f, _d) = later(None);
     w.run_once(false).await;
     assert_eq!((mock.w().stuck.len(), left(&f)), (0, 1), "client injoignable : on redemandera");
+}
+
+// Rythme de lecture du flux : 15 min par défaut, réglable, gardé après redémarrage, jamais sous 10 min ; il ne relance pas de recherche.
+#[tokio::test]
+async fn rythme_de_lecture_du_flux_reglable() {
+    use std::time::Duration;
+    let min = |n: u64| Duration::from_secs(n * 60);
+    let s = setup(0, true);
+    assert_eq!(s.w.list()["prefs"]["everyMin"], 15);
+    assert!(!s.w.pass_due(min(14)) && s.w.pass_due(min(15)));
+    s.w.add(&json!({ "id": 1, "type": "movie", "title": "Film", "date": "2020-01-01" })).await.unwrap();
+    s.pass(true).await;
+    let hit = s.w.list()["items"][0]["hit"].clone();
+    s.w.set_prefs(&json!({ "everyMin": 60 }));
+    assert_eq!(s.w.list()["items"][0]["hit"], hit, "changer le rythme ne force pas de recherche");
+    assert!(!s.w.pass_due(min(59)) && s.w.pass_due(min(60)));
+    s.w.set_prefs(&json!({ "codec": "any" }));
+    assert_eq!(s.w.list()["prefs"]["everyMin"], 60, "un autre réglage n'y touche pas");
+    let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(s._dir.path().join("watch.json")).unwrap()).unwrap();
+    assert_eq!(saved["prefs"]["everyMin"], 60);
+    for (given, kept) in [(json!(1), 10), (json!(99999), 1440), (json!(0), 1440), (json!("abc"), 1440), (json!(null), 1440)] {
+        s.w.set_prefs(&json!({ "everyMin": given }));
+        assert_eq!(s.w.list()["prefs"]["everyMin"], kept);
+    }
 }

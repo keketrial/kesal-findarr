@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.3.11
+
+- **Téléchargement automatique** : le rythme de lecture des nouveautés de l'indexeur se règle (15 minutes, 30 minutes, 1 heure ou 2 heures), à côté de la langue et du codec. Il passe de 30 à 15 minutes par défaut et s'applique sans redémarrer.
+- **Après une longue coupure** : quelques ajouts à vieille date suffisaient à arrêter trop tôt la lecture des nouveautés. Elle remonte maintenant jusqu'au dernier passage.
+
 ## 2.3.10
 
 - **Séries suivies** : une série « à jour » repart toute seule quand un nouvel épisode sort. Avant, il fallait que le propriétaire ouvre la page d'accueil dans les 14 jours.

@@ -320,11 +320,12 @@ impl Torznab {
             let mut out = Vec::new();
             for page in 0..5 {
                 let items = self.query_page(base, token, &[("t", "search".into()), ("cat", "2000,5000".into())], page * 100).await?;
-                let mut reached = items.len() < 100;
+                // Certains ajouts gardent une vieille date au milieu des récents : on ne s'arrête que si la fin de la page est déjà connue.
+                let known = items.iter().rev().take(10).filter(|i| i.pub_date.as_deref().map(parse_date_ms).unwrap_or(0) <= since).count();
+                let reached = items.len() < 100 || known > 5;
                 for i in &items {
                     let date = i.pub_date.as_deref().map(parse_date_ms).unwrap_or(0);
                     if date <= since {
-                        reached = true;
                         continue;
                     }
                     let cat = i.attrs.get("category").cloned().or_else(|| i.category.clone()).unwrap_or_default();

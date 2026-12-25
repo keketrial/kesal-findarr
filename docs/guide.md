@@ -30,7 +30,7 @@ Les pastilles en haut de page passent au vert quand chaque service est renseign�
 3. Choisissez la **version exigée** (langue, codec) : rien ne part tant qu'elle n'existe pas.
 4. Sur la page d'accueil (onglet Recherche), un bandeau **🔔 Nouveautés** annonce un nouvel épisode, une nouvelle saison ou un film sorti parmi vos titres suivis. Il reste 14 jours ; ✕ le masque. Un clic ouvre la fiche du titre.
 
-Toutes les 30 minutes, l'application lit les derniers ajouts de l'indexeur (une seule demande) et ne cherche un titre que s'il y apparaît. Un titre déjà sur Plex n'est jamais repris, ni un titre déjà envoyé.
+Toutes les 15 minutes (réglable de 15 minutes à 2 heures, dans les réglages du téléchargement automatique), l'application lit les derniers ajouts de l'indexeur (une seule demande) et ne cherche un titre que s'il y apparaît. Un titre déjà sur Plex n'est jamais repris, ni un titre déjà envoyé.
 
 Garde-fous : CAM/TS ignorés, 48 h d'attente avant d'accepter du 720p, 6 envois au plus par passage. **Vérifier maintenant** force une recherche ; l'interrupteur **Activé / En pause** arrête tout.
 

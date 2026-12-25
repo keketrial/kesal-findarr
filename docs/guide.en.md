@@ -30,7 +30,7 @@ The dots at the top turn green once each service is set. The **interface languag
 3. Choose the **required version** (language, codec): nothing is sent until it exists.
 4. On the home page (Search tab), a **🔔 News** banner announces a new episode, a new season or a released movie among the titles you follow. It stays for 14 days; ✕ hides it. Click it to open the title.
 
-Every 30 minutes the app reads the indexer's latest additions (a single request) and only searches a title if it shows up there. A title already on Plex is never taken again, nor one already sent.
+Every 15 minutes (adjustable from 15 minutes to 2 hours in the automatic download settings) the app reads the indexer's latest additions (a single request) and only searches a title if it shows up there. A title already on Plex is never taken again, nor one already sent.
 
 Safeguards: CAM/TS ignored, 48 h wait before accepting 720p, at most 6 sends per pass. **Check now** forces a search; the **On / Paused** switch stops everything.
 

@@ -51,6 +51,7 @@ export default function Calendar({ onOpen, listed, onList }) {
   }, [platform, mode, type]);
 
   const followed = new Set(watch.items.map(keyOf));
+  const every = (watch.prefs && watch.prefs.everyMin) || 15;
 
   const follow = async it => {
     try { setWatch((await axios.post('/api/watch', { id: it.id, type: it.type, title: it.title, originalTitle: it.originalTitle, year: it.year, date: it.date, poster: it.poster, season: it.season })).data); }
@@ -109,7 +110,7 @@ export default function Calendar({ onOpen, listed, onList }) {
         <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
           <div>
             <b>{t('🤖 Téléchargement automatique')}</b>
-            <div className="small">{t('Les titres suivis sont récupérés tout seuls dès qu\'ils sont chez {site} et pas encore sur {srv} (flux des derniers ajouts lu toutes les 30 min).', { site })}</div>
+            <div className="small">{t('Les titres suivis sont récupérés tout seuls dès qu\'ils sont chez {site} et pas encore sur {srv} (flux des derniers ajouts).', { site })}</div>
           </div>
           <div className="row" style={{ gap: 8 }}>
             <button className={watch.enabled ? '' : 'ghost'} onClick={toggleAuto}>{watch.enabled ? t('● Activé') : t('○ En pause')}</button>
@@ -154,6 +155,12 @@ export default function Calendar({ onOpen, listed, onList }) {
                 </select>
               </div>
             )}
+            <div>
+              <label htmlFor="pref-every">{t('Lire les nouveautés de {site}', { site })}</label>
+              <select id="pref-every" value={String(every)} onChange={e => setPref('everyMin', Number(e.target.value))}>
+                {[...new Set([15, 30, 60, 120, every])].sort((a, b) => a - b).map(n => <option key={n} value={n}>{t('Toutes les {n} minutes', { n })}</option>)}
+              </select>
+            </div>
             <div className="small" style={{ flexBasis: '100%' }}>{t('Un titre suivi attend la version choisie, aussi longtemps qu\'il faut. Le bouton « Récupérer » n\'est pas concerné.')}</div>
           </div>
         )}
