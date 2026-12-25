@@ -16,6 +16,9 @@ pub struct Torrent {
     pub progress: f64,
     #[serde(default)]
     pub state: String,
+    /// Empreinte du torrent (infohash), en minuscules.
+    #[serde(default)]
+    pub hash: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -180,7 +183,7 @@ mod tests {
     use super::*;
 
     fn t(name: &str, path: &str, progress: f64, state: &str) -> Torrent {
-        Torrent { name: name.into(), content_path: path.into(), progress, state: state.into() }
+        Torrent { name: name.into(), content_path: path.into(), progress, state: state.into(), hash: String::new() }
     }
     fn map() -> BTreeMap<String, String> {
         [("/downloads".to_string(), "/run/media/kev/Sauvegarde/Torrents".to_string()), ("/X".to_string(), "/run/media/kev/Sauvegarde/X".to_string())].into()

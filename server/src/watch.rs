@@ -22,6 +22,8 @@ const EVERY_MS: u64 = 30 * 60 * 1000; // une vérification toutes les 30 min
 const SAFETY_MS: i64 = 24 * 3600 * 1000; // même sans rien dans le flux, une vraie recherche par jour et par titre
 const MAX_PER_RUN: i64 = 6; // plafond de téléchargements par passage (garde-fou)
 const DAY_MS: i64 = 24 * 3600 * 1000;
+const STUCK_MS: i64 = DAY_MS; // pas fini un jour après l'envoi : on le signale
+const SENT_KEEP_MS: i64 = 60 * DAY_MS;
 const LOW_QUALITY_WAIT_MS: i64 = 48 * 3600 * 1000; // pas de 1080p/4K ? on patiente 48 h avant d'accepter du 720p/SD
 
 static BAD_MOVIE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(cam|camrip|hdcam|ts|hdts|telesync|tc|hdtc|telecine|scr|screener|workprint)\b").unwrap());
@@ -99,6 +101,12 @@ pub trait Deps: Send + Sync {
     fn history_add(&self, entry: Value);
     /// Le suivi automatique vient d'envoyer une version au client de téléchargement.
     fn grabbed(&self, _label: &str, _name: &str) {}
+    /// Avancement (0 à 1) des torrents du client, par empreinte. None : client injoignable ou qui ne le dit pas.
+    async fn progress(&self) -> Option<HashMap<String, f64>> {
+        None
+    }
+    /// Une version envoyée par le suivi n'est toujours pas téléchargée un jour après.
+    fn stuck(&self, _text: &str) {}
 }
 
 struct WState {
@@ -111,6 +119,8 @@ struct WState {
     /// Jours à attendre un AV1 quand seul du H265 est sorti (0 = on prend le H265 tout de suite). Sans effet hors du choix « AV1 de préférence, sinon H265 ».
     av1_days: i64,
     rss: i64,
+    /// Versions envoyées par le suivi, à surveiller jusqu'à la fin du téléchargement : { key, hash, label, name, at, warned }.
+    sent: Vec<Value>,
 }
 
 /// Réponse de `vf_fallback` : quoi faire quand aucune version française n'est encore sortie.
@@ -156,6 +166,7 @@ impl Watcher {
             vostfr_days: (js_num(&raw["prefs"]["vostfrDays"]) as i64).clamp(0, 60),
             av1_days: (js_num(&raw["prefs"]["av1Days"]) as i64).clamp(0, 30),
             rss: js_num(&raw["rss"]).max(0.0) as i64,
+            sent: raw["sent"].as_array().cloned().unwrap_or_default(),
         };
         let pause = std::env::var("ASK_PAUSE_MS").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(2000);
         Arc::new(Watcher { file, state: Mutex::new(state), running: AtomicBool::new(false), last_run: Mutex::new(None), deps, ask_pause: Duration::from_millis(pause), last_ask: tokio::sync::Mutex::new(0) })
@@ -163,7 +174,7 @@ impl Watcher {
 
     fn save(&self) {
         let s = self.state.lock().unwrap();
-        let v = json!({ "enabled": s.enabled, "items": s.items, "log": s.log, "prefs": { "lang": s.prefs.0, "codec": s.prefs.1, "vostfrDays": s.vostfr_days, "av1Days": s.av1_days }, "rss": s.rss });
+        let v = json!({ "enabled": s.enabled, "items": s.items, "log": s.log, "prefs": { "lang": s.prefs.0, "codec": s.prefs.1, "vostfrDays": s.vostfr_days, "av1Days": s.av1_days }, "rss": s.rss, "sent": s.sent });
         drop(s);
         if let Err(e) = write_json(&self.file, &v, false) {
             eprintln!("watchlist : écriture impossible {e}");
@@ -303,13 +314,16 @@ impl Watcher {
         }
     }
 
-    async fn grab(&self, rel: &Release, label: &str) -> Res<()> {
+    async fn grab(&self, key: &str, rel: &Release, label: &str) -> Res<()> {
         let buf = self.deps.get_file(&rel.id).await?;
         let ok = self.deps.qbit_add(&buf, &format!("release-{}.torrent", rel.id)).await?;
         let Some(ok) = ok else { return Err(AppError::new(t("Le client de téléchargement a refusé le fichier"))) };
         self.deps.history_add(json!({ "name": rel.name, "size": rel.size, "source": "auto", "status": if ok == Added::Duplicate { "duplicate" } else { "added" }, "label": label }));
         if ok != Added::Duplicate {
             self.deps.grabbed(label, &rel.name);
+        }
+        if let Ok(Some(hash)) = crate::qbit::info_hash(&buf) {
+            self.state.lock().unwrap().sent.push(json!({ "key": key, "hash": hash, "label": label, "name": rel.name, "at": now_ms() }));
         }
         self.log(if ok == Added::Duplicate { tf("ℹ️ {label} : déjà dans le client de téléchargement ({name})", &[("label", &label), ("name", &rel.name)]) } else { format!("📥 {label} : {}", rel.name) });
         Ok(())
@@ -382,7 +396,7 @@ impl Watcher {
             it.insert("note".into(), json!(t("⏳ File d'attente (plafond de téléchargements atteint)")));
             return Ok(0);
         }
-        self.grab(&best, &st(it, "title")).await?;
+        self.grab(&key_of(it), &best, &st(it, "title")).await?;
         it.insert("done".into(), json!(true));
         it.insert("sent".into(), json!(true));
         it.insert("note".into(), json!(tf("📥 Téléchargé : {name}", &[("name", &best.name)])));
@@ -491,7 +505,7 @@ impl Watcher {
             }
             if nothing_yet && out >= s.episodes && !good_packs.is_empty() && budget - done >= 1 {
                 let best = pick(&good_packs).unwrap();
-                if let Err(e) = self.grab(&best, &format!("{} S{} (pack)", st(it, "title"), pad2(&s.number.to_string()))).await {
+                if let Err(e) = self.grab(&key_of(it), &best, &format!("{} S{} (pack)", st(it, "title"), pad2(&s.number.to_string()))).await {
                     it.insert("grabbed".into(), json!(grabbed)); // ce qui est déjà parti ne doit pas repartir au prochain passage
                     return Err(e);
                 }
@@ -547,7 +561,7 @@ impl Watcher {
                         continue;
                     }
                 }
-                if let Err(e) = self.grab(&best, &format!("{} S{}E{}", st(it, "title"), pad2(&s.number.to_string()), pad2(&e.to_string()))).await {
+                if let Err(e) = self.grab(&key_of(it), &best, &format!("{} S{}E{}", st(it, "title"), pad2(&s.number.to_string()), pad2(&e.to_string()))).await {
                     it.insert("grabbed".into(), json!(grabbed));
                     return Err(e);
                 }
@@ -623,9 +637,54 @@ impl Watcher {
                 *slot = it;
             }
         }
+        self.check_sent().await;
         *self.last_run.lock().unwrap() = Some(iso_now());
         self.save();
         json!({ "downloaded": total })
+    }
+
+    /// Ce que le suivi a envoyé est-il vraiment arrivé ? Un torrent sans source reste bloqué, alors que le titre est noté « téléchargé ».
+    /// Un jour après l'envoi, on le dit une fois ; rien n'est relancé tout seul. Terminé ou retiré du client : on n'y pense plus.
+    async fn check_sent(&self) {
+        let now = now_ms();
+        let at = |x: &Value| js_num(&x["at"]) as i64;
+        {
+            let mut s = self.state.lock().unwrap();
+            s.sent.retain(|x| now - at(x) < SENT_KEEP_MS);
+            if !s.sent.iter().any(|x| now - at(x) >= STUCK_MS) {
+                return;
+            }
+        }
+        let Some(progress) = self.deps.progress().await else { return };
+        let mut texts = Vec::new();
+        {
+            let mut s = self.state.lock().unwrap();
+            let WState { sent, items, .. } = &mut *s;
+            sent.retain_mut(|x| {
+                if now - at(x) < STUCK_MS {
+                    return true;
+                }
+                let Some(p) = progress.get(&js_str(&x["hash"])).copied().filter(|p| *p < 1.0) else { return false };
+                if !truthy(x.get("warned")) {
+                    x["warned"] = json!(true);
+                    let text = tf("⚠️ {label} : toujours pas téléchargé un jour après ({n} %). Essayez une autre version depuis sa fiche.", &[("label", &js_str(&x["label"])), ("n", &((p * 100.0).floor() as i64))]);
+                    let key = js_str(&x["key"]);
+                    if let Some(it) = items.iter_mut().find(|i| key_of(i) == key && b(i, "done")) {
+                        it.insert("note".into(), json!(text));
+                    }
+                    texts.push(text);
+                }
+                true
+            });
+        }
+        for text in texts {
+            self.deps.stuck(&text);
+            self.log(text);
+        }
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.state.lock().unwrap().enabled
     }
 
     pub fn start(self: &Arc<Self>) {

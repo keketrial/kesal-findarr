@@ -175,3 +175,28 @@ async fn le_plus_recent_dabord_12_alertes_au_plus() {
         assert!(w[0]["date"].as_str().unwrap() >= w[1]["date"].as_str().unwrap());
     }
 }
+
+// Une série « à jour » doit repartir sans que personne n'ouvre la page d'accueil, et une seule fois par épisode.
+#[tokio::test]
+async fn serie_terminee_reveillee_en_tache_de_fond_par_un_nouvel_episode() {
+    let s = setup(vec![tv(json!({ "done": true, "grabbed": ["S1E1"] })), tv(json!({ "id": 2, "done": true })), json!({ "id": 3, "type": "movie", "title": "Film", "done": true })]);
+    let done = |i: usize| s.watcher.items()[i]["done"].clone();
+    s.set("1", details(1, 1, day(-1), None));
+    s.set("2", details(1, 10, day(-90), None));
+    s.alerts.wake_finished().await;
+    assert_eq!((done(0), done(1), done(2)), (json!(true), json!(true), json!(true)), "rien de nouveau : personne n'est réveillé");
+    s.set("1", details(1, 2, day(-1), None));
+    s.watcher.set_enabled(false);
+    s.alerts.wake_finished().await;
+    assert_eq!(done(0), true, "suivi coupé : on ne touche à rien");
+    s.watcher.set_enabled(true);
+    s.alerts.wake_finished().await;
+    assert_eq!((done(0), done(1)), (json!(false), json!(true)), "seule la série qui a un nouvel épisode repart");
+    assert!(!s.watcher.wake("tv1", "S1E2"), "déjà réveillée pour cet épisode");
+    // TMDB en panne pour un titre : les autres sont quand même vérifiés
+    let s = setup(vec![tv(json!({ "done": true })), tv(json!({ "id": 2, "done": true }))]);
+    s.mock.w().fail.insert("1".into());
+    s.set("2", details(1, 2, day(0), None));
+    s.alerts.wake_finished().await;
+    assert_eq!(s.watcher.items()[1]["done"], false);
+}

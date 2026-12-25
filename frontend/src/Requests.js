@@ -4,6 +4,8 @@ import { t, locale } from './i18n';
 
 const when = ts => new Date(ts).toLocaleString(locale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 const kindName = type => (type === 'tv' ? t('Série') : t('Film'));
+// « · S02, S03 » quand la demande porte sur des saisons précises
+export const seasonList = r => (r.seasons && r.seasons.length ? ' · ' + r.seasons.map(n => 'S' + String(n).padStart(2, '0')).join(', ') : '');
 const asItem = r => ({ id: r.tmdbId, type: r.type, title: r.title, originalTitle: r.title, year: r.year, poster: r.poster, overview: '' });
 
 // Onglet « Demandes » du propriétaire : ce que les invités aimeraient voir. Ouvrir la fiche pour choisir une version, puis marquer comme traitée.
@@ -14,7 +16,8 @@ export default function Requests({ items, onOpen, onStatus, onRemove }) {
 
   // Certains titres demandés sont peut-être arrivés entre-temps : on le dit.
   useEffect(() => {
-    const list = items.filter(r => r.status === 'pending').slice(0, 50);
+    // (pas pour des saisons précises : la série y est forcément déjà)
+    const list = items.filter(r => r.status === 'pending' && !(r.seasons || []).length).slice(0, 50);
     if (!list.length) return;
     let stale = false;
     axios.post('/api/media/presence', { items: list.map(r => ({ id: r.tmdbId, type: r.type, title: r.title, originalTitle: r.title, year: r.year })) })
@@ -33,7 +36,7 @@ export default function Requests({ items, onOpen, onStatus, onRemove }) {
           {r.poster ? <img src={r.poster} alt="" /> : <div className="noimg" />}
           <div style={{ flex: 1, minWidth: 0 }}>
             <div className="name"><span role="button" tabIndex={0} style={{ cursor: 'pointer' }} onClick={() => onOpen(asItem(r))} onKeyDown={e => { if (e.key === 'Enter') onOpen(asItem(r)); }}>{r.title}</span>{' '}
-              <span className="small">{kindName(r.type)}{r.year ? ` · ${r.year}` : ''}</span></div>
+              <span className="small">{kindName(r.type)}{r.year ? ` · ${r.year}` : ''}{seasonList(r)}</span></div>
             <div className="small">{t('Demandé par {names}', { names: names(r) })} · {when(r.at)}</div>
             {r.by.filter(b => b.note).map(b => <div key={b.id} className="small rnote">« {b.note} » — {b.name}</div>)}
             {present[r.id] && (present[r.id].present ? <div className="plexb ok">{t('✅ Déjà sur {srv} maintenant')}</div> : <div className="plexb bad">{t('Pas sur {srv}')}</div>)}
@@ -51,7 +54,7 @@ export default function Requests({ items, onOpen, onStatus, onRemove }) {
           {closed.map(r => (
             <div key={r.id} className="card reqrow closed">
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div className="name">{r.title} <span className="small">{kindName(r.type)}{r.year ? ` · ${r.year}` : ''}</span></div>
+                <div className="name">{r.title} <span className="small">{kindName(r.type)}{r.year ? ` · ${r.year}` : ''}{seasonList(r)}</span></div>
                 <div className="small">{r.auto ? t('✅ Retirée : déjà sur {srv}') : r.status === 'done' ? t('✅ Traitée') : t('❌ Refusée')} · {names(r)} · {when(r.updated || r.at)}</div>
               </div>
               <div className="rbtns">

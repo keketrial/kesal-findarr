@@ -512,5 +512,7 @@
  "Lien webhook Discord": "Discord webhook link",
  "Retirer le lien Discord": "Remove the Discord link",
  "Enregistrer les notifications": "Save notification settings",
- "Envoyer un essai": "Send a test"
+ "Envoyer un essai": "Send a test",
+ "Saison demandée": "Requested season",
+ "Toutes les saisons manquantes": "All missing seasons"
 }

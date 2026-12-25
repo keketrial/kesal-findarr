@@ -395,18 +395,42 @@ impl AppState {
         if self.active_server().is_none() {
             return 0;
         }
-        let pending = self.requests.pending_items(100);
+        let pending = self.requests.open_items(100);
         if pending.is_empty() {
             return 0;
         }
-        let items: Vec<Value> = pending.iter().map(|(_, v)| v.clone()).collect();
-        let Ok(found) = self.media_presence(&items).await else { return 0 };
-        let ids: Vec<String> = pending.iter().zip(found.iter()).filter(|(_, f)| f["present"].as_bool() == Some(true)).map(|((id, _), _)| id.clone()).collect();
+        let here = self.arrived(&pending).await;
+        let ids: Vec<String> = pending.iter().zip(here).filter(|(_, h)| *h).map(|(r, _)| r.id.clone()).collect();
         let (closed, arrived) = self.requests.close_present(&ids);
         for r in arrived {
-            self.tell_requesters(&r, t("C'est disponible !"), tf("{title} est maintenant sur {srv}.", &[("title", &r.title)]));
+            self.tell_requesters(&r, t("C'est disponible !"), tf("{title} est maintenant sur {srv}.", &[("title", &r.label())]));
         }
         closed
+    }
+
+    /// Pour chaque demande : ce qui est demandé est-il sur le serveur de médias ? Dans le doute (serveur ou TMDB injoignable) : non.
+    pub async fn arrived(&self, list: &[crate::requests::Request]) -> Vec<bool> {
+        let whole: Vec<Value> = list.iter().filter(|r| r.seasons.is_empty()).map(|r| r.item()).collect();
+        let found = if whole.is_empty() { vec![] } else { self.media_presence(&whole).await.unwrap_or_default() };
+        let mut found = found.iter().map(|f| f["present"].as_bool() == Some(true));
+        let mut out = Vec::with_capacity(list.len());
+        for r in list {
+            out.push(if r.seasons.is_empty() {
+                found.next().unwrap_or(false)
+            } else {
+                matches!(self.missing_seasons(&r.title, &r.tmdb_id).await, Ok((true, missing)) if !r.seasons.iter().any(|n| missing.contains(n)))
+            });
+        }
+        out
+    }
+
+    /// Une série sur le serveur de médias : (présente, saisons déjà diffusées qui y manquent en tout ou partie).
+    pub async fn missing_seasons(&self, title: &str, tmdb_id: &str) -> Res<(bool, Vec<i64>)> {
+        let (key, titles) = (self.tmdb_key(), [title.to_string()]);
+        let (details, there) = futures::join!(self.tmdb.tv_details(&key, tmdb_id), self.media_seasons(&titles, Some(tmdb_id)));
+        let (details, there) = (details?, there?);
+        let missing = details.seasons.iter().filter(|s| !s.upcoming && s.aired > 0 && there.seasons.get(&s.number).copied().unwrap_or(0) < s.aired).map(|s| s.number).collect();
+        Ok((there.present, missing))
     }
 
     /// Prévient sur leurs appareils les invités qui ont fait cette demande.
@@ -501,5 +525,16 @@ impl Deps for LiveDeps {
     }
     fn grabbed(&self, label: &str, name: &str) {
         self.state.pushes.owner(Event::Download, Note { title: t("Téléchargement lancé"), body: format!("{label} : {name}"), url: "/#history" });
+    }
+    async fn progress(&self) -> Option<std::collections::HashMap<String, f64>> {
+        let c = self.state.dl_conf();
+        if c.kind == crate::downloader::Kind::Folder {
+            return None; // un simple dossier de dépôt : le client ne nous dit rien
+        }
+        let list = self.state.dl.torrents(&c).await.ok()?;
+        Some(list.into_iter().map(|t| (t.hash.to_lowercase(), t.progress)).collect())
+    }
+    fn stuck(&self, text: &str) {
+        self.state.pushes.owner(Event::Download, Note { title: t("Téléchargement bloqué"), body: text.to_string(), url: "/#calendar" });
     }
 }

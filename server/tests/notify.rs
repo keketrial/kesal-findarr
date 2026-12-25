@@ -183,7 +183,7 @@ async fn demande_traitee_avant_larrivee_linvite_est_prevenu_a_larrivee() {
     s.state.pushes.allow_origin(&f.base);
     let phone = Phone::new(format!("{}/push/g1", f.base));
     assert!(s.state.pushes.subscribe("g1", &phone.sub()["subscription"]));
-    let r = |id: &str, title: &str| kesal_findarr::requests::NewRequest { kind: "movie".into(), tmdb_id: id.into(), title: title.into(), year: "2021".into(), poster: String::new(), note: String::new() };
+    let r = |id: &str, title: &str| kesal_findarr::requests::NewRequest { kind: "movie".into(), tmdb_id: id.into(), title: title.into(), year: "2021".into(), poster: String::new(), note: String::new(), seasons: vec![] };
     s.state.requests.add(r("438631", "Dune"), "g1", "Sophie");
     let id = s.state.requests.list()[0].id.clone();
 

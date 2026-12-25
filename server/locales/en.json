@@ -145,5 +145,8 @@
  "Valeur invalide : {field}": "Invalid value: {field}",
  "Cet appareil ne peut pas être inscrit aux notifications.": "This device cannot be signed up for notifications.",
  "Essai": "Test",
- "Les notifications fonctionnent.": "Notifications are working."
+ "Les notifications fonctionnent.": "Notifications are working.",
+ "Le fichier des comptes {path} est abîmé ({why}). L'appli ne démarre pas, pour ne pas repartir sans mot de passe. Remettez une sauvegarde de ce fichier, ou supprimez-le pour créer un nouveau mot de passe.": "The accounts file {path} is damaged ({why}). The app will not start, so that it does not restart without a password. Restore a backup of this file, or delete it to create a new password.",
+ "⚠️ {label} : toujours pas téléchargé un jour après ({n} %). Essayez une autre version depuis sa fiche.": "⚠️ {label}: still not downloaded after a day ({n}%). Try another version from its page.",
+ "Téléchargement bloqué": "Download stuck"
 }

@@ -239,6 +239,7 @@ textarea { width: 100%; background: var(--field); border: 1px solid var(--line);
 .sstep em { font-style: normal; font-weight: 400; text-transform: none; letter-spacing: 0; font-size: 12px; padding: 1px 8px; border: 1px solid var(--line); border-radius: 99px; }
 .settings .sstep + .group { margin-top: 10px; }
 .settings select { width: 100%; padding: 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--select); color: inherit; font-size: 15px; }
+.reqbox select { padding: 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--select); color: inherit; font-size: 15px; max-width: 100%; }
 .settings .grid > div, .settings .grid > label { min-width: 0; }
 
 /* réglages du Rangement : mêmes champs que le reste de la page */

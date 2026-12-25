@@ -1,5 +1,5 @@
 //! Demandes des invités : « j'aimerais voir ce titre ». Un invité qui ne peut pas télécharger envoie une demande ; le propriétaire
-//! la voit dans l'onglet Demandes et la traite. Une demande en attente par titre : si un deuxième invité demande le même titre,
+//! la voit dans l'onglet Demandes et la traite. Une demande en attente par titre (et saisons voulues) : si un deuxième invité demande la même chose,
 //! il s'ajoute à la demande au lieu d'en créer une autre. Conservé dans /data/requests.json.
 use crate::store::*;
 use crate::util::iso_now;
@@ -44,6 +44,28 @@ pub struct Request {
     /// Marquée « traitée » à la main avant que le titre soit sur le serveur de médias : on préviendra à son arrivée.
     #[serde(default)]
     pub waiting: bool,
+    /// Série dont une partie est déjà sur le serveur : les saisons attendues (la demande n'est satisfaite que quand elles y sont en entier).
+    /// Vide : le titre entier, sa présence suffit.
+    #[serde(default)]
+    pub seasons: Vec<i64>,
+}
+
+impl Request {
+    /// « Titre » ou « Titre · S02, S03 ».
+    pub fn label(&self) -> String {
+        with_seasons(&self.title, &self.seasons)
+    }
+    /// Le titre au format attendu par la recherche de présence.
+    pub fn item(&self) -> Value {
+        json!({ "id": self.tmdb_id, "type": self.kind, "title": self.title, "originalTitle": self.title, "year": self.year })
+    }
+}
+
+pub fn with_seasons(title: &str, seasons: &[i64]) -> String {
+    if seasons.is_empty() {
+        return title.to_string();
+    }
+    format!("{title} · {}", seasons.iter().map(|n| format!("S{n:02}")).collect::<Vec<_>>().join(", "))
 }
 
 /// Ce qu'un invité a demandé : déjà validé par l'appelant.
@@ -54,6 +76,7 @@ pub struct NewRequest {
     pub year: String,
     pub poster: String,
     pub note: String,
+    pub seasons: Vec<i64>,
 }
 
 pub enum Added {
@@ -93,16 +116,9 @@ impl Requests {
         due
     }
 
-    /// Les demandes en attente, et celles traitées dont on attend encore l'arrivée (id de la demande, titre au format attendu par la recherche de présence), les plus récentes d'abord.
-    pub fn pending_items(&self, max: usize) -> Vec<(String, Value)> {
-        self.items
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|r| r.status == "pending" || r.waiting)
-            .take(max)
-            .map(|r| (r.id.clone(), json!({ "id": r.tmdb_id, "type": r.kind, "title": r.title, "originalTitle": r.title, "year": r.year })))
-            .collect()
+    /// Les demandes en attente, et celles traitées dont on attend encore l'arrivée, les plus récentes d'abord.
+    pub fn open_items(&self, max: usize) -> Vec<Request> {
+        self.items.lock().unwrap().iter().filter(|r| r.status == "pending" || r.waiting).take(max).cloned().collect()
     }
 
     /// Les demandes dont le titre est arrivé sur le serveur de médias : celles en attente sont fermées (« traitée », marquée automatique).
@@ -140,7 +156,7 @@ impl Requests {
             .iter()
             .filter_map(|r| {
                 let b = r.by.iter().find(|b| b.id == guest_id)?;
-                Some(json!({ "id": r.id, "type": r.kind, "tmdbId": r.tmdb_id, "title": r.title, "year": r.year, "poster": r.poster, "status": r.status, "note": b.note, "at": b.at }))
+                Some(json!({ "id": r.id, "type": r.kind, "tmdbId": r.tmdb_id, "title": r.title, "year": r.year, "poster": r.poster, "status": r.status, "note": b.note, "at": b.at, "seasons": r.seasons }))
             })
             .collect()
     }
@@ -149,7 +165,7 @@ impl Requests {
         let at = iso_now();
         let mine = By { id: guest_id.to_string(), name: guest_name.to_string(), note: it.note.clone(), at: at.clone() };
         let mut items = self.items.lock().unwrap();
-        let open_idx = items.iter().position(|r| r.status == "pending" && r.kind == it.kind && r.tmdb_id == it.tmdb_id);
+        let open_idx = items.iter().position(|r| r.status == "pending" && r.kind == it.kind && r.tmdb_id == it.tmdb_id && r.seasons == it.seasons);
         if let Some(i) = open_idx {
             if items[i].by.iter().any(|b| b.id == guest_id) {
                 return Added::Done { duplicate: true };
@@ -169,7 +185,7 @@ impl Requests {
                 rand::thread_rng().fill_bytes(&mut raw);
                 items.insert(
                     0,
-                    Request { id: hex::encode(raw), kind: it.kind, tmdb_id: it.tmdb_id, title: it.title, year: it.year, poster: it.poster, status: "pending".into(), auto: false, waiting: false, at: at.clone(), updated: at, by: vec![mine] },
+                    Request { id: hex::encode(raw), kind: it.kind, tmdb_id: it.tmdb_id, title: it.title, year: it.year, poster: it.poster, status: "pending".into(), auto: false, waiting: false, seasons: it.seasons, at: at.clone(), updated: at, by: vec![mine] },
                 );
                 items.truncate(MAX);
             }

@@ -183,7 +183,7 @@ async fn demande_deja_sur_le_serveur_de_medias_est_fermee_toute_seule() {
     let _g = SERIAL.lock().await;
     let jf = fake_jellyfin(Arc::default()).await;
     let s = start(Opts { disabled: true, config: Some(json!({ "jellyfin": { "url": jf.base, "key": "KEY" } })), ..Default::default() }).await;
-    let nouvelle = |id: &str, titre: &str, an: &str| NewRequest { kind: "movie".into(), tmdb_id: id.into(), title: titre.into(), year: an.into(), poster: String::new(), note: String::new() };
+    let nouvelle = |id: &str, titre: &str, an: &str| NewRequest { kind: "movie".into(), tmdb_id: id.into(), title: titre.into(), year: an.into(), poster: String::new(), note: String::new(), seasons: vec![] };
     s.state.requests.add(nouvelle("438631", "Dune", "2021"), "g1", "Sophie");
     s.state.requests.add(nouvelle("999999", "Un film que personne n'a", "2030"), "g1", "Sophie");
     let items = s.get("/api/requests").await.json["items"].clone();

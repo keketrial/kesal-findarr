@@ -108,7 +108,8 @@ fn net_error(e: reqwest::Error, timeout_ms: u64) -> AppError {
     if kind == Some(std::io::ErrorKind::TimedOut) {
         return AppError { msg: format!("connect ETIMEDOUT {target}"), code: Some("ETIMEDOUT"), ..Default::default() };
     }
-    AppError::new(e.to_string())
+    // sans l'adresse : elle contient la clé de l'indexeur ou de TMDB, et ce message s'affiche à l'écran
+    AppError::new(e.without_url().to_string())
 }
 
 /// Envoie la requête. Comme axios : un statut hors 2xx est une erreur (« Request failed with status code N »).

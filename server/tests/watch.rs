@@ -293,3 +293,58 @@ async fn serie_av1_attendu_seulement_pour_l_episode_sans_av1() {
     w2.run_once(true).await;
     assert_eq!(s.mock.w().taken, vec!["S.S01E02.MULTi.VFF.1080p.H265"]);
 }
+
+// Un AV1 sans aucune source ne passe plus devant un H265 vivant ; mais la langue compte toujours plus que les sources.
+#[test]
+fn une_version_sans_source_ne_passe_pas_devant_une_version_vivante() {
+    use kesal_findarr::release::{best_of, pick};
+    let r = |n: &str, seeders: f64| kesal_findarr::torznab::Release { seeders, ..rel(n) };
+    let name = |l: &[kesal_findarr::torznab::Release]| pick(l).unwrap().name;
+    assert_eq!(name(&[r("F.MULTi.1080p.AV1", 0.0), r("F.MULTi.1080p.H265", 500.0)]), "F.MULTi.1080p.H265");
+    assert_eq!(name(&[r("F.MULTi.1080p.AV1", 1.0), r("F.MULTi.1080p.H265", 500.0)]), "F.MULTi.1080p.AV1", "une source suffit : le codec décide");
+    assert_eq!(name(&[r("F.MULTi.1080p.AV1", 0.0), r("F.MULTi.1080p.H265", 0.0)]), "F.MULTi.1080p.AV1", "nombre de sources inconnu : comme avant");
+    assert_eq!(name(&[r("F.MULTi.1080p.AV1", 0.0), r("F.MULTi.2160p.H265", 9.0)]), "F.MULTi.2160p.H265");
+    assert_eq!(name(&[r("F.FRENCH.1080p.H265", 0.0), r("F.VOSTFR.1080p.AV1", 90.0)]), "F.FRENCH.1080p.H265", "pas de VOSTFR à la place du français");
+    assert_eq!(best_of(&[r("F.FRENCH.1080p.H265", 0.0), r("F.VOSTFR.1080p.AV1", 90.0)]).unwrap().name, "F.FRENCH.1080p.H265");
+}
+
+#[tokio::test]
+async fn un_telechargement_envoye_par_le_suivi_est_surveille_jusqu_a_la_fin() {
+    let s = setup(0, true);
+    let torrent = "d4:infod4:name1:aee";
+    let hash = kesal_findarr::qbit::info_hash(torrent.as_bytes()).unwrap().unwrap();
+    s.w.add(&json!({ "id": 1, "type": "movie", "title": "Film", "date": "2020-01-01" })).await.unwrap();
+    s.mock.w().movie = vec![kesal_findarr::torznab::Release { id: torrent.into(), ..rel("F.MULTi.VFF.1080p.H265") }];
+    s.pass(false).await;
+    let file = s._dir.path().join("watch.json");
+    let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!((&saved["sent"][0]["hash"], &saved["sent"][0]["key"]), (&json!(hash), &json!("movie1")));
+
+    // Reprise un jour plus tard, avec l'avancement donné par le client.
+    let later = |progress: Option<f64>| {
+        let mut v = saved.clone();
+        v["sent"][0]["at"] = json!(chrono::Utc::now().timestamp_millis() - 25 * 3600 * 1000);
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("watch.json");
+        std::fs::write(&f, v.to_string()).unwrap();
+        let mock = Mock::new();
+        mock.w().progress = progress.map(|p| [(hash.clone(), p)].into());
+        (Watcher::new(f.clone(), mock.clone()), mock, f, dir)
+    };
+    let left = |f: &std::path::Path| serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(f).unwrap()).unwrap()["sent"].as_array().unwrap().len();
+    let (w, mock, f, _d) = later(Some(0.0));
+    w.run_once(false).await;
+    w.run_once(false).await;
+    assert_eq!(mock.w().stuck.len(), 1, "signalé une seule fois");
+    assert!(w.list()["items"][0]["note"].as_str().unwrap().contains("toujours pas téléchargé"));
+    assert!(mock.w().taken.is_empty(), "rien n'est relancé tout seul");
+    mock.w().progress = Some([(hash.clone(), 1.0)].into());
+    w.run_once(false).await;
+    assert_eq!(left(&f), 0, "fini : on n'y pense plus");
+    let (w, mock, f, _d) = later(Some(1.0));
+    w.run_once(false).await;
+    assert_eq!((mock.w().stuck.len(), left(&f)), (0, 0));
+    let (w, mock, f, _d) = later(None);
+    w.run_once(false).await;
+    assert_eq!((mock.w().stuck.len(), left(&f)), (0, 1), "client injoignable : on redemandera");
+}

@@ -131,10 +131,19 @@ pub fn format_duration(seconds: f64) -> String {
     }
 }
 
-/// Meilleure release selon vos règles : 1080p (sinon 4K), puis la langue (français avant VOSTFR),
-/// puis AV1 > H265 > H264, puis sources.
+/// Vrai pour les versions à préférer : celles qui ont au moins une source, s'il en existe dans la meilleure langue de la liste. Sinon (aucune
+/// source nulle part, indexeur qui ne donne pas ce nombre, ou seulement dans une langue moins bonne), toutes se valent.
+pub fn alive_in(list: &[Release]) -> impl Fn(&Release) -> bool {
+    let best = list.iter().map(|r| lang_rank(&r.name)).min().unwrap_or(0);
+    let any = list.iter().any(|r| r.seeders > 0.0 && lang_rank(&r.name) == best);
+    move |r| !any || r.seeders > 0.0
+}
+
+/// Meilleure release selon vos règles : jamais une version sans source s'il en existe une vivante, puis 1080p (sinon 4K), puis la langue
+/// (français avant VOSTFR), puis AV1 > H265 > H264, puis sources.
 pub fn best_of(list: &[Release]) -> Option<Release> {
-    let mut r: Vec<&Release> = list.iter().collect();
+    let alive = alive_in(list);
+    let mut r: Vec<&Release> = list.iter().filter(|x| alive(x)).collect();
     if r.iter().any(|x| has(&x.name, &RE_1080)) {
         r.retain(|x| has(&x.name, &RE_1080));
     } else if r.iter().any(|x| has(&x.name, &RE_4K)) {

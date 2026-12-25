@@ -85,6 +85,19 @@ impl Alerts {
         })))
     }
 
+    /// Séries suivies « à jour » : celles qui ont un nouvel épisode sont remises en recherche (voir `tv_alert`). Appelé régulièrement, pour
+    /// ne pas dépendre de l'ouverture de la page d'accueil.
+    pub async fn wake_finished(&self) {
+        if !self.watcher.enabled() {
+            return;
+        }
+        for it in self.watcher.items().iter().filter(|i| js_str(&i["type"]) == "tv" && truthy(i.get("done"))) {
+            if let Err(e) = self.tv_alert(it).await {
+                eprintln!("suivi : {} {}", js_str(&it["title"]), e.msg);
+            }
+        }
+    }
+
     async fn movie_alert(&self, it: &crate::watch::It) -> Res<Option<Value>> {
         let date = it.get("date").map(js_str).unwrap_or_default();
         if date.is_empty() || date > iso_day(0) || date < iso_day(-DAYS) {

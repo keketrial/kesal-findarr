@@ -296,7 +296,7 @@ fn ma_liste_fichier_abime_ou_illisible_liste_vide() {
 // ── Demandes ──────────────────────────────────────────────────────────────────
 
 fn nr(kind: &str, id: &str, title: &str, note: &str) -> NewRequest {
-    NewRequest { kind: kind.into(), tmdb_id: id.into(), title: title.into(), year: "2021".into(), poster: String::new(), note: note.into() }
+    NewRequest { kind: kind.into(), tmdb_id: id.into(), title: title.into(), year: "2021".into(), poster: String::new(), note: note.into(), seasons: vec![] }
 }
 fn done(a: &requests::Added) -> bool {
     matches!(a, requests::Added::Done { duplicate: false })

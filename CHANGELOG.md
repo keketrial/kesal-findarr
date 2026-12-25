@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.3.10
+
+- **Séries suivies** : une série « à jour » repart toute seule quand un nouvel épisode sort. Avant, il fallait que le propriétaire ouvre la page d'accueil dans les 14 jours.
+- **Demandes des invités** : pour une série déjà en partie sur Plex ou Jellyfin, la demande est fermée (et l'invité prévenu) quand les saisons manquantes sont arrivées en entier, plus dès que la série existe. S'il en manque plusieurs, l'invité peut n'en demander qu'une ; l'onglet Demandes l'affiche.
+- **Versions sans source** : elles passent après celles qui en ont, sans jamais remplacer une version française par une VOSTFR. Un téléchargement du suivi automatique qui n'est pas fini un jour après est signalé dans la liste de suivi.
+- **Coupure de courant ou disque plein** : les fichiers de `/data` sont remplacés d'un coup, ils ne peuvent plus rester vides. Si le fichier des comptes est abîmé, l'appli refuse de démarrer et dit pourquoi, au lieu de repartir sans mot de passe.
+- **Arrêt** : `docker stop` arrête l'appli proprement au lieu de la couper.
+- **Sécurité** : la clé de l'indexeur ou de TMDB pouvait apparaître dans un message d'erreur, quand le serveur coupait la connexion.
+
 ## 2.3.9
 
 - **Téléphone** : en-tête compact et onglets sur une seule ligne, l'iPhone ne zoome plus sur les champs, boutons plus grands, filtres du calendrier qu'on fait glisser, « Ma liste » et l'aide des invités lisibles sur petit écran, et le mode « Auto » du Rangement n'est plus coupé.

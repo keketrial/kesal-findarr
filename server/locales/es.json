@@ -145,5 +145,8 @@
  "Valeur invalide : {field}": "Valor no válido: {field}",
  "Cet appareil ne peut pas être inscrit aux notifications.": "Este dispositivo no puede registrarse para las notificaciones.",
  "Essai": "Prueba",
- "Les notifications fonctionnent.": "Las notificaciones funcionan."
+ "Les notifications fonctionnent.": "Las notificaciones funcionan.",
+ "Le fichier des comptes {path} est abîmé ({why}). L'appli ne démarre pas, pour ne pas repartir sans mot de passe. Remettez une sauvegarde de ce fichier, ou supprimez-le pour créer un nouveau mot de passe.": "El archivo de cuentas {path} está dañado ({why}). La aplicación no arranca, para no reiniciarse sin contraseña. Restaure una copia de este archivo o bórrelo para crear una nueva contraseña.",
+ "⚠️ {label} : toujours pas téléchargé un jour après ({n} %). Essayez une autre version depuis sa fiche.": "⚠️ {label}: sigue sin descargarse un día después ({n} %). Pruebe otra versión desde su ficha.",
+ "Téléchargement bloqué": "Descarga bloqueada"
 }

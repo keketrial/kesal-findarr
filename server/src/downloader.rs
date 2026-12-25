@@ -252,7 +252,7 @@ impl Downloader {
         match c.kind {
             Kind::Qbittorrent => crate::rangement::qbit::fetch(&c.url, &c.user, &c.pass).await,
             Kind::Transmission => {
-                let a = self.trans_rpc(c, "torrent-get", json!({"fields": ["name", "downloadDir", "percentDone", "status", "error"]})).await.map_err(|e| e.msg)?;
+                let a = self.trans_rpc(c, "torrent-get", json!({"fields": ["hashString", "name", "downloadDir", "percentDone", "status", "error"]})).await.map_err(|e| e.msg)?;
                 Ok(a["torrents"]
                     .as_array()
                     .cloned()
@@ -269,7 +269,7 @@ impl Downloader {
                             (3 | 4, _) => "downloading",
                             _ => "pausedDL",
                         };
-                        Torrent { name: x["name"].as_str().unwrap_or("").into(), content_path: join(x["downloadDir"].as_str().unwrap_or(""), x["name"].as_str().unwrap_or("")), progress, state: state.into() }
+                        Torrent { name: x["name"].as_str().unwrap_or("").into(), content_path: join(x["downloadDir"].as_str().unwrap_or(""), x["name"].as_str().unwrap_or("")), progress, state: state.into(), hash: x["hashString"].as_str().unwrap_or("").to_lowercase() }
                     })
                     .collect())
             }
@@ -278,8 +278,8 @@ impl Downloader {
                 Ok(r.as_object()
                     .cloned()
                     .unwrap_or_default()
-                    .values()
-                    .map(|x| {
+                    .iter()
+                    .map(|(hash, x)| {
                         let progress = js_num(&x["progress"]) / 100.0;
                         let state = match (x["state"].as_str().unwrap_or(""), progress >= 1.0) {
                             ("Seeding", _) => "uploading",
@@ -290,7 +290,7 @@ impl Downloader {
                             ("Downloading", _) => "downloading",
                             _ => "pausedDL",
                         };
-                        Torrent { name: x["name"].as_str().unwrap_or("").into(), content_path: join(x["save_path"].as_str().unwrap_or(""), x["name"].as_str().unwrap_or("")), progress, state: state.into() }
+                        Torrent { name: x["name"].as_str().unwrap_or("").into(), content_path: join(x["save_path"].as_str().unwrap_or(""), x["name"].as_str().unwrap_or("")), progress, state: state.into(), hash: hash.to_lowercase() }
                     })
                     .collect())
             }

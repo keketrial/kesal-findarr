@@ -229,6 +229,17 @@ fn new_secret(password: &str) -> (String, String) {
 }
 
 impl Auth {
+    /// Le fichier des comptes existe mais ne se lit pas (vide, tronqué, illisible) : il ne faut surtout pas démarrer. L'appli se croirait au
+    /// premier lancement : le premier venu choisirait le mot de passe, et les listes des invités seraient effacées.
+    pub fn check_file(file: &std::path::Path) -> Result<(), String> {
+        let damaged = |why: String| tf("Le fichier des comptes {path} est abîmé ({why}). L'appli ne démarre pas, pour ne pas repartir sans mot de passe. Remettez une sauvegarde de ce fichier, ou supprimez-le pour créer un nouveau mot de passe.", &[("path", &file.display()), ("why", &why)]);
+        match check_json(file) {
+            Ok(None) => Ok(()),
+            Ok(Some(v)) => serde_json::from_value::<State>(v).map(|_| ()).map_err(|e| damaged(e.to_string())),
+            Err(e) => Err(damaged(e)),
+        }
+    }
+
     pub fn new(file: PathBuf, env_password: Option<String>, disabled: bool) -> Self {
         let mut state: State = read_json(&file).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
         if state.secret.is_empty() {

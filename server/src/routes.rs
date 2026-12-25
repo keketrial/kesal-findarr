@@ -984,16 +984,18 @@ async fn search_inner(st: &AppState, q: &Q, title: &str) -> Res<Value> {
     }
 
     // Résolution : 1080p en priorité absolue ; sinon, seulement les 4K ; sinon tout ce qui reste.
-    if releases.iter().any(|r| has(&r.name, &RE_1080)) {
+    // Une version sans aucune source ne compte pas s'il en existe une vivante.
+    let alive = crate::release::alive_in(&releases);
+    if releases.iter().any(|r| has(&r.name, &RE_1080) && alive(r)) {
         releases.retain(|r| has(&r.name, &RE_1080));
-    } else if releases.iter().any(|r| has(&r.name, &RE_4K)) {
+    } else if releases.iter().any(|r| has(&r.name, &RE_4K) && alive(r)) {
         releases.retain(|r| has(&r.name, &RE_4K));
     }
     let is_pack = |r: &Release| whole_season && !RE_S_E.is_match(&r.name);
     // Saison demandée : les packs complets d'abord. Puis la langue (français avant VOSTFR),
-    // puis AV1 > H265 > H264, puis sources actives.
+    // puis les versions qui ont des sources, puis AV1 > H265 > H264, puis le nombre de sources.
     releases.sort_by(|a, b| {
-        (is_pack(b) as i32).cmp(&(is_pack(a) as i32)).then_with(|| lang_rank(&a.name).cmp(&lang_rank(&b.name))).then_with(|| codec_rank(&b.name).cmp(&codec_rank(&a.name))).then_with(|| b.seeders.partial_cmp(&a.seeders).unwrap_or(std::cmp::Ordering::Equal))
+        (is_pack(b) as i32).cmp(&(is_pack(a) as i32)).then_with(|| lang_rank(&a.name).cmp(&lang_rank(&b.name))).then_with(|| alive(b).cmp(&alive(a))).then_with(|| codec_rank(&b.name).cmp(&codec_rank(&a.name))).then_with(|| b.seeders.partial_cmp(&a.seeders).unwrap_or(std::cmp::Ordering::Equal))
     });
     let results: Vec<Value> = releases
         .iter()
@@ -1143,12 +1145,24 @@ async fn requests_add(State(st): S, Extension(me): Me, Body(b): Body) -> Respons
     let Some(g) = me.as_ref().and_then(|w| w.guest.as_ref()) else { return err(StatusCode::BAD_REQUEST, t("Seuls les invités font des demandes.")) };
     let Some((kind, tmdb_id, title, year, poster)) = checked(&b) else { return err(StatusCode::BAD_REQUEST, t("id, type et title requis")) };
     let note: String = js_str(&b["note"]).trim().chars().take(200).collect();
-    let label = if year.is_empty() { title.clone() } else { format!("{title} ({year})") };
+    // Une saison choisie par l'invité ; sinon, si la série est déjà en partie sur le serveur, les saisons qui y manquent aujourd'hui.
+    let mut seasons: Vec<i64> = if kind == "tv" { b["seasons"].as_array().map(|a| a.iter().filter_map(as_i64).filter(|n| (1..=999).contains(n)).take(50).collect()).unwrap_or_default() } else { vec![] };
+    seasons.sort();
+    seasons.dedup();
+    if kind == "tv" && st.active_server().is_some() {
+        if let Ok(Ok((present, missing))) = tokio::time::timeout(std::time::Duration::from_secs(6), st.missing_seasons(&title, &tmdb_id)).await {
+            seasons.retain(|n| missing.contains(n));
+            if seasons.is_empty() && present {
+                seasons = missing;
+            }
+        }
+    }
+    let label = requests::with_seasons(&if year.is_empty() { title.clone() } else { format!("{title} ({year})") }, &seasons);
     let mut text = tf("{name} demande {title}.", &[("name", &g.name), ("title", &label)]);
     if !note.is_empty() {
         text = format!("{text} « {note} »");
     }
-    match st.requests.add(NewRequest { kind, tmdb_id, title, year, poster, note }, &g.id, &g.name) {
+    match st.requests.add(NewRequest { kind, tmdb_id, title, year, poster, note, seasons }, &g.id, &g.name) {
         requests::Added::Full => err(StatusCode::TOO_MANY_REQUESTS, tf("Trop de demandes en attente ({n} maximum).", &[("n", &requests::MAX_PENDING)])),
         requests::Added::Done { duplicate } => {
             if !duplicate {
@@ -1184,13 +1198,11 @@ async fn requests_set(State(st): S, Path(id): Path<String>, Body(b): Body) -> Re
 
 /// Ce qu'on dit aux invités quand le propriétaire ferme leur demande.
 async fn tell_outcome(st: &AppState, r: requests::Request, status: &str) {
-    let name = r.title.clone();
+    let name = r.label();
     if status == "declined" {
         return st.tell_requesters(&r, t("Demande refusée"), tf("Votre demande « {title} » a été refusée.", &[("title", &name)]));
     }
-    let item = json!({ "id": r.tmdb_id, "type": r.kind, "title": r.title, "originalTitle": r.title, "year": r.year });
-    let present = st.media_presence(&[item]).await.ok().and_then(|p| p.first().map(|x| x["present"].as_bool() == Some(true))).unwrap_or(false);
-    if present {
+    if st.arrived(std::slice::from_ref(&r)).await == [true] {
         st.tell_requesters(&r, t("C'est disponible !"), tf("{title} est maintenant sur {srv}.", &[("title", &name)]));
     } else {
         st.requests.wait_arrival(&r.id);

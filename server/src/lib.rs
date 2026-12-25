@@ -32,13 +32,18 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 /// Prépare l'application d'après les variables d'environnement (comme l'ancienne version Node).
-pub fn from_env() -> Arc<state::AppState> {
+/// Erreur : le fichier des comptes est abîmé (voir `Auth::check_file`).
+pub fn from_env() -> Result<Arc<state::AppState>, String> {
     let data_dir = PathBuf::from(std::env::var("DATA_DIR").unwrap_or_else(|_| "/data".into()));
     let config_file = std::env::var("CONFIG_FILE").map(PathBuf::from).unwrap_or_else(|_| data_dir.join("config.json"));
     let mut config = state::config_from_env();
     // Réglages saisis dans l'interface : conservés dans /data (volume) et prioritaires sur le .env.
     let mut saved = store::read_json(&config_file);
     let auth_file = std::env::var("AUTH_FILE").map(PathBuf::from).unwrap_or_else(|_| data_dir.join("auth.json"));
+    if let Some(l) = saved.as_ref().and_then(|s| s["lang"].as_str()).filter(|l| !l.is_empty()) {
+        i18n::set_lang(l); // le message ci-dessous s'affiche avant la lecture des réglages
+    }
+    auth::Auth::check_file(&auth_file)?;
     // Une seule fois (marqueur écrit dans le fichier) : voir `legacy_savepath`.
     if saved.as_ref().map_or(true, |s| s.get("savepathChecked").is_none()) {
         let env_set = std::env::var("QBIT_SAVEPATH").map_or(false, |v| !v.is_empty());
@@ -52,7 +57,7 @@ pub fn from_env() -> Arc<state::AppState> {
     let auth = auth::Auth::new(auth_file, std::env::var("APP_PASSWORD").ok(), std::env::var("AUTH").map(|v| v == "off").unwrap_or(false));
     let trust = net::Trust::from_env(std::env::var("TRUST_PROXY").ok());
     let static_dir = std::env::var("STATIC_DIR").ok().map(PathBuf::from).filter(|p| p.exists());
-    state::AppState::new(config, config_file, &data_dir, auth, trust, static_dir)
+    Ok(state::AppState::new(config, config_file, &data_dir, auth, trust, static_dir))
 }
 
 /// Jusqu'à la 2.3.1, le dossier de téléchargement valait « /downloads » quand il n'était écrit nulle part. Au premier démarrage d'une

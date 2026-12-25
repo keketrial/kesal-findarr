@@ -3,7 +3,7 @@ import axios from 'axios';
 import Calendar from './Calendar';
 import Seasons from './Seasons';
 import History from './History';
-import Requests from './Requests';
+import Requests, { seasonList } from './Requests';
 import Tutorial from './Tutorial';
 import Notifications, { leaveDevice } from './Notifications';
 import Invite, { genPassword } from './Invite';
@@ -108,8 +108,10 @@ function Alerts({ items, onOpen, onDismiss, onDismissAll }) {
 }
 
 // Invité sans droit de téléchargement : il demande le titre au propriétaire (qui le voit dans l'onglet Demandes).
-function RequestBox({ item, mine, onSend }) {
+// `missing` : saisons déjà diffusées qui ne sont pas (entièrement) sur le serveur ; à partir de deux, il peut n'en demander qu'une.
+function RequestBox({ item, mine, missing, onSend }) {
   const [note, setNote] = useState('');
+  const [only, setOnly] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
   const same = mine.filter(r => r.type === item.type && String(r.tmdbId) === String(item.id));
@@ -117,7 +119,7 @@ function RequestBox({ item, mine, onSend }) {
   const last = same[0];
   const send = async () => {
     setBusy(true); setErr(null);
-    try { await onSend(item, note.trim()); setNote(''); } catch (e) { setErr(e.response?.data?.error || e.message); }
+    try { await onSend(item, note.trim(), only ? [Number(only)] : []); setNote(''); } catch (e) { setErr(e.response?.data?.error || e.message); }
     setBusy(false);
   };
   return (
@@ -130,6 +132,12 @@ function RequestBox({ item, mine, onSend }) {
           {last && last.status === 'declined' && <div className="small graberr" style={{ maxWidth: 'none' }}>{t('❌ Votre précédente demande n\'a pas été retenue.')}</div>}
           {last && last.status === 'done' && <div className="small">{t('✅ Votre précédente demande a été traitée : le titre devrait bientôt apparaître sur {srv}.')}</div>}
           <div className="row" style={{ marginTop: 10, flexWrap: 'wrap' }}>
+            {missing.length > 1 && (
+              <select value={only} onChange={e => setOnly(e.target.value)} aria-label={t('Saison demandée')}>
+                <option value="">{t('Toutes les saisons manquantes')}</option>
+                {missing.map(n => <option key={n} value={n}>{t('Saison {n}', { n })}</option>)}
+              </select>
+            )}
             <input style={{ flex: '1 1 220px', minWidth: 0 }} maxLength={200} value={note} onChange={e => setNote(e.target.value)} placeholder={t('Précisions (facultatif) : saison, version…')} onKeyDown={e => { if (e.key === 'Enter' && !busy) send(); }} />
             <button onClick={send} disabled={busy}>{busy ? t('⏳ Envoi…') : t('🙋 Faire une demande')}</button>
           </div>
@@ -156,7 +164,7 @@ function MyRequests({ items, onOpen }) {
           <div role="button" tabIndex={0} className="amain" onClick={() => onOpen({ id: r.tmdbId, type: r.type, title: r.title, originalTitle: r.title, year: r.year, poster: r.poster })}
             onKeyDown={e => { if (e.key === 'Enter') onOpen({ id: r.tmdbId, type: r.type, title: r.title, originalTitle: r.title, year: r.year, poster: r.poster }); }}>
             {r.poster ? <img src={r.poster} alt="" /> : <div className="noimg" />}
-            <div className="atxt"><div><b>{r.title}</b> <span className="small">{kindName(r.type)}{r.year ? ` · ${r.year}` : ''}</span></div><div className="small">{label(r.status)}</div></div>
+            <div className="atxt"><div><b>{r.title}</b> <span className="small">{kindName(r.type)}{r.year ? ` · ${r.year}` : ''}{seasonList(r)}</span></div><div className="small">{label(r.status)}</div></div>
           </div>
         </div>
       ))}
@@ -583,11 +591,11 @@ function App() {
   const reqFail = e => setNotice({ type: 'err', text: t('Erreur : {msg}', { msg: e.response?.data?.error || e.message }) });
   const setReqStatus = async (r, status) => { try { setReqs((await axios.post(`/api/requests/${r.id}`, { status })).data.items || []); } catch (e) { reqFail(e); } };
   const removeReq = async r => { try { setReqs((await axios.delete(`/api/requests/${r.id}`)).data.items || []); } catch (e) { reqFail(e); } };
-  const sendRequest = async (item, note) => {
-    await axios.post('/api/requests', { type: item.type, id: item.id, title: item.title, year: item.year, poster: item.poster, note });
+  const sendRequest = async (item, note, seasons) => {
+    await axios.post('/api/requests', { type: item.type, id: item.id, title: item.title, year: item.year, poster: item.poster, note, seasons });
     loadMine();
   };
-  const askNow = item => sendRequest(item, '').catch(reqFail);
+  const askNow = item => sendRequest(item, '', []).catch(reqFail);
   const askedFor = it => mine.some(m => m.type === it.type && String(m.tmdbId) === String(it.id) && m.status === 'pending');
   const pendingReqs = reqs.filter(r => r.status === 'pending');
 
@@ -1375,7 +1383,8 @@ function App() {
 
       {plex && plex.detail && <div className={'banner ' + (plex.available ? 'ok' : plex.present === false ? 'err' : 'warn')}>{plex.available ? '✅ ' : plex.present === false ? '❌ ' : 'ℹ️ '}{plex.detail}</div>}
 
-      {canAsk && <RequestBox key={'demande' + selected.id} item={selected} mine={mine} onSend={sendRequest} />}
+      {canAsk && <RequestBox key={'demande' + selected.id} item={selected} mine={mine} onSend={sendRequest}
+        missing={selected.type === 'tv' ? overview.seasons.filter(s => s.status !== 'upcoming' && !s.plexComplete).map(s => s.number) : []} />}
 
       {summary && summary.onPlex && summary.onPlex.length > 0 && releases.length > 0 && (
         <div className="small" style={{ margin: '6px 2px' }}>
