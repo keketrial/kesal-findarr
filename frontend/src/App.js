@@ -409,6 +409,14 @@ function App() {
     setLoading(false); setMsg(null); setSugOpen(false);
   }, []);
 
+  // L'icône de l'en-tête : l'accueil tel qu'à l'ouverture (recherche et fiche fermées). « Retour » ramène à l'écran quitté.
+  const goHome = () => {
+    const l = live.current;
+    if (l.view === 'search' && !l.title && !l.year && !l.results && !l.selected && !l.person) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+    go('search');
+    restore(BLANK);
+  };
+
   useEffect(() => {
     const n = nav.current;
     window.history.replaceState({ app: n.id, depth: n.depth }, '', HASH[vfh(window.location.hash)]);
@@ -981,7 +989,7 @@ function App() {
     <SiteContext.Provider value={site}>
     <div className="wrap">
       <header>
-        <h1>{t('🎬 Films et séries')}</h1>
+        <h1><button className="home" title={t('Retour à l\'accueil')} aria-label={t('Films et séries') + ' – ' + t('Retour à l\'accueil')} onClick={goHome}><img src="/icon.svg" alt="" />{t('Films et séries')}</button></h1>
         <div className="row">
           {isGuest && <button className="ghost" title={t('Comment ça marche ?')} aria-label={t('Comment ça marche ?')} onClick={() => setTuto(true)}>❓</button>}
           {isGuest && <span className="chip who" title={t('Vous êtes connecté en tant qu\'invité.')}>{user ? t('👥 {name}', { name: user }) : t('👥 Invité')}</span>}

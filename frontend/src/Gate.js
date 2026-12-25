@@ -50,7 +50,7 @@ export default function Gate({ children }) {
 
   return (
     <div className="wrap" style={{ maxWidth: 420 }}>
-      <h1>{t('🎬 Films et séries')}</h1>
+      <h1 className="brand"><img src="/icon.svg" alt="" />{t('Films et séries')}</h1>
       <form className="card" onSubmit={submit}>
         {st.setup ? (
           <>

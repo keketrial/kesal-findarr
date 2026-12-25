@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.3.12
+
+- **Accueil** : l'icône de l'appli est en haut à gauche. Un clic dessus (ou sur le titre) ramène à l'accueil depuis n'importe quel écran ; « Retour » ramène à l'écran quitté. Elle est aussi sur l'écran de connexion.
+
 ## 2.3.11
 
 - **Téléchargement automatique** : le rythme de lecture des nouveautés de l'indexeur se règle (15 minutes, 30 minutes, 1 heure ou 2 heures), à côté de la langue et du codec. Il passe de 30 à 15 minutes par défaut et s'applique sans redémarrer.
