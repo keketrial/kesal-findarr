@@ -34,4 +34,4 @@ export function t(key, params) {
 // Date courte (« 2026-12-18 » → 18/12/2026, 18/12/2026 ou 18/12/2026 selon la langue).
 export const date = iso => (iso ? new Date(iso + 'T12:00:00').toLocaleDateString(locale()) : '');
 
-document.title = t('Films et séries');
+document.title = 'Findarr';

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.3.13
+
+- **Demandes des invités** : un titre qui n'est pas encore sorti se confie au téléchargement automatique d'un clic (« 🤖 Pas dispo : télécharger dès la sortie »). L'invité est prévenu, voit où en est sa demande, et reçoit un message quand le titre est disponible. Refuser la demande ou la remettre en attente arrête le téléchargement automatique, sauf si le propriétaire suivait déjà le titre.
+- **Nom** : l'interface s'appelle « Findarr » partout (en-tête, connexion, onglet du navigateur, invitation).
+
 ## 2.3.12
 
 - **Accueil** : l'icône de l'appli est en haut à gauche. Un clic dessus (ou sur le titre) ramène à l'accueil depuis n'importe quel écran ; « Retour » ramène à l'écran quitté. Elle est aussi sur l'écran de connexion.

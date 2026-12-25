@@ -1102,6 +1102,7 @@ async fn watch_add(State(st): S, Body(b): Body) -> Response {
 
 async fn watch_remove(State(st): S, Path(key): Path<String>) -> Response {
     st.watcher().remove(&key);
+    st.requests.unfollowed(&key);
     st.alerts().invalidate();
     json_res(st.watcher().list())
 }
@@ -1187,20 +1188,55 @@ async fn requests_list(State(st): S) -> Response {
 
 async fn requests_set(State(st): S, Path(id): Path<String>, Body(b): Body) -> Response {
     let status = js_str(&b["status"]);
+    let mut added = false;
+    if status == "follow" {
+        let Some(r) = st.requests.get(&id) else { return err(StatusCode::NOT_FOUND, t("Introuvable")) };
+        if r.status == "follow" {
+            return json_res(json!({ "items": st.requests.list() }));
+        }
+        if !st.watcher().enabled() {
+            return err(StatusCode::CONFLICT, t("Le téléchargement automatique est en pause : réactivez-le dans l'onglet Calendrier."));
+        }
+        // (un nombre, comme pour un titre suivi depuis le calendrier)
+        let item = json!({ "id": r.tmdb_id.parse::<i64>().map(|n| json!(n)).unwrap_or(json!(r.tmdb_id)), "type": r.kind, "title": r.title, "year": r.year, "poster": r.poster, "season": r.seasons.iter().min() });
+        match st.watcher().follow(&item).await {
+            Ok(new) => added = new,
+            Err(e) => return e500(e),
+        }
+        st.alerts().invalidate();
+    }
     let Some(before) = st.requests.set_status(&id, &status) else { return err(StatusCode::NOT_FOUND, t("Introuvable")) };
-    // Les invités ne sont prévenus qu'à la sortie de « en attente » (pas quand on rouvre puis referme une demande déjà traitée).
-    if before.status == "pending" && status != "pending" {
+    if added {
+        st.requests.set_followed(&id);
+    }
+    if before.status == "follow" && status != "done" {
+        unfollow(&st, &before);
+    }
+    // Les invités ne sont prévenus que pour une demande encore ouverte (pas quand on rouvre puis referme une demande déjà traitée).
+    if before.open() && status != "pending" {
         let st = st.clone();
         tokio::spawn(async move { tell_outcome(&st, before, &status).await });
     }
     json_res(json!({ "items": st.requests.list() }))
 }
 
-/// Ce qu'on dit aux invités quand le propriétaire ferme leur demande.
+/// Une demande suivie est refusée, supprimée ou remise en attente : le titre ne doit plus se télécharger tout seul, sauf si le propriétaire
+/// le suivait déjà lui-même ou si une autre demande compte dessus.
+fn unfollow(st: &AppState, r: &requests::Request) {
+    if r.followed && !st.requests.hand_over(&r.key()) {
+        st.watcher().remove(&r.key());
+        st.alerts().invalidate();
+    }
+}
+
+/// Ce qu'on dit aux invités quand le propriétaire répond à leur demande.
 async fn tell_outcome(st: &AppState, r: requests::Request, status: &str) {
     let name = r.label();
     if status == "declined" {
         return st.tell_requesters(&r, t("Demande refusée"), tf("Votre demande « {title} » a été refusée.", &[("title", &name)]));
+    }
+    if status == "follow" {
+        return st.tell_requesters(&r, t("Demande acceptée"), tf("« {title} » n'est pas encore disponible : il sera téléchargé automatiquement dès sa sortie.", &[("title", &name)]));
     }
     if st.arrived(std::slice::from_ref(&r)).await == [true] {
         st.tell_requesters(&r, t("C'est disponible !"), tf("{title} est maintenant sur {srv}.", &[("title", &name)]));
@@ -1211,8 +1247,12 @@ async fn tell_outcome(st: &AppState, r: requests::Request, status: &str) {
 }
 
 async fn requests_remove(State(st): S, Path(id): Path<String>) -> Response {
+    let before = st.requests.get(&id);
     if !st.requests.remove(&id) {
         return err(StatusCode::NOT_FOUND, t("Introuvable"));
+    }
+    if let Some(r) = before.filter(|r| r.status == "follow") {
+        unfollow(&st, &r);
     }
     json_res(json!({ "items": st.requests.list() }))
 }

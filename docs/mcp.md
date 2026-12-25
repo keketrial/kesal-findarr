@@ -83,7 +83,7 @@ answers with an error that explains what to fix.
 | `findarr_downloads`, `findarr_download_history` | Active downloads; what the app sent (newest first). |
 | `findarr_watch_list`, `_add`, `_remove`, `_configure`, `_run` | Automatic follow-up: list, follow a title, stop, switch/quality preferences, run now. |
 | `findarr_alerts`, `findarr_dismiss_alert` | Pending alerts; dismiss one or all. |
-| `findarr_requests`, `findarr_request_set`, `findarr_request_remove` | Guests' requests: list, mark pending/done/declined, delete. |
+| `findarr_requests`, `findarr_request_set`, `findarr_request_remove` | Guests' requests: list, mark pending/follow/done/declined (follow = download automatically once released), delete. |
 
 ### Rangement (`rangement_*`)
 

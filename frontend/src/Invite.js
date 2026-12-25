@@ -36,8 +36,8 @@ export default function Invite({ inv, url, onClose }) {
   const [copied, setCopied] = useState(null); // null | true | false
   const text = [
     inv.changed
-      ? t('Salut ! Ton mot de passe pour « Films et séries » a changé.')
-      : t('Salut ! Voici ton accès à « Films et séries » : tu peux chercher un film ou une série, voir ce qui est déjà sur {srv} et demander ce que tu aimerais voir.'),
+      ? t('Salut ! Ton mot de passe pour « Findarr » a changé.')
+      : t('Salut ! Voici ton accès à « Findarr » : tu peux chercher un film ou une série, voir ce qui est déjà sur {srv} et demander ce que tu aimerais voir.'),
     '',
     t('Site : {url}', { url }),
     t('Nom d\'utilisateur : {name}', { name: inv.name }),

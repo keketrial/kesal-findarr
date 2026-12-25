@@ -138,6 +138,8 @@
  "Téléchargement lancé": "Download started",
  "Demande refusée": "Request declined",
  "Votre demande « {title} » a été refusée.": "Your request for “{title}” was declined.",
+ "Le téléchargement automatique est en pause : réactivez-le dans l'onglet Calendrier.": "Automatic download is paused: turn it back on in the Calendar tab.",
+ "« {title} » n'est pas encore disponible : il sera téléchargé automatiquement dès sa sortie.": "“{title}” is not available yet: it will be downloaded automatically as soon as it is released.",
  "Demande acceptée": "Request accepted",
  "Votre demande « {title} » a été traitée.": "Your request for “{title}” has been handled.",
  "Nouvelle demande": "New request",

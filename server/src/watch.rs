@@ -758,6 +758,30 @@ impl Watcher {
         self.save();
     }
 
+    /// Suit un titre demandé par un invité. Déjà suivi : on ajoute seulement les saisons plus anciennes qu'il demande. Vrai si le titre vient d'être ajouté.
+    pub async fn follow(&self, item: &Value) -> Res<bool> {
+        let key = format!("{}{}", js_str(&item["type"]), js_str(&item["id"]));
+        let season = js_num(&item["season"]);
+        let known = {
+            let mut s = self.state.lock().unwrap();
+            let it = s.items.iter_mut().find(|i| key_of(i) == key);
+            it.map(|it| {
+                if season > 0.0 && (n(it, "sinceSeason") as f64) > season {
+                    it.insert("sinceSeason".into(), json!(season as i64));
+                    it.insert("done".into(), json!(false));
+                    it.insert("hit".into(), json!(true));
+                }
+            })
+            .is_some()
+        };
+        if known {
+            self.save();
+            return Ok(false);
+        }
+        self.add(item).await?;
+        Ok(true)
+    }
+
     pub async fn add(&self, item: &Value) -> Res<()> {
         let key = format!("{}{}", js_str(&item["type"]), js_str(&item["id"]));
         if self.state.lock().unwrap().items.iter().any(|i| key_of(i) == key) {

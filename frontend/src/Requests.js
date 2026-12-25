@@ -12,7 +12,8 @@ const asItem = r => ({ id: r.tmdbId, type: r.type, title: r.title, originalTitle
 export default function Requests({ items, onOpen, onStatus, onRemove }) {
   const [present, setPresent] = useState({}); // id de demande → { present, ratingKey }
   const pending = items.filter(r => r.status === 'pending');
-  const closed = items.filter(r => r.status !== 'pending');
+  const follow = items.filter(r => r.status === 'follow');
+  const closed = items.filter(r => r.status !== 'pending' && r.status !== 'follow');
 
   // Certains titres demandés sont peut-être arrivés entre-temps : on le dit.
   useEffect(() => {
@@ -27,27 +28,36 @@ export default function Requests({ items, onOpen, onStatus, onRemove }) {
   }, [items]);
 
   const names = r => r.by.map(b => b.name).join(', ');
+  const row = r => (
+      <div key={r.id} className="card reqrow">
+        {r.poster ? <img src={r.poster} alt="" /> : <div className="noimg" />}
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div className="name"><span role="button" tabIndex={0} style={{ cursor: 'pointer' }} onClick={() => onOpen(asItem(r))} onKeyDown={e => { if (e.key === 'Enter') onOpen(asItem(r)); }}>{r.title}</span>{' '}
+            <span className="small">{kindName(r.type)}{r.year ? ` · ${r.year}` : ''}{seasonList(r)}</span></div>
+          <div className="small">{t('Demandé par {names}', { names: names(r) })} · {when(r.at)}</div>
+          {r.by.filter(b => b.note).map(b => <div key={b.id} className="small rnote">« {b.note} » — {b.name}</div>)}
+          {r.status === 'follow' && <div className="small">{t('Pas encore disponible : sera téléchargé tout seul dès sa sortie.')}</div>}
+          {r.status === 'pending' && present[r.id] && (present[r.id].present ? <div className="plexb ok">{t('✅ Déjà sur {srv} maintenant')}</div> : <div className="plexb bad">{t('Pas sur {srv}')}</div>)}
+        </div>
+        <div className="rbtns">
+          <button onClick={() => onOpen(asItem(r))}>{t('Ouvrir la fiche')}</button>
+          {r.status === 'follow'
+            ? <button className="ghost" onClick={() => onStatus(r, 'pending')}>{t('Remettre en attente')}</button>
+            : <>
+              <button className="ghost" title={t('Pas encore disponible : le télécharger automatiquement dès sa sortie, et prévenir l\'invité')} onClick={() => onStatus(r, 'follow')}>{t('🤖 Pas dispo : télécharger dès la sortie')}</button>
+              <button className="ghost" onClick={() => onStatus(r, 'done')}>{t('✓ Traitée')}</button>
+            </>}
+          <button className="ghost" onClick={() => onStatus(r, 'declined')}>{t('✕ Refuser')}</button>
+        </div>
+      </div>
+  );
   return (
     <div style={{ marginTop: 16 }}>
       <h2>{t('Demandes en attente ({n})', { n: pending.length })}</h2>
-      {pending.length === 0 && <div className="small">{t('Aucune demande pour l\'instant. Quand un invité demande un titre, il apparaît ici.')}</div>}
-      {pending.map(r => (
-        <div key={r.id} className="card reqrow">
-          {r.poster ? <img src={r.poster} alt="" /> : <div className="noimg" />}
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div className="name"><span role="button" tabIndex={0} style={{ cursor: 'pointer' }} onClick={() => onOpen(asItem(r))} onKeyDown={e => { if (e.key === 'Enter') onOpen(asItem(r)); }}>{r.title}</span>{' '}
-              <span className="small">{kindName(r.type)}{r.year ? ` · ${r.year}` : ''}{seasonList(r)}</span></div>
-            <div className="small">{t('Demandé par {names}', { names: names(r) })} · {when(r.at)}</div>
-            {r.by.filter(b => b.note).map(b => <div key={b.id} className="small rnote">« {b.note} » — {b.name}</div>)}
-            {present[r.id] && (present[r.id].present ? <div className="plexb ok">{t('✅ Déjà sur {srv} maintenant')}</div> : <div className="plexb bad">{t('Pas sur {srv}')}</div>)}
-          </div>
-          <div className="rbtns">
-            <button onClick={() => onOpen(asItem(r))}>{t('Ouvrir la fiche')}</button>
-            <button className="ghost" onClick={() => onStatus(r, 'done')}>{t('✓ Traitée')}</button>
-            <button className="ghost" onClick={() => onStatus(r, 'declined')}>{t('✕ Refuser')}</button>
-          </div>
-        </div>
-      ))}
+      {pending.length + follow.length === 0 && <div className="small">{t('Aucune demande pour l\'instant. Quand un invité demande un titre, il apparaît ici.')}</div>}
+      {pending.map(r => row(r))}
+      {follow.length > 0 && <h2>{t('🤖 Téléchargement automatique ({n})', { n: follow.length })}</h2>}
+      {follow.map(r => row(r))}
       {closed.length > 0 && (
         <details style={{ marginTop: 14 }}>
           <summary className="small" style={{ cursor: 'pointer' }}>{t('Traitées et refusées ({n})', { n: closed.length })}</summary>

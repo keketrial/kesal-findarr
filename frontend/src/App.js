@@ -115,7 +115,7 @@ function RequestBox({ item, mine, missing, onSend }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
   const same = mine.filter(r => r.type === item.type && String(r.tmdbId) === String(item.id));
-  const pending = same.find(r => r.status === 'pending');
+  const pending = same.find(r => r.status === 'pending' || r.status === 'follow');
   const last = same[0];
   const send = async () => {
     setBusy(true); setErr(null);
@@ -125,7 +125,9 @@ function RequestBox({ item, mine, missing, onSend }) {
   return (
     <div className="card reqbox">
       {pending
-        ? <div><b>{t('⏳ Demande envoyée')}</b> <span className="small">{t('le {date}', { date: date(pending.at.slice(0, 10)) })}</span>
+        ? pending.status === 'follow'
+          ? <div><b>{t('🤖 Pas encore disponible')}</b><div className="small">{t('Votre demande est acceptée : le titre sera téléchargé automatiquement dès sa sortie.')}</div></div>
+          : <div><b>{t('⏳ Demande envoyée')}</b> <span className="small">{t('le {date}', { date: date(pending.at.slice(0, 10)) })}</span>
             <div className="small">{t('Le propriétaire la verra et s\'en occupera. L\'état s\'affiche dans « Mes demandes », sur la page d\'accueil.')}</div></div>
         : <>
           <div className="small">{t('🔒 Vous ne pouvez pas lancer de téléchargement vous-même. Faites une demande : le propriétaire la recevra.')}</div>
@@ -155,7 +157,7 @@ function IconLabel({ text }) {
 
 // Page d'accueil d'un invité : l'état de ses demandes.
 function MyRequests({ items, onOpen }) {
-  const label = s => (s === 'done' ? t('✅ Traitée') : s === 'declined' ? t('❌ Refusée') : t('⏳ En attente'));
+  const label = s => (s === 'follow' ? t('🤖 Pas encore disponible : téléchargement automatique dès sa sortie') : s === 'done' ? t('✅ Traitée') : s === 'declined' ? t('❌ Refusée') : t('⏳ En attente'));
   return (
     <div className="alerts">
       <h2 style={{ margin: 0 }}>{t('🙋 Mes demandes')}</h2>
@@ -207,7 +209,7 @@ function MyList({ items, onOpen, onRemove, mine, onAsk }) {
                 {p && <div className="small">{p.present ? <span className="astate plex">{t('✅ Disponible sur {srv}')}</span> : <span className="astate wait">{t('Pas encore sur {srv}')}</span>}</div>}
               </div>
             </div>
-            {onAsk && p && !p.present && (mine.some(m => m.type === r.type && String(m.tmdbId) === String(r.tmdbId) && m.status === 'pending')
+            {onAsk && p && !p.present && (mine.some(m => m.type === r.type && String(m.tmdbId) === String(r.tmdbId) && (m.status === 'pending' || m.status === 'follow'))
               ? <span className="small">{t('⏳ Demandé')}</span>
               : <button disabled={asking === key(r)} onClick={async () => { setAsking(key(r)); await onAsk(asItem(r)); setAsking(null); }}>{t('🙋 Demander')}</button>)}
             <button className="ghost" title={t('Retirer de ma liste')} aria-label={t('Retirer de ma liste')} onClick={() => onRemove(asItem(r))}>✕</button>
@@ -604,7 +606,7 @@ function App() {
     loadMine();
   };
   const askNow = item => sendRequest(item, '', []).catch(reqFail);
-  const askedFor = it => mine.some(m => m.type === it.type && String(m.tmdbId) === String(it.id) && m.status === 'pending');
+  const askedFor = it => mine.some(m => m.type === it.type && String(m.tmdbId) === String(it.id) && (m.status === 'pending' || m.status === 'follow'));
   const pendingReqs = reqs.filter(r => r.status === 'pending');
 
   // Ma liste (invités) : le propriétaire a la watchlist Plex, un invité garde ses titres ici.
@@ -701,7 +703,7 @@ function App() {
   useEffect(() => {
     if (isGuest || !canGet) return;
     axios.get('/api/watch').then(r => setFollowed((r.data.items || []).map(i => i.type + i.id))).catch(() => {});
-  }, [isGuest, canGet]);
+  }, [isGuest, canGet, reqs]); // répondre à une demande peut ajouter ou retirer un titre
   const toggleFollow = async it => {
     const key = it.type + it.id;
     const on = followed.includes(key);
@@ -989,7 +991,7 @@ function App() {
     <SiteContext.Provider value={site}>
     <div className="wrap">
       <header>
-        <h1><button className="home" title={t('Retour à l\'accueil')} aria-label={t('Films et séries') + ' – ' + t('Retour à l\'accueil')} onClick={goHome}><img src="/icon.svg" alt="" />{t('Films et séries')}</button></h1>
+        <h1><button className="home" title={t('Retour à l\'accueil')} aria-label={'Findarr – ' + t('Retour à l\'accueil')} onClick={goHome}><img src="/icon.svg" alt="" />Findarr</button></h1>
         <div className="row">
           {isGuest && <button className="ghost" title={t('Comment ça marche ?')} aria-label={t('Comment ça marche ?')} onClick={() => setTuto(true)}>❓</button>}
           {isGuest && <span className="chip who" title={t('Vous êtes connecté en tant qu\'invité.')}>{user ? t('👥 {name}', { name: user }) : t('👥 Invité')}</span>}

@@ -131,3 +131,100 @@ async fn serie_absente_sa_presence_suffit_comme_avant() {
     w.s.state.requests.add(kesal_findarr::requests::NewRequest { kind: "tv".into(), tmdb_id: "95396".into(), title: "Severance".into(), year: "2022".into(), poster: String::new(), note: String::new(), seasons: vec![] }, &g, "Sophie");
     assert_eq!(w.sweep().await, "done");
 }
+
+// ---- « Pas dispo : télécharger dès la sortie »
+
+impl World {
+    async fn set(&self, id: &Value, status: &str) -> R {
+        self.s.post_as(&format!("/api/requests/{}", id.as_str().unwrap()), json!({ "status": status }), &self.owner).await
+    }
+    /// Les titres suivis : (clé, première saison suivie).
+    async fn followed(&self) -> Vec<(String, i64)> {
+        let l = self.s.get_as("/api/watch", &self.owner).await.json;
+        l["items"].as_array().unwrap().iter().map(|i| (format!("{}{}", i["type"].as_str().unwrap(), i["id"]), i["sinceSeason"].as_i64().unwrap_or(0))).collect()
+    }
+    async fn status(&self) -> Value {
+        self.mine().await["status"].clone()
+    }
+}
+
+#[tokio::test]
+async fn pas_dispo_la_demande_passe_au_telechargement_automatique_puis_se_ferme_a_l_arrivee() {
+    let w = world(&[(1, 4)]).await;
+    let r = w.ask(json!([2])).await;
+    assert_eq!(w.set(&r["id"], "follow").await.status, 200);
+    assert_eq!(w.status().await, "follow");
+    assert_eq!(w.followed().await, [("tv95396".to_string(), 2)], "à partir de la saison demandée");
+    assert_eq!(w.s.state.requests.pending_count(), 0, "plus rien à traiter pour le propriétaire");
+    // Le même invité redemande : c'est la même demande.
+    assert_eq!(w.ask(json!([2])).await["status"], "follow");
+    assert_eq!(w.s.state.requests.list().len(), 1);
+    assert_eq!(w.sweep().await, "follow", "pas encore arrivée");
+    w.put(2, 3);
+    assert_eq!(w.sweep().await, "done");
+    assert_eq!(w.followed().await.len(), 1, "la suite de la série reste suivie");
+}
+
+#[tokio::test]
+async fn refuser_ou_remettre_en_attente_arrete_le_telechargement_automatique() {
+    let w = world(&[(1, 4)]).await;
+    let r = w.ask(json!([2])).await;
+    for next in ["declined", "pending"] {
+        w.set(&r["id"], "follow").await;
+        assert_eq!(w.followed().await.len(), 1);
+        w.set(&r["id"], next).await;
+        assert!(w.followed().await.is_empty(), "{next}");
+        assert_eq!(w.status().await, next);
+    }
+    w.set(&r["id"], "follow").await;
+    w.s.send("DELETE", &format!("/api/requests/{}", r["id"].as_str().unwrap()), None, Some(&w.owner), &[]).await;
+    assert!(w.followed().await.is_empty(), "demande supprimée");
+}
+
+#[tokio::test]
+async fn un_titre_que_le_proprietaire_suivait_deja_reste_suivi() {
+    let w = world(&[(1, 4)]).await;
+    w.s.post_as("/api/watch", json!({ "id": 95396, "type": "tv", "title": "Severance", "season": 3 }), &w.owner).await;
+    let r = w.ask(json!([2])).await;
+    w.set(&r["id"], "follow").await;
+    assert_eq!(w.followed().await, [("tv95396".to_string(), 2)], "pas de doublon, et la saison demandée est comprise");
+    w.set(&r["id"], "declined").await;
+    assert_eq!(w.followed().await.len(), 1);
+}
+
+#[tokio::test]
+async fn deux_demandes_sur_la_meme_serie_en_refuser_une_garde_l_autre() {
+    let w = world(&[(1, 4)]).await;
+    let a = w.ask(json!([2])).await;
+    let b = w.ask(json!([3])).await;
+    w.set(&a["id"], "follow").await;
+    w.set(&b["id"], "follow").await;
+    w.set(&a["id"], "declined").await;
+    assert_eq!(w.followed().await.len(), 1, "l'autre demande compte dessus");
+    w.set(&b["id"], "declined").await;
+    assert!(w.followed().await.is_empty());
+}
+
+#[tokio::test]
+async fn ne_plus_suivre_le_titre_remet_la_demande_en_attente() {
+    let w = world(&[(1, 4)]).await;
+    let r = w.ask(json!([2])).await;
+    w.set(&r["id"], "follow").await;
+    w.s.send("DELETE", "/api/watch/tv95396", None, Some(&w.owner), &[]).await;
+    assert_eq!(w.status().await, "pending");
+}
+
+#[tokio::test]
+async fn telechargement_automatique_en_pause_ou_tmdb_en_panne_rien_n_est_promis() {
+    let w = world(&[(1, 4)]).await;
+    let r = w.ask(json!([2])).await;
+    w.s.post_as("/api/watch/enabled", json!({ "enabled": false }), &w.owner).await;
+    assert_eq!(w.set(&r["id"], "follow").await.status, 409);
+    w.s.post_as("/api/watch/enabled", json!({ "enabled": true }), &w.owner).await;
+    assert_eq!(w.status().await, "pending");
+    assert!(w.followed().await.is_empty());
+    // Un invité ne peut pas le faire lui-même.
+    let id = r["id"].as_str().unwrap();
+    assert_eq!(w.s.post_as(&format!("/api/requests/{id}"), json!({ "status": "follow" }), &w.guest).await.status, 403);
+    assert_eq!(w.set(&json!("inconnue"), "follow").await.status, 404);
+}

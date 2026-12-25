@@ -1076,8 +1076,8 @@ fn findarr_tools() -> Vec<Value> {
         tool("findarr_watch_run", "Run the automatic follow-up now (instead of waiting for the next check). It may START REAL DOWNLOADS of releases found for followed titles: only with the user's agreement. Returns the followed list with the new log.", json!({}), &[], false),
         tool("findarr_alerts", "Pending alerts (for example a followed title with no suitable release, or a download problem). Read-only.", json!({}), &[], true),
         tool("findarr_dismiss_alert", "Dismiss one alert (by `key` from `findarr_alerts`) or all of them (all=true).", json!({"key": {"type": "string"}, "all": {"type": "boolean"}}), &[], false),
-        tool("findarr_requests", "Requests made by guest accounts (who asked for what, status pending / done / declined). Read-only.", json!({"status": {"type": "string", "enum": ["pending", "done", "declined"], "description": "Only this status."}}), &[], true),
-        tool("findarr_request_set", "Set the status of a guest request: pending, done or declined. It only updates the list: it does not download anything (use `findarr_find_releases` + `findarr_download` for that).", json!({"id": {"type": "string", "description": "Request id from `findarr_requests`."}, "status": {"type": "string", "enum": ["pending", "done", "declined"]}}), &["id", "status"], false),
+        tool("findarr_requests", "Requests made by guest accounts (who asked for what, status pending / follow / done / declined; follow = not available yet, left to the automatic follow-up). Read-only.", json!({"status": {"type": "string", "enum": ["pending", "follow", "done", "declined"], "description": "Only this status."}}), &[], true),
+        tool("findarr_request_set", "Set the status of a guest request: pending, follow, done or declined. `follow` adds the title to the automatic follow-up, which DOWNLOADS it as soon as a suitable release is out: only with the user's agreement. The other statuses do not download anything (use `findarr_find_releases` + `findarr_download` for that); leaving `follow` for pending or declined stops the follow-up it started.", json!({"id": {"type": "string", "description": "Request id from `findarr_requests`."}, "status": {"type": "string", "enum": ["pending", "follow", "done", "declined"]}}), &["id", "status"], false),
         tool("findarr_request_remove", "Delete a guest request from the list.", json!({"id": {"type": "string"}}), &["id"], false),
     ]
 }
@@ -1302,7 +1302,7 @@ pub async fn findarr_call(api: &Api, name: &str, args: &Map<String, Value>) -> R
         }
         "findarr_requests" => {
             let status = arg_str(args, "status")?;
-            if let Some(s) = status { if !["pending", "done", "declined"].contains(&s) { return Err("'status' must be pending, done or declined".into()); } }
+            if let Some(s) = status { if !["pending", "follow", "done", "declined"].contains(&s) { return Err("'status' must be pending, follow, done or declined".into()); } }
             let r = api.get("/api/requests", &[]).await?;
             let items: Vec<Value> = r["items"].as_array().map(|a| a.iter().filter(|x| status.map_or(true, |s| x["status"] == s)).cloned().collect()).unwrap_or_default();
             Ok(cap(pretty(&json!({"count": items.len(), "items": items})), 10000))
@@ -1311,8 +1311,8 @@ pub async fn findarr_call(api: &Api, name: &str, args: &Map<String, Value>) -> R
             let id = need_str(args, "id")?;
             simple_id("id", id)?;
             let status = need_str(args, "status")?;
-            if !["pending", "done", "declined"].contains(&status) {
-                return Err("'status' must be pending, done or declined".into());
+            if !["pending", "follow", "done", "declined"].contains(&status) {
+                return Err("'status' must be pending, follow, done or declined".into());
             }
             api.post(&format!("/api/requests/{id}"), &json!({"status": status})).await?;
             Ok(format!("Request {id} is now {status}."))

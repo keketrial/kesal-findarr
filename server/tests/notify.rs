@@ -210,6 +210,30 @@ async fn demande_traitee_avant_larrivee_linvite_est_prevenu_a_larrivee() {
     assert_eq!(wait(&log, "/push/g1", 2).await.len(), 2);
 }
 
+// « Pas dispo : télécharger dès la sortie » : l'invité l'apprend tout de suite, puis quand le film (suivi sous son vrai numéro) est arrivé.
+#[tokio::test]
+async fn demande_confiee_au_telechargement_automatique_linvite_est_prevenu_deux_fois() {
+    let (f, log) = services().await;
+    let s = start(Opts { disabled: true, ..Default::default() }).await;
+    s.state.pushes.allow_origin(&f.base);
+    let phone = Phone::new(format!("{}/push/g1", f.base));
+    assert!(s.state.pushes.subscribe("g1", &phone.sub()["subscription"]));
+    s.state.requests.add(kesal_findarr::requests::NewRequest { kind: "movie".into(), tmdb_id: "438631".into(), title: "Dune".into(), year: "2021".into(), poster: String::new(), note: String::new(), seasons: vec![] }, "g1", "Sophie");
+    let id = s.state.requests.list()[0].id.clone();
+
+    s.post(&format!("/api/requests/{id}"), json!({ "status": "follow" })).await;
+    let first = phone.open(&wait(&log, "/push/g1", 1).await[0].body);
+    assert_eq!(first["title"], "Demande acceptée");
+    assert!(first["body"].as_str().unwrap().contains("pas encore disponible"), "{first}");
+    assert_eq!(s.state.watcher().list()["items"][0]["id"], 438631);
+
+    s.state.config.write().unwrap()["jellyfin"] = json!({ "url": f.base, "key": "K" });
+    assert_eq!(s.state.sweep_requests().await, 1);
+    let second = phone.open(&wait(&log, "/push/g1", 2).await[1].body);
+    assert_eq!(second["title"], "C'est disponible !");
+    assert_eq!(s.state.requests.list()[0].status, "done");
+}
+
 #[tokio::test]
 async fn appareils_refuses_oublies_et_retires_avec_le_compte() {
     let (f, log) = services().await;

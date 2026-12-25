@@ -138,6 +138,8 @@
  "Téléchargement lancé": "Descarga iniciada",
  "Demande refusée": "Solicitud rechazada",
  "Votre demande « {title} » a été refusée.": "Tu solicitud de «{title}» ha sido rechazada.",
+ "Le téléchargement automatique est en pause : réactivez-le dans l'onglet Calendrier.": "La descarga automática está en pausa: reactívala en la pestaña Calendario.",
+ "« {title} » n'est pas encore disponible : il sera téléchargé automatiquement dès sa sortie.": "«{title}» aún no está disponible: se descargará automáticamente en cuanto salga.",
  "Demande acceptée": "Solicitud aceptada",
  "Votre demande « {title} » a été traitée.": "Tu solicitud de «{title}» ha sido atendida.",
  "Nouvelle demande": "Nueva solicitud",

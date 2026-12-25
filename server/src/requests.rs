@@ -11,7 +11,8 @@ use std::sync::Mutex;
 
 const MAX: usize = 500; // demandes gardées (les plus récentes)
 pub const MAX_PENDING: usize = 20; // demandes en attente par invité
-const STATUS: [&str; 3] = ["pending", "done", "declined"];
+/// « follow » : pas encore disponible, confié au téléchargement automatique ; fermée quand le titre arrive sur le serveur de médias.
+const STATUS: [&str; 4] = ["pending", "follow", "done", "declined"];
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct By {
@@ -48,9 +49,20 @@ pub struct Request {
     /// Vide : le titre entier, sa présence suffit.
     #[serde(default)]
     pub seasons: Vec<i64>,
+    /// Le titre a été ajouté au téléchargement automatique par cette demande (et pas par le propriétaire lui-même) : à retirer si elle est refusée.
+    #[serde(default)]
+    pub followed: bool,
 }
 
 impl Request {
+    /// Pas encore satisfaite : en attente du propriétaire, ou du téléchargement automatique.
+    pub fn open(&self) -> bool {
+        self.status == "pending" || self.status == "follow"
+    }
+    /// Le nom du titre dans le téléchargement automatique (« tv1399 »).
+    pub fn key(&self) -> String {
+        format!("{}{}", self.kind, self.tmdb_id)
+    }
     /// « Titre » ou « Titre · S02, S03 ».
     pub fn label(&self) -> String {
         with_seasons(&self.title, &self.seasons)
@@ -118,7 +130,7 @@ impl Requests {
 
     /// Les demandes en attente, et celles traitées dont on attend encore l'arrivée, les plus récentes d'abord.
     pub fn open_items(&self, max: usize) -> Vec<Request> {
-        self.items.lock().unwrap().iter().filter(|r| r.status == "pending" || r.waiting).take(max).cloned().collect()
+        self.items.lock().unwrap().iter().filter(|r| r.open() || r.waiting).take(max).cloned().collect()
     }
 
     /// Les demandes dont le titre est arrivé sur le serveur de médias : celles en attente sont fermées (« traitée », marquée automatique).
@@ -128,10 +140,11 @@ impl Requests {
         let now = iso_now();
         let mut n = 0;
         let mut arrived = vec![];
-        for r in items.iter_mut().filter(|r| (r.status == "pending" || r.waiting) && ids.contains(&r.id)) {
-            if r.status == "pending" {
+        for r in items.iter_mut().filter(|r| (r.open() || r.waiting) && ids.contains(&r.id)) {
+            if r.open() {
                 r.status = "done".into();
                 r.auto = true;
+                r.followed = false;
                 r.updated = now.clone();
                 n += 1;
             }
@@ -165,7 +178,7 @@ impl Requests {
         let at = iso_now();
         let mine = By { id: guest_id.to_string(), name: guest_name.to_string(), note: it.note.clone(), at: at.clone() };
         let mut items = self.items.lock().unwrap();
-        let open_idx = items.iter().position(|r| r.status == "pending" && r.kind == it.kind && r.tmdb_id == it.tmdb_id && r.seasons == it.seasons);
+        let open_idx = items.iter().position(|r| r.open() && r.kind == it.kind && r.tmdb_id == it.tmdb_id && r.seasons == it.seasons);
         if let Some(i) = open_idx {
             if items[i].by.iter().any(|b| b.id == guest_id) {
                 return Added::Done { duplicate: true };
@@ -185,7 +198,7 @@ impl Requests {
                 rand::thread_rng().fill_bytes(&mut raw);
                 items.insert(
                     0,
-                    Request { id: hex::encode(raw), kind: it.kind, tmdb_id: it.tmdb_id, title: it.title, year: it.year, poster: it.poster, status: "pending".into(), auto: false, waiting: false, seasons: it.seasons, at: at.clone(), updated: at, by: vec![mine] },
+                    Request { id: hex::encode(raw), kind: it.kind, tmdb_id: it.tmdb_id, title: it.title, year: it.year, poster: it.poster, status: "pending".into(), auto: false, waiting: false, seasons: it.seasons, followed: false, at: at.clone(), updated: at, by: vec![mine] },
                 );
                 items.truncate(MAX);
             }
@@ -205,9 +218,47 @@ impl Requests {
         r.waiting = false;
         r.status = status.to_string();
         r.auto = false;
+        r.followed = false;
         r.updated = iso_now();
         self.save(&items);
         Some(before)
+    }
+
+    pub fn get(&self, id: &str) -> Option<Request> {
+        self.items.lock().unwrap().iter().find(|r| r.id == id).cloned()
+    }
+
+    /// Note que c'est cette demande qui a ajouté le titre au téléchargement automatique.
+    pub fn set_followed(&self, id: &str) {
+        let mut items = self.items.lock().unwrap();
+        if let Some(r) = items.iter_mut().find(|r| r.id == id && r.status == "follow") {
+            r.followed = true;
+            self.save(&items);
+        }
+    }
+
+    /// Une autre demande compte-t-elle sur le même titre (d'autres saisons, par exemple) ? Elle prend alors le relais.
+    pub fn hand_over(&self, key: &str) -> bool {
+        let mut items = self.items.lock().unwrap();
+        let Some(r) = items.iter_mut().find(|r| r.status == "follow" && r.key() == key) else { return false };
+        r.followed = true;
+        self.save(&items);
+        true
+    }
+
+    /// Le titre n'est plus suivi : les demandes qui comptaient dessus reviennent en attente du propriétaire.
+    pub fn unfollowed(&self, key: &str) {
+        let mut items = self.items.lock().unwrap();
+        let mut n = 0;
+        for r in items.iter_mut().filter(|r| r.status == "follow" && r.key() == key) {
+            r.status = "pending".into();
+            r.followed = false;
+            r.updated = iso_now();
+            n += 1;
+        }
+        if n > 0 {
+            self.save(&items);
+        }
     }
 
     pub fn wait_arrival(&self, id: &str) {
