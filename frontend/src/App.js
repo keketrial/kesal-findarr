@@ -68,10 +68,11 @@ function Group({ title, hint, h, children }) {
 // Écrans de l'appli et leur adresse (#...) : on peut recharger la page ou la mettre en favori.
 const HASH = { search: '#search', cal: '#calendar', req: '#requests', hist: '#history', rg: '#library', settings: '#settings' };
 const viewFromHash = h => ({ '#calendar': 'cal', '#requests': 'req', '#history': 'hist', '#library': 'rg', '#settings': 'settings' }[h] || 'search');
+const SAME_SPOT_MS = 600; // durée pendant laquelle un nouveau clic au même endroit est pris pour un double clic
 const NO_PEOPLE = { items: [], first: false }; // acteurs trouvés par la recherche ; first : on a tapé leur nom entier, ils passent avant les titres
 const BLANK = { view: 'search', title: '', year: '', results: null, people: NO_PEOPLE, onPlex: {}, selected: null, overview: null, season: null, episode: '', plex: null, summary: null, bundle: null, releases: [], cast: [], person: null, personPlex: {}, fromPerson: null };
-// Ce qu'on garde de chaque écran pour le retrouver tel quel au retour (un chargement interrompu n'est pas gardé).
-const snapshotOf = live => ({ ...live, person: live.person === 'loading' ? null : live.person, overview: live.overview === 'loading' ? null : live.overview });
+// Ce qu'on garde de chaque écran pour le retrouver tel quel au retour (un chargement interrompu est gardé dans `job` et relancé).
+const snapshotOf = (live, extra) => ({ ...live, ...extra, person: live.person === 'loading' ? null : live.person, overview: live.overview === 'loading' ? null : live.overview });
 
 const DEPT = { Acting: t('Acteur / actrice'), Directing: t('Réalisation'), Writing: t('Scénario'), Production: t('Production'), Sound: t('Musique / son') };
 const kindName = type => (type === 'tv' ? t('Série') : t('Film'));
@@ -384,16 +385,48 @@ function App() {
     const sid = Date.now().toString(36);
     nav.current = { sid, seq: 0, id: sid + ':0', depth: (window.history.state && window.history.state.depth) || 0, snaps: {} };
   }
-  // Une réponse réseau qui arrive après un changement d'écran est ignorée (sel : fiche du titre, rel : releases, res : résultats, per : acteur).
-  const gen = useRef({ sel: 0, rel: 0, res: 0, per: 0 });
+  // Une réponse réseau qui arrive après un changement d'écran est ignorée (sel : fiche du titre, cast : sa distribution, rel : releases, res : résultats, per : acteur).
+  const gen = useRef({ sel: 0, rel: 0, res: 0, per: 0, cast: 0 });
   const fresh = k => { const g = ++gen.current[k]; return () => g === gen.current[k]; };
   const lastQ = useRef('');
+  // Chargement principal de l'écran en cours : s'il est interrompu par un changement d'écran, « Retour » le relance (voir resume).
+  const job = useRef(null);
+  const begin = j => { job.current = j; return () => { if (job.current === j) job.current = null; }; };
+  const resume = useRef(() => {});
+  const wantY = useRef(null); // position à retrouver après un « Retour »
+  const calMemo = useRef({}); // filtres du calendrier, gardés quand on en sort
+  const snap = () => snapshotOf(live.current, { job: job.current, lastQ: lastQ.current, y: window.scrollY });
+
+  // Double clic : l'écran change sous le doigt dès le premier clic, le second tomberait sur ce qui vient d'arriver à la même place
+  // (un onglet, « Récupérer »…). On ignore donc un clic au même endroit juste après un changement d'écran.
+  const tap = useRef({ x: -1000, y: -1000, until: 0, skip: false, moved: false, back: false });
+  const arm = () => { tap.current.until = Date.now() + SAME_SPOT_MS; };
+  useEffect(() => {
+    const k = tap.current;
+    const on = e => {
+      if (e.type === 'click') {
+        if (e.detail === 0) return; // clavier
+        // On juge l'appui (mousedown), pas le relâchement ; `moved` : l'écran a déjà changé à l'appui (suggestion), ce clic n'a plus de cible.
+        if (k.skip || k.moved) { e.preventDefault(); e.stopPropagation(); }
+        k.skip = false; k.moved = false;
+        return;
+      }
+      k.skip = Date.now() < k.until && Math.abs(e.clientX - k.x) < 30 && Math.abs(e.clientY - k.y) < 30;
+      k.moved = false;
+      if (k.skip) { e.preventDefault(); e.stopPropagation(); } else { k.x = e.clientX; k.y = e.clientY; }
+    };
+    window.addEventListener('mousedown', on, true);
+    window.addEventListener('click', on, true);
+    return () => { window.removeEventListener('mousedown', on, true); window.removeEventListener('click', on, true); };
+  }, []);
+  useEffect(arm, [results, overview, releases, person]); // du contenu vient d'arriver : lui aussi se place sous le doigt
 
   const go = useCallback((to, replace) => {
     const n = nav.current;
+    arm(); tap.current.moved = true; wantY.current = null;
     if (replace) window.history.replaceState({ app: n.id, depth: n.depth }, '', HASH[to]);
     else {
-      n.snaps[n.id] = snapshotOf(live.current);
+      n.snaps[n.id] = snap();
       n.id = n.sid + ':' + (++n.seq); n.depth += 1;
       window.history.pushState({ app: n.id, depth: n.depth }, '', HASH[to]);
       window.scrollTo(0, 0);
@@ -401,7 +434,7 @@ function App() {
     setView(to);
   }, []);
   // Remonte d'un écran ; s'il n'y a rien avant dans l'appli (page ouverte directement), on fait l'action de secours.
-  const goBack = fallback => { if (nav.current.depth > 0) window.history.back(); else fallback(); };
+  const goBack = fallback => { if (nav.current.depth > 0) { tap.current.back = true; window.history.back(); } else { arm(); fallback(); } };
 
   const restore = useCallback(s => {
     Object.keys(gen.current).forEach(k => { gen.current[k]++; });
@@ -409,7 +442,12 @@ function App() {
     setSeason(s.season); setEpisode(s.episode); setPlex(s.plex); setSummary(s.summary); setBundle(s.bundle); setReleases(s.releases); setCast(s.cast);
     setPerson(s.person); setPersonPlex(s.personPlex); setFromPerson(s.fromPerson);
     setLoading(false); setMsg(null); setSugOpen(false);
+    job.current = null; lastQ.current = s.lastQ || '';
+    resume.current(s);
   }, []);
+  // Position de l'écran retrouvé ; le calendrier recharge d'abord sa liste (onReady).
+  const settle = () => { if (wantY.current === null) return; window.scrollTo(0, wantY.current); wantY.current = null; };
+  useEffect(() => { if (view !== 'cal') settle(); });
 
   // L'icône de l'en-tête : l'accueil tel qu'à l'ouverture (recherche et fiche fermées). « Retour » ramène à l'écran quitté.
   const goHome = () => {
@@ -421,12 +459,18 @@ function App() {
 
   useEffect(() => {
     const n = nav.current;
+    if ('scrollRestoration' in window.history) window.history.scrollRestoration = 'manual';
     window.history.replaceState({ app: n.id, depth: n.depth }, '', HASH[vfh(window.location.hash)]);
     const onPop = e => {
-      n.snaps[n.id] = snapshotOf(live.current);
+      // « Retour » du navigateur ou balayage : ce n'est pas un clic dans la page, le prochain sera voulu, même au même endroit.
+      if (tap.current.back) arm(); else tap.current.x = -1000;
+      tap.current.back = false;
+      n.snaps[n.id] = snap();
       if (e.state && e.state.app) { n.id = e.state.app; n.depth = e.state.depth || 0; }
       else { n.id = n.sid + ':' + (++n.seq); n.depth = 1; window.history.replaceState({ app: n.id, depth: n.depth }, ''); } // adresse modifiée à la main
-      restore(n.snaps[n.id] || { ...BLANK, view: vfh(window.location.hash) });
+      const s = n.snaps[n.id] || { ...BLANK, view: vfh(window.location.hash) };
+      wantY.current = s.y || 0;
+      restore(s);
     };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
@@ -438,6 +482,9 @@ function App() {
   const dismissAlert = key => { setAlerts(a => a.filter(x => x.key !== key)); axios.post('/api/alerts/dismiss', { key }).catch(() => {}); };
   const dismissAllAlerts = () => { setAlerts([]); axios.post('/api/alerts/dismiss', { all: true }).catch(() => {}); };
   const rgRef = useRef(null); // bloc « Rangement » des réglages : même bouton Enregistrer que le reste de la page
+  // Présence de l'onglet Rangement retenue d'une visite à l'autre : sinon il s'ajoute après coup et décale les autres sous le doigt.
+  const hasRg = status ? !!status.rangement : localStorage.getItem('rgTab') === '1';
+  useEffect(() => { if (status && !isGuest) localStorage.setItem('rgTab', status.rangement ? '1' : '0'); }, [status, isGuest]);
   const openTab = v => { if (v !== live.current.view) go(v); };
   // Depuis l'onglet Rangement, « Réglages » ouvre les réglages de l'appli (un seul endroit pour tout régler).
   useEffect(() => {
@@ -450,6 +497,20 @@ function App() {
     window.addEventListener('message', on);
     return () => window.removeEventListener('message', on);
   }, [go]);
+  // Notification touchée alors que l'appli est déjà ouverte : le service worker dit quel écran montrer.
+  const openHash = useRef(null);
+  openHash.current = h => { const v = vfh(h); if (v === 'search') { goHome(); loadAlerts(); } else openTab(v); };
+  useEffect(() => {
+    const sw = navigator.serviceWorker;
+    if (!sw) return;
+    const on = e => {
+      if (!e.data || !e.data.findarrOpen) return;
+      if (e.ports && e.ports[0]) e.ports[0].postMessage('ok');
+      openHash.current(e.data.findarrOpen);
+    };
+    sw.addEventListener('message', on);
+    return () => sw.removeEventListener('message', on);
+  }, []);
   const leaveSettings = () => goBack(() => go('search', true));
   // Dossier par défaut annoncé par le client enregistré (affiché quand le champ est vide, pour le client réellement enregistré).
   const detectedDir = status?.clientDirDetected && status.downloader === form.downloader ? status.clientDir : '';
@@ -717,11 +778,14 @@ function App() {
     } catch (e) { setFollowErr(e.response?.data?.error || e.message); }
   };
 
-  const resetSelection = () => { gen.current.sel++; gen.current.rel++; setCast([]); setSelected(null); setOverview(null); setSeason(null); setEpisode(''); setPlex(null); setReleases([]); setSummary(null); setBundle(null); };
+  const resetSelection = () => { gen.current.sel++; gen.current.rel++; gen.current.cast++; job.current = null; setLoading(false); setCast([]); setSelected(null); setOverview(null); setSeason(null); setEpisode(''); setPlex(null); setReleases([]); setSummary(null); setBundle(null); };
 
   // Affiche des résultats TMDB avec leur présence sur Plex. L'indexeur n'est interrogé qu'au clic sur un titre.
   const showItems = res => {
     setResults(res); setPeople(NO_PEOPLE); setOnPlex({});
+    loadPresence(res);
+  };
+  const loadPresence = res => {
     const ok = fresh('res');
     axios.post('/api/media/batch', { items: res }).then(b => {
       if (!ok()) return;
@@ -738,10 +802,17 @@ function App() {
     const key = q.toLowerCase() + '|' + (override !== undefined ? '' : year);
     if (!(lastQ.current === key && live.current.results && !live.current.selected && !live.current.person)) go('search');
     lastQ.current = key;
-    setSugOpen(false); setPerson(null); setFromPerson(null);
-    setLoading(true); setResults(null); setPeople(NO_PEOPLE); resetSelection(); setMsg(null);
+    runSearch(q, override !== undefined ? '' : year);
+  };
+  const runSearch = async (q, y) => {
+    setSugOpen(false); setPerson(null); setFromPerson(null); setResults(null); setPeople(NO_PEOPLE); resetSelection(); setMsg(null);
+    setLoading(true);
+    gen.current.per++;
+    const ok = fresh('res');
+    const end = begin({ kind: 'search', q, year: y });
     try {
-      const r = await axios.get('/api/tmdb/search', { params: { q, year: override !== undefined ? '' : year } });
+      const r = await axios.get('/api/tmdb/search', { params: { q, year: y } });
+      if (!ok()) return; // on est passé à autre chose entre-temps
       const res = r.data.results || [];
       const found = r.data.people || [];
       if (res.length || found.length) remember(res.length && r.data.corrected && !r.data.peopleFirst ? res[0].title : q);
@@ -750,8 +821,10 @@ function App() {
       if (!res.length && !found.length) setMsg({ type: 'warn', text: t('Aucun film ni série trouvé. Essayez avec moins de mots ou une autre orthographe.') });
       else if (r.data.corrected && !r.data.peopleFirst) setMsg({ type: 'warn', text: t('Aucun titre exactement « {q} » : voici les plus proches (faute de frappe corrigée).', { q }) });
     } catch (err) {
+      if (!ok()) return;
       setMsg({ type: 'err', text: t('Erreur recherche : {msg}', { msg: err.response?.data?.error || err.message }) });
     }
+    end();
     setLoading(false);
   };
 
@@ -759,6 +832,7 @@ function App() {
   const findReleases = async (item, seasonObj, ep) => {
     setLoading(true); setPlex(null); setReleases([]); setSummary(null); setBundle(null); setMsg(null);
     const ok = fresh('rel');
+    const end = begin({ kind: 'releases', args: [item, seasonObj, ep] });
     const params = {
       tmdbId: item.id, title: item.title, originalTitle: item.originalTitle, year: item.year, type: item.type,
       season: seasonObj?.number, episode: ep || undefined, episodes: seasonObj?.aired ?? seasonObj?.episodes
@@ -779,6 +853,7 @@ function App() {
       if (!ok()) return;
       setMsg({ type: 'err', text: t('Erreur : {msg}', { msg: err.response?.data?.error || err.message }) });
     }
+    end();
     setLoading(false);
   };
 
@@ -786,9 +861,17 @@ function App() {
   const pick = async (item, push = true) => {
     if (push) go('search');
     resetSelection(); setSelected(item); setMsg(null);
-    const ok = fresh('sel');
-    axios.get('/api/tmdb/credits', { params: { type: item.type, id: item.id } }).then(r => { if (ok()) setCast(r.data.cast || []); }).catch(() => {});
+    loadCast(item);
     if (item.type === 'movie') return findReleases(item);
+    return loadOverview(item);
+  };
+  const loadCast = item => {
+    const ok = fresh('cast');
+    axios.get('/api/tmdb/credits', { params: { type: item.type, id: item.id } }).then(r => { if (ok()) setCast(r.data.cast || []); }).catch(() => {});
+  };
+  const loadOverview = async item => {
+    const ok = fresh('sel');
+    const end = begin({ kind: 'overview', item });
     setOverview('loading');
     try {
       const { data } = await axios.get('/api/series/overview', { params: { tmdbId: item.id, title: item.title, originalTitle: item.originalTitle } });
@@ -799,6 +882,7 @@ function App() {
       setOverview(null);
       setMsg({ type: 'err', text: t('Erreur : {msg}', { msg: err.response?.data?.error || err.message }) });
     }
+    end();
   };
 
   // Suggestions : on attend 250 ms après la dernière touche, et on ignore les réponses périmées.
@@ -817,44 +901,68 @@ function App() {
   const openFromSuggestion = sg => {
     setSugOpen(false); setPerson(null); setFromPerson(null); setMsg(null);
     go('search');
+    gen.current.res++; gen.current.per++; job.current = null; setLoading(false);
     if (sg.kind === 'person') { setTitle(sg.name); return openPerson(sg.id, false); }
     setTitle(sg.title); remember(sg.title);
     showItems([sg]);
     pick(sg, false);
   };
 
+  // Entrée n'ouvre une suggestion que si on l'a choisie aux flèches : la souris posée là par hasard ne compte pas.
+  const byKeys = useRef(false);
   const onTitleKey = e => {
     if (!sugOpen || !sugs.length) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') byKeys.current = true;
     if (e.key === 'ArrowDown') { e.preventDefault(); setSugIdx(i => (i + 1) % sugs.length); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setSugIdx(i => (i <= 0 ? sugs.length - 1 : i - 1)); }
     else if (e.key === 'Escape') setSugOpen(false);
-    else if (e.key === 'Enter' && sugIdx >= 0) { e.preventDefault(); openFromSuggestion(sugs[sugIdx]); }
+    else if (e.key === 'Enter' && sugIdx >= 0 && byKeys.current) { e.preventDefault(); openFromSuggestion(sugs[sugIdx]); }
   };
 
   // Fiche d'un acteur : tous ses films/séries, et lesquels sont déjà sur Plex.
   const openPerson = async (id, push = true) => {
     if (push) go('search');
     const ok = fresh('per');
+    const end = begin({ kind: 'person', id });
     setPerson('loading'); setPersonPlex({}); setMsg(null);
     try {
       const { data } = await axios.get(`/api/tmdb/person/${id}`);
       if (!ok()) return;
       setPerson(data);
-      const items = data.credits.map(c => ({ id: c.id, type: c.type, title: c.title, originalTitle: c.originalTitle, year: c.year }));
-      const pr = await axios.post('/api/media/presence', { items });
-      if (!ok()) return;
-      const m = {}; data.credits.forEach((c, i) => { m[c.type + c.id] = pr.data.present[i]; });
-      setPersonPlex(m);
+      loadPersonPlex(data);
     } catch (err) {
       if (!ok()) return;
       setPerson(null);
       setMsg({ type: 'err', text: t('Erreur : {msg}', { msg: err.response?.data?.error || err.message }) });
     }
+    end();
+  };
+  const loadPersonPlex = data => {
+    const ok = fresh('per');
+    const items = data.credits.map(c => ({ id: c.id, type: c.type, title: c.title, originalTitle: c.originalTitle, year: c.year }));
+    axios.post('/api/media/presence', { items }).then(pr => {
+      if (!ok()) return;
+      const m = {}; data.credits.forEach((c, i) => { m[c.type + c.id] = pr.data.present[i]; });
+      setPersonPlex(m);
+    }).catch(() => {});
+  };
+
+  // Au retour sur un écran, relance ce qui n'avait pas fini de charger quand on l'a quitté.
+  resume.current = s => {
+    const j = s.job;
+    if (j?.kind === 'search') return runSearch(j.q, j.year);
+    if (j?.kind === 'person') return openPerson(j.id, false);
+    if (s.results && s.results.length && !Object.keys(s.onPlex).length) loadPresence(s.results);
+    if (s.person && s.person.credits && !Object.keys(s.personPlex).length) loadPersonPlex(s.person);
+    if (s.selected && !s.cast.length) loadCast(s.selected);
+    if (j?.kind === 'overview') loadOverview(j.item);
+    if (j?.kind === 'releases') findReleases(...j.args);
   };
 
   const openFromPerson = c => {
     const p = personPlex[c.type + c.id];
     go('search');
+    gen.current.res++; gen.current.per++;
     setFromPerson(person);
     setPerson(null);
     const item = { id: c.id, type: c.type, title: c.title, originalTitle: c.originalTitle, year: c.year, poster: c.poster, overview: c.overview || '' };
@@ -864,22 +972,22 @@ function App() {
   };
 
   // Ouvre la fiche d'un titre du calendrier ou de la liste suivie, dans l'onglet Recherche.
-  const openFromCalendar = async it => {
+  const openFromCalendar = it => {
     go('search'); setPerson(null); setFromPerson(null); setMsg(null);
     const item = { id: it.id, type: it.type, title: it.title, originalTitle: it.originalTitle || it.title, year: it.year, poster: it.poster, overview: it.overview || '' };
     setResults(null); setPeople(NO_PEOPLE);
+    setOnPlex({}); gen.current.per++;
     const ok = fresh('res');
-    try {
-      const pr = await axios.post('/api/media/presence', { items: [item] });
+    pick(item, false); // tout de suite : le lien vers Plex arrive ensuite, sans faire attendre la fiche
+    axios.post('/api/media/presence', { items: [item] }).then(pr => {
       const p = pr.data.present[0];
       if (ok()) setOnPlex({ [item.type + item.id]: { state: p.present ? 'complete' : 'absent', ratingKey: p.ratingKey } });
-    } catch (e) { if (ok()) setOnPlex({}); }
-    if (ok()) pick(item, false);
+    }).catch(() => {});
   };
 
   // Passer d'une saison à l'autre remplace l'entrée d'historique (un seul « Retour » ramène à la liste des saisons).
   const openSeason = s => { go('search', season !== null); setSeason(s); setEpisode(''); findReleases(selected, s, ''); };
-  const backToSeasons = () => { setSeason(null); setEpisode(''); setPlex(null); setReleases([]); setSummary(null); setBundle(null); setMsg(null); };
+  const backToSeasons = () => { gen.current.rel++; job.current = null; setLoading(false); setSeason(null); setEpisode(''); setPlex(null); setReleases([]); setSummary(null); setBundle(null); setMsg(null); };
 
   const handleDownload = async (r) => {
     const mark = v => setSent(s => ({ ...s, [r.id]: v }));
@@ -1193,10 +1301,10 @@ function App() {
         <button className={'tab' + (view === 'cal' ? ' on' : '')} onClick={() => openTab('cal')}><IconLabel text={t('📅 Calendrier')} /></button>
         {!isGuest && <button className={'tab' + (view === 'req' ? ' on' : '')} onClick={() => openTab('req')}><IconLabel text={t('🙋 Demandes')} />{pendingReqs.length > 0 && <span className="badgen">{pendingReqs.length}</span>}</button>}
         {!isGuest && <button className={'tab' + (view === 'hist' ? ' on' : '')} onClick={() => openTab('hist')}><IconLabel text={t('🕘 Historique')} /></button>}
-        {!isGuest && status?.rangement && <button className={'tab' + (view === 'rg' ? ' on' : '')} onClick={() => openTab('rg')}><IconLabel text={t('🗂️ Rangement')} /></button>}
+        {!isGuest && hasRg && <button className={'tab' + (view === 'rg' ? ' on' : '')} onClick={() => openTab('rg')}><IconLabel text={t('🗂️ Rangement')} /></button>}
       </div>
 
-      {view === 'cal' && <Calendar onOpen={openFromCalendar} listed={isGuest ? (linked ? false : listedKeys) : null} onList={toggleMyList} />}
+      {view === 'cal' && <Calendar memo={calMemo.current} onReady={settle} onOpen={openFromCalendar} listed={isGuest ? (linked ? false : listedKeys) : null} onList={toggleMyList} />}
       {view === 'req' && !isGuest && <Requests items={reqs} onOpen={openFromCalendar} onStatus={setReqStatus} onRemove={removeReq} />}
       {view === 'hist' && !isGuest && <History />}
       {view === 'rg' && !isGuest && <iframe className="rgframe" title={t('🗂️ Rangement')} src="/rangement/?embed=1" />}
@@ -1213,7 +1321,7 @@ function App() {
             <div className="suggest">
               {sugs.map((sg, i) => (
                 <div key={sg.kind + (sg.type || '') + sg.id} className={'sug' + (i === sugIdx ? ' on' : '')}
-                  onMouseDown={e => { e.preventDefault(); openFromSuggestion(sg); }} onMouseEnter={() => setSugIdx(i)}>
+                  onMouseDown={e => { e.preventDefault(); if (e.button === 0) openFromSuggestion(sg); }} onMouseEnter={() => { byKeys.current = false; setSugIdx(i); }}>
                   {(sg.kind === 'person' ? sg.photo : sg.poster) ? <img src={sg.kind === 'person' ? sg.photo : sg.poster} alt="" /> : <div className="noimg" />}
                   <div className="sugtxt">
                     <div className="sugtitle">{sg.kind === 'person' ? sg.name : sg.title}</div>

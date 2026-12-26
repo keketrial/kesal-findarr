@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.3.14
+
+- **Double clic sur une affiche** : le deuxième clic tombait sur ce qui venait d'apparaître sous le doigt. Il pouvait ouvrir l'onglet Rangement ou le calendrier, et même lancer un téléchargement. Il est maintenant ignoré.
+- **Réseau lent** : une réponse en retard ne remplace plus l'écran que vous venez d'ouvrir, une fiche quittée avant la fin du chargement se complète quand on y revient, et le bouton « Chercher » ne reste plus bloqué.
+- **Calendrier** : la fiche s'ouvre tout de suite, sans attendre Plex ou Jellyfin. Les filtres et la position dans la page sont gardés au retour.
+- **Notifications** : les toucher ouvre le bon écran, même quand l'appli est sur l'onglet Rangement.
+- **Navigation** : un seul « Retour » suffit pour quitter le Rangement, la touche Entrée lance la recherche même si la souris est posée sur une suggestion, et les onglets ne se décalent plus pendant le chargement.
+- **Changement de compte** dans un autre onglet du navigateur : l'appli repart proprement au lieu de rester vide.
+
 ## 2.3.13
 
 - **Demandes des invités** : un titre qui n'est pas encore sorti se confie au téléchargement automatique d'un clic (« 🤖 Pas dispo : télécharger dès la sortie »). L'invité est prévenu, voit où en est sa demande, et reçoit un message quand le titre est disponible. Refuser la demande ou la remettre en attente arrête le téléchargement automatique, sauf si le propriétaire suivait déjà le titre.

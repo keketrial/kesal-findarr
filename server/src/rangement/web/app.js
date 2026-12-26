@@ -621,6 +621,13 @@ $("#btnScan").onclick = async () => {
   try { await api("/api/rangement/scan", { method: "POST" }); wasScanning = true; await refreshStatus(); } catch (e) { toast("Erreur : " + e.message); }
 };
 window.addEventListener("hashchange", route);
+// Dans l'appli, changer d'onglet ici n'ajoute rien à l'historique du navigateur : un seul « Retour » suffit pour quitter le Rangement.
+if (EMBED) document.addEventListener("click", (e) => {
+  const a = e.target.closest && e.target.closest('a[href^="#/"]');
+  if (!a || e.defaultPrevented || a.hasAttribute("data-app-settings") || a.getAttribute("href") === "#/reglages") return;
+  e.preventDefault();
+  location.replace(a.getAttribute("href"));
+});
 // « Réglages » ouvre les réglages de l'appli, à la partie Rangement (un seul endroit pour tout régler).
 document.addEventListener("click", (e) => {
   const a = e.target.closest && e.target.closest('a[href="#/reglages"]');

@@ -31,7 +31,10 @@ export default function Gate({ children }) {
 
   if (!st) return <div className="wrap"><div className="banner">{t('⏳ Chargement…')}</div></div>;
   if (st.error) return <div className="wrap"><div className="banner err">{t('Serveur injoignable.')}</div></div>;
-  if (st.disabled || st.authed) return <AccessContext.Provider value={{ role: st.role || 'admin', user: st.user || null, canDownload: st.canDownload !== false, noAuth: !!st.disabled }}>{children}</AccessContext.Provider>;
+  if (st.disabled || st.authed) return <AccessContext.Provider value={{ role: st.role || 'admin', user: st.user || null, canDownload: st.canDownload !== false, noAuth: !!st.disabled }}>
+    {/* key : si le compte change (autre onglet du navigateur), l'appli repart de zéro au lieu de garder l'écran de l'ancien. */}
+    <React.Fragment key={(st.role || 'admin') + ':' + (st.user || '')}>{children}</React.Fragment>
+  </AccessContext.Provider>;
 
   const submit = async e => {
     e.preventDefault();

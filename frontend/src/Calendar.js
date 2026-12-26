@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useContext } from 'react';
+import React, { useState, useEffect, useCallback, useContext, useRef } from 'react';
 import axios from 'axios';
 import { t, locale } from './i18n';
 import { SiteContext, AccessContext } from './site';
@@ -14,12 +14,13 @@ const shortDate = d => (d ? d.split('-').reverse().join('/') : '');
 const keyOf = it => it.type + it.id;
 
 // listed : clés (type + id) des titres de la liste d'un invité (null pour le propriétaire) ; onList(item) l'ajoute ou la retire.
-export default function Calendar({ onOpen, listed, onList }) {
+// memo : filtres gardés d'une visite à l'autre ; onReady() : la liste est affichée.
+export default function Calendar({ onOpen, listed, onList, memo, onReady }) {
   const site = useContext(SiteContext);
   const guest = useContext(AccessContext).role === 'guest'; // un invité regarde le calendrier, sans suivi ni téléchargement automatique
-  const [platform, setPlatform] = useState('all');
-  const [mode, setMode] = useState('soon');      // soon = calendrier à venir | new = sorties récentes
-  const [type, setType] = useState('all');
+  const [platform, setPlatform] = useState(memo.platform || 'all');
+  const [mode, setMode] = useState(memo.mode || 'soon');      // soon = calendrier à venir | new = sorties récentes
+  const [type, setType] = useState(memo.type || 'all');
   const [items, setItems] = useState(null);
   const [presence, setPresence] = useState({});
   const [err, setErr] = useState(null);
@@ -49,6 +50,11 @@ export default function Calendar({ onOpen, listed, onList }) {
       .catch(e => { if (!stale) setErr(e.response?.data?.error || e.message); });
     return () => { stale = true; };
   }, [platform, mode, type]);
+
+  useEffect(() => { Object.assign(memo, { platform, mode, type }); }, [memo, platform, mode, type]);
+  const ready = useRef(onReady);
+  ready.current = onReady;
+  useEffect(() => { if (items) ready.current(); }, [items]);
 
   const followed = new Set(watch.items.map(keyOf));
   const every = (watch.prefs && watch.prefs.everyMin) || 15;
