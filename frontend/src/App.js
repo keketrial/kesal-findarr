@@ -202,6 +202,30 @@ function MyRequests({ items, onOpen }) {
   );
 }
 
+// À la première visite après la réponse du propriétaire : ce que sont devenues ses demandes, jusqu'à ce qu'il dise « vu ».
+function RequestNews({ items, onOpen, onSeen }) {
+  const text = r => ({
+    ready: t('✅ Disponible sur {srv}'), coming: t('👍 Demande traitée : bientôt sur {srv}'),
+    follow: t('👍 Acceptée : téléchargé automatiquement dès sa sortie'), declined: t('❌ Demande refusée')
+  })[r.answer];
+  const open = r => onOpen({ id: r.tmdbId, type: r.type, title: r.title, originalTitle: r.title, year: r.year, poster: r.poster });
+  return (
+    <div className="card reqnews">
+      <div className="row" style={{ justifyContent: 'space-between' }}>
+        <b>{t(items.length > 1 ? '🔔 {n} réponses à vos demandes' : '🔔 Réponse à votre demande', { n: items.length })}</b>
+        <button className="ghost" onClick={() => onSeen(items)}>{t('OK, vu')}</button>
+      </div>
+      {items.slice(0, 5).map(r => (
+        <div key={r.id} role="button" tabIndex={0} className="amain" onClick={() => open(r)} onKeyDown={e => { if (e.key === 'Enter') open(r); }}>
+          {r.poster ? <img src={r.poster} alt="" /> : <div className="noimg" />}
+          <div className="atxt"><div><b>{r.title}</b> <span className="small">{r.year}{seasonList(r)}</span></div><div className="small">{text(r)}</div></div>
+        </div>
+      ))}
+      {items.length > 5 && <div className="small">{t('… et {n} de plus dans « Mes demandes »', { n: items.length - 5 })}</div>}
+    </div>
+  );
+}
+
 // Accueil d'un invité : sa liste « à voir », avec ce qui est déjà arrivé sur Plex ou Jellyfin.
 // mine + onAsk : un invité sans droit de téléchargement demande un titre absent directement depuis sa liste.
 function MyList({ items, onOpen, onRemove, mine, onAsk }) {
@@ -287,10 +311,20 @@ function PeopleRow({ items, onOpen }) {
   );
 }
 
+// Ce qui est en train de charger : un rond qui tourne et, s'il y a une liste à venir, des cartes vides à sa place.
+function Loader({ text, rows = 0 }) {
+  return (
+    <div className="loader">
+      <div className="loadline" role="status"><span className="spin" aria-hidden="true" />{text}</div>
+      {Array.from({ length: rows }, (_, i) => <div key={i} className="card ghostcard" aria-hidden="true"><i /><i /></div>)}
+    </div>
+  );
+}
+
 function PersonView({ person, presence, PlexLink, onOpen, onBack }) {
   const [filter, setFilter] = useState('all');   // all | plex | missing
   const [kind, setKind] = useState('all');       // all | movie | tv
-  if (person === 'loading') return <div className="banner">{t('⏳ Chargement de la filmographie…')}</div>;
+  if (person === 'loading') return <Loader text={t('Chargement de la filmographie…')} rows={3} />;
   const loaded = Object.keys(presence).length > 0;
   const list = person.credits
     .filter(c => kind === 'all' || c.type === kind)
@@ -694,6 +728,21 @@ function App() {
   }, [isGuest]);
   useEffect(() => { loadMine(); const id = setInterval(loadMine, 2 * 60 * 1000); return () => clearInterval(id); }, [loadMine]);
   const reqFail = e => setNotice({ type: 'err', text: t('Erreur : {msg}', { msg: e.response?.data?.error || e.message }) });
+  const news = isGuest ? mine.filter(r => r.news) : [];
+  const seenNews = list => {
+    const ids = new Set(list.map(r => r.id));
+    setMine(m => m.map(r => (ids.has(r.id) ? { ...r, news: false } : r)));
+    axios.post('/api/requests/mine/seen', { items: list.map(r => ({ id: r.id, answer: r.answer })) }).then(r => setMine(r.data.items || [])).catch(loadMine);
+  };
+
+  // Pastille de l'onglet Rangement : ce qui attend un geste (prêt à ranger, ou à trier). Rien en Simulation : on ne peut pas ranger.
+  const [rgTodo, setRgTodo] = useState(0);
+  const loadRgTodo = useCallback(() => {
+    if (isGuest || !hasRg) return;
+    axios.get('/api/rangement/status').then(({ data }) => setRgTodo(data.essai ? 0 : (data.compteurs?.ranger || 0) + (data.compteurs?.a_trier || 0))).catch(() => {});
+  }, [isGuest, hasRg]);
+  useEffect(() => { loadRgTodo(); const id = setInterval(loadRgTodo, (view === 'rg' ? 5 : 60) * 1000); return () => clearInterval(id); }, [loadRgTodo, view]);
+
   const setReqStatus = async (r, status) => { try { setReqs((await axios.post(`/api/requests/${r.id}`, { status })).data.items || []); } catch (e) { reqFail(e); } };
   const removeReq = async r => { try { setReqs((await axios.delete(`/api/requests/${r.id}`)).data.items || []); } catch (e) { reqFail(e); } };
   const sendRequest = async (item, note, seasons) => {
@@ -1334,11 +1383,11 @@ function App() {
 
       <div style={{ display: view === 'settings' ? 'none' : 'block' }}>
       <div className="tabs">
-        <button className={'tab' + (view === 'search' ? ' on' : '')} onClick={() => openTab('search')}><IconLabel text={t('🔎 Recherche')} /></button>
+        <button className={'tab' + (view === 'search' ? ' on' : '')} onClick={() => openTab('search')}><IconLabel text={t('🔎 Recherche')} />{news.length > 0 && <span className="badgen">{news.length}</span>}</button>
         <button className={'tab' + (view === 'cal' ? ' on' : '')} onClick={() => openTab('cal')}><IconLabel text={t('📅 Calendrier')} /></button>
         {!isGuest && <button className={'tab' + (view === 'req' ? ' on' : '')} onClick={() => openTab('req')}><IconLabel text={t('🙋 Demandes')} />{pendingReqs.length > 0 && <span className="badgen">{pendingReqs.length}</span>}</button>}
         {!isGuest && <button className={'tab' + (view === 'hist' ? ' on' : '')} onClick={() => openTab('hist')}><IconLabel text={t('🕘 Historique')} /></button>}
-        {!isGuest && hasRg && <button className={'tab' + (view === 'rg' ? ' on' : '')} onClick={() => openTab('rg')}><IconLabel text={t('🗂️ Rangement')} /></button>}
+        {!isGuest && hasRg && <button className={'tab' + (view === 'rg' ? ' on' : '')} onClick={() => openTab('rg')}><IconLabel text={t('🗂️ Rangement')} />{rgTodo > 0 && <span className="badgen">{rgTodo}</span>}</button>}
       </div>
 
       {view === 'cal' && <Calendar memo={calMemo.current} onReady={settle} onOpen={openFromCalendar} listed={isGuest ? (linked ? false : listedKeys) : null} onList={toggleMyList} />}
@@ -1399,6 +1448,7 @@ function App() {
         </div>
       )}
 
+      {news.length > 0 && !results && !selected && !person && <RequestNews items={news} onOpen={openFromCalendar} onSeen={seenNews} />}
       {isGuest && account.available && !results && !selected && !person && <PlexAccount account={account} onLink={linkPlex} onUnlink={unlinkPlex} />}
       {isGuest && !results && !selected && !person && <Notifications guest />}
       {isGuest && shownList.length > 0 && !results && !selected && !person && <MyList items={shownList} onOpen={openFromCalendar} onRemove={toggleMyList} mine={mine} onAsk={canGet ? null : askNow} />}
@@ -1512,7 +1562,7 @@ function App() {
         </div>
       )}
 
-      {selected?.type === 'tv' && overview === 'loading' && <div className="banner">{canGet ? t('⏳ Analyse des saisons sur {site} et {srv}…', { site }) : t('⏳ Analyse des saisons sur {srv}…')}</div>}
+      {selected?.type === 'tv' && overview === 'loading' && <Loader rows={3} text={canGet ? t('Analyse des saisons sur {site} et {srv}…', { site }) : t('Analyse des saisons sur {srv}…')} />}
 
       {selected?.type === 'tv' && overview && overview !== 'loading' && !season && (
         <Seasons key={'saisons' + selected.id} seasons={overview.seasons} sent={sent} busy={bulk !== null} grabAll={grabAll} onOpen={openSeason} readOnly={!canGet} />
@@ -1553,6 +1603,10 @@ function App() {
           </div>
         </div>
       ))}
+      {/* D'abord ce qu'on possède déjà, puis les versions de l'indexeur : sans ça, l'écran a l'air fini alors qu'il cherche encore. */}
+      {loading && selected && (selected.type === 'movie' || season) && (
+        <Loader rows={canGet ? 3 : 0} text={plex ? t('Recherche des versions sur {site}…', { site }) : t('Vérification sur {srv}…')} />
+      )}
       {!isGuest && hasRg && plex && (plex.available || summary?.all) && releases.length > 0 && (
         <div className="small" style={{ margin: '6px 2px' }}>{t('Pour remplacer : récupérez une version, puis choisissez « Remplacer » dans le Rangement. L\'ancienne est gardée 7 jours dans la corbeille.')}</div>
       )}

@@ -54,6 +54,7 @@ static GUEST_ALWAYS: LazyLock<Allow> = LazyLock::new(|| {
         ("GET", r"^/api/series/overview$"), // sans interroger l'indexeur si le téléchargement leur est fermé
         ("POST", r"^/api/requests$"),       // « faire une demande » (validée côté serveur)
         ("GET", r"^/api/requests/mine$"),   // leurs propres demandes
+        ("POST", r"^/api/requests/mine/seen$"), // « vu » sur leurs propres demandes
         ("GET", r"^/api/mylist$"),
         ("POST", r"^/api/mylist$"),
         ("DELETE", r"^/api/mylist/(movie|tv)/[0-9]{1,10}$"), // leur liste « à voir »

@@ -2,7 +2,7 @@
 //! la voit dans l'onglet Demandes et la traite. Une demande en attente par titre (et saisons voulues) : si un deuxième invité demande la même chose,
 //! il s'ajoute à la demande au lieu d'en créer une autre. Conservé dans /data/requests.json.
 use crate::store::*;
-use crate::util::iso_now;
+use crate::util::{iso_now, js_str};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -21,6 +21,9 @@ pub struct By {
     #[serde(default)]
     pub note: String,
     pub at: String,
+    /// La dernière réponse que l'invité a vue (voir `Request::answer`) : une autre lui est annoncée à sa prochaine visite.
+    #[serde(default)]
+    pub seen: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -58,6 +61,17 @@ impl Request {
     /// Pas encore satisfaite : en attente du propriétaire, ou du téléchargement automatique.
     pub fn open(&self) -> bool {
         self.status == "pending" || self.status == "follow"
+    }
+    /// La réponse à annoncer aux invités : acceptée (« follow », téléchargé à sa sortie ; « coming », traitée mais pas encore arrivée),
+    /// disponible (« ready ») ou refusée. Vide tant que le propriétaire n'a rien décidé.
+    pub fn answer(&self) -> &'static str {
+        match self.status.as_str() {
+            "follow" => "follow",
+            "declined" => "declined",
+            "done" if self.waiting => "coming",
+            "done" => "ready",
+            _ => "",
+        }
     }
     /// Le nom du titre dans le téléchargement automatique (« tv1399 »).
     pub fn key(&self) -> String {
@@ -169,14 +183,32 @@ impl Requests {
             .iter()
             .filter_map(|r| {
                 let b = r.by.iter().find(|b| b.id == guest_id)?;
-                Some(json!({ "id": r.id, "type": r.kind, "tmdbId": r.tmdb_id, "title": r.title, "year": r.year, "poster": r.poster, "status": r.status, "note": b.note, "at": b.at, "seasons": r.seasons }))
+                let answer = r.answer();
+                Some(json!({ "answer": answer, "news": !answer.is_empty() && b.seen != answer, "id": r.id, "type": r.kind, "tmdbId": r.tmdb_id, "title": r.title, "year": r.year, "poster": r.poster, "status": r.status, "note": b.note, "at": b.at, "seasons": r.seasons }))
             })
             .collect()
     }
 
+    /// L'invité a vu ces réponses (`[{ id, answer }]`). Une réponse qui a changé entre-temps reste à annoncer.
+    pub fn seen(&self, guest_id: &str, list: &Value) {
+        let mut items = self.items.lock().unwrap();
+        let mut n = 0;
+        for x in list.as_array().into_iter().flatten().take(MAX) {
+            let (id, answer) = (js_str(&x["id"]), js_str(&x["answer"]));
+            let Some(r) = items.iter_mut().find(|r| r.id == id && r.answer() == answer) else { continue };
+            if let Some(b) = r.by.iter_mut().find(|b| b.id == guest_id) {
+                b.seen = answer;
+                n += 1;
+            }
+        }
+        if n > 0 {
+            self.save(&items);
+        }
+    }
+
     pub fn add(&self, it: NewRequest, guest_id: &str, guest_name: &str) -> Added {
         let at = iso_now();
-        let mine = By { id: guest_id.to_string(), name: guest_name.to_string(), note: it.note.clone(), at: at.clone() };
+        let mine = By { id: guest_id.to_string(), name: guest_name.to_string(), note: it.note.clone(), at: at.clone(), seen: String::new() };
         let mut items = self.items.lock().unwrap();
         let open_idx = items.iter().position(|r| r.open() && r.kind == it.kind && r.tmdb_id == it.tmdb_id && r.seasons == it.seasons);
         if let Some(i) = open_idx {
@@ -217,6 +249,9 @@ impl Requests {
         let before = r.clone();
         r.waiting = false;
         r.status = status.to_string();
+        if status == "pending" {
+            r.by.iter_mut().for_each(|b| b.seen.clear()); // remise en attente : la prochaine réponse sera annoncée, même identique
+        }
         r.auto = false;
         r.followed = false;
         r.updated = iso_now();

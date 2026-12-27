@@ -110,6 +110,20 @@ async fn droits_dun_invite_avec_et_sans_le_droit_de_telecharger() {
     let done = s.post_as(&format!("/api/requests/{id}"), json!({ "status": "done" }), &owner).await.json["items"].clone();
     assert_eq!(done.as_array().unwrap().iter().find(|r| r["id"] == id.as_str()).unwrap()["status"], "done");
     assert_eq!(s.get_as("/api/requests/mine", &marc).await.json["items"][0]["status"], "done", "l'invité voit l'état de sa demande");
+    // La réponse lui est annoncée jusqu'à ce qu'il dise « vu », et seulement à lui.
+    let my = s.get_as("/api/requests/mine", &marc).await.json["items"][0].clone();
+    assert_eq!(my["news"], true);
+    let seen = json!({ "items": [{ "id": id, "answer": my["answer"] }] });
+    assert_eq!(s.post_as("/api/requests/mine/seen", seen.clone(), &guest).await.status, 200);
+    assert_eq!(s.get_as("/api/requests/mine", &marc).await.json["items"][0]["news"], true, "un autre invité ne peut pas la marquer vue");
+    let old = json!({ "items": [{ "id": id, "answer": "declined" }] });
+    assert_eq!(s.post_as("/api/requests/mine/seen", old, &marc).await.json["items"][0]["news"], true, "réponse changée entre-temps : encore à annoncer");
+    assert_eq!(s.post_as("/api/requests/mine/seen", seen, &marc).await.json["items"][0]["news"], false);
+    s.post_as(&format!("/api/requests/{id}"), json!({ "status": "declined" }), &owner).await;
+    let my = s.get_as("/api/requests/mine", &marc).await.json["items"][0].clone();
+    assert_eq!((my["news"].clone(), my["answer"].clone()), (json!(true), json!("declined")), "nouvelle réponse : annoncée à nouveau");
+    s.post_as(&format!("/api/requests/{id}"), json!({ "status": "pending" }), &owner).await;
+    assert_eq!(s.get_as("/api/requests/mine", &marc).await.json["items"][0]["news"], false, "en attente : rien à annoncer");
     assert_eq!(c("DELETE", format!("/api/requests/{id}"), None, owner.clone()).await.status, 200);
     assert_eq!(c("DELETE", format!("/api/requests/{id}"), None, owner.clone()).await.status, 404);
 

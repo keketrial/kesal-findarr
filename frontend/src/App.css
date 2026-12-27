@@ -356,3 +356,18 @@ button.mini { padding: 6px 10px; font-size: 13px; }
   header h1 { font-size: 17px; }
   header .chip.who { display: none; }
 }
+
+/* Chargement */
+.loader { margin-top: 16px; }
+.loadline { display: flex; align-items: center; gap: 10px; color: var(--mute); font-size: 14px; }
+.spin { width: 20px; height: 20px; flex: none; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--accent); animation: spin .8s linear infinite; }
+.ghostcard { margin-top: 10px; animation: pulse 1.4s ease-in-out infinite; }
+.ghostcard i { display: block; height: 12px; border-radius: 6px; background: var(--raise); width: 80%; }
+.ghostcard i + i { width: 45%; margin-top: 12px; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes pulse { 50% { opacity: .5; } }
+@media (prefers-reduced-motion: reduce) { .spin { animation-duration: 3s; } .ghostcard { animation: none; } }
+
+/* Réponses aux demandes d'un invité */
+.reqnews { margin: 16px 0; border-color: var(--accent); }
+.reqnews .amain { margin-top: 12px; }

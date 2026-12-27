@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.16
+
+- **Chargement visible** : pendant que les versions, les saisons ou une filmographie arrivent, un rond tourne avec l'étape en cours (« Vérification sur Plex », puis « Recherche des versions »). Avant, la fiche d'un film ou d'une saison avait l'air terminée alors que la recherche continuait.
+- **Pastille sur l'onglet Rangement** : le nombre d'éléments qui attendent un geste (prêts à ranger ou à trier), comme pour les demandes.
+- **Réponse aux demandes** : à sa visite suivante, un invité voit une pastille et un encadré qui lui disent si sa demande est traitée, disponible, acceptée pour plus tard ou refusée, même sans notifications. L'annonce reste jusqu'à ce qu'il touche « OK, vu ».
+
 ## 2.3.15
 
 - **Titres suivis : Auto ou Manuel.** En Auto, le titre est téléchargé puis rangé tout seul dans la bibliothèque, même si le Rangement est en mode Manuel (pas en Simulation). En Manuel, vous êtes prévenu et un bouton « Télécharger » apparaît sur l'accueil et le calendrier. Les titres déjà suivis sont en Auto.

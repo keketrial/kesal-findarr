@@ -181,6 +181,7 @@ pub fn router(st: Arc<AppState>) -> Router {
         // demandes et « Ma liste »
         .route("/api/requests", get(requests_list).post(requests_add))
         .route("/api/requests/mine", get(requests_mine))
+        .route("/api/requests/mine/seen", post(requests_seen))
         .route("/api/requests/:id", post(requests_set).delete(requests_remove))
         // notifications
         .route("/api/notify", get(notify_get))
@@ -1216,6 +1217,13 @@ async fn requests_add(State(st): S, Extension(me): Me, Body(b): Body) -> Respons
 
 async fn requests_mine(State(st): S, Extension(me): Me) -> Response {
     json_res(json!({ "items": me.as_ref().and_then(|w| w.guest.as_ref()).map(|g| st.requests.mine(&g.id)).unwrap_or_default() }))
+}
+
+/// L'invité a vu les réponses à ses demandes : elles ne lui sont plus annoncées.
+async fn requests_seen(State(st): S, Extension(me): Me, Body(b): Body) -> Response {
+    let Some(g) = me.as_ref().and_then(|w| w.guest.as_ref()) else { return json_res(json!({ "items": [] })) };
+    st.requests.seen(&g.id, &b["items"]);
+    json_res(json!({ "items": st.requests.mine(&g.id) }))
 }
 
 async fn requests_list(State(st): S) -> Response {
