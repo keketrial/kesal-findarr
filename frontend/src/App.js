@@ -79,9 +79,35 @@ const kindName = type => (type === 'tv' ? t('Série') : t('Film'));
 
 // Nouveautés parmi les titres suivis : nouvel épisode, nouvelle saison, film sorti. Un clic ouvre la fiche, ✕ masque.
 const daysSince = d => Math.max(0, Math.round((Date.parse(new Date().toISOString().slice(0, 10)) - Date.parse(d)) / 86400000));
-function Alerts({ items, onOpen, onDismiss, onDismissAll }) {
+// Par rapport à la version qu'on a déjà : ce que celle-ci changerait (la meilleure des nôtres sert de référence).
+const RES_RANK = { '4K': 4, '1080p': 3, '720p': 2, SD: 1 };
+const CODEC_RANK = { AV1: 3, H265: 2, H264: 1 };
+function compare(r, owned, aired) {
+  if (!owned || !owned.length) return [];
+  // Série : la forme la plus répandue dans la saison sert de référence. Film : la meilleure de nos versions.
+  const series = !!owned[0].episodes;
+  const best = series ? owned[0] : [...owned].sort((a, b) => (RES_RANK[b.quality] || 0) - (RES_RANK[a.quality] || 0) || (CODEC_RANK[b.codec] || 0) - (CODEC_RANK[a.codec] || 0))[0];
+  const out = [];
+  const res = RES_RANK[r.quality], had = RES_RANK[best.quality];
+  if (res && had && res !== had) out.push(res > had ? t('▲ Meilleure image') : t('▼ Image plus petite'));
+  const codec = CODEC_RANK[r.codec], old = CODEC_RANK[best.codec];
+  if (codec && old && codec > old) out.push(t('▲ Meilleur codec'));
+  // Poids : comparé à ce qui est comparable (un épisode à la moyenne des nôtres, un pack à la saison seulement si on l'a en entier).
+  const count = owned.reduce((n, v) => n + (v.episodes || 0), 0);
+  const total = owned.reduce((n, v) => n + Number(v.sizeGB), 0);
+  let ref = null;
+  if (!series) ref = Number(best.sizeGB);
+  else if (r.kind === 'episode') ref = total / count;
+  else if (r.kind === 'pack' && aired && count >= aired) ref = total;
+  const diff = Number(r.sizeGB) - ref;
+  if (ref !== null && Math.abs(diff) >= 0.1) out.push(t(diff < 0 ? '{size} Go de moins' : '{size} Go de plus', { size: Math.abs(diff).toFixed(1) }));
+  return out;
+}
+
+function Alerts({ items, onOpen, onDismiss, onDismissAll, onGet, busy }) {
   const ago = d => { const n = daysSince(d); return n === 0 ? t('Sorti aujourd\'hui') : n === 1 ? t('Sorti hier') : t('Sorti il y a {n} jours', { n }); };
-  const label = a => a.kind === 'movie' ? t('🎬 Le film est sorti')
+  const label = a => a.kind === 'ready' ? (a.what ? t('🟢 Disponible : {name}', { name: a.what }) : t('🟢 Le film est disponible'))
+    : a.kind === 'movie' ? t('🎬 Le film est sorti')
     : a.kind === 'season' ? (a.count > 1 ? t('🆕 Nouvelle saison : saison {s} ({n} épisodes)', { s: a.season, n: a.count }) : t('🆕 Nouvelle saison : saison {s}', { s: a.season }))
     : t('🆕 Nouvel épisode : saison {s}, épisode {e}', { s: a.season, e: a.episode });
   const state = a => a.state === 'plex' ? t('✅ Déjà sur {srv}') : a.state === 'sent' ? t('📥 Envoyé à {client}') : t('🔎 Pas encore récupéré');
@@ -98,9 +124,10 @@ function Alerts({ items, onOpen, onDismiss, onDismissAll }) {
             <div className="atxt">
               <div><b>{a.title}</b></div>
               <div>{label(a)}</div>
-              <div className="small">{ago(a.date)} · <span className={'astate ' + a.state}>{state(a)}</span></div>
+              <div className="small">{a.kind === 'ready' ? <span className="astate ready">{t('En attente de votre accord')}</span> : <>{ago(a.date)} · <span className={'astate ' + a.state}>{state(a)}</span></>}</div>
             </div>
           </div>
+          {a.kind === 'ready' && <button className="aget" disabled={busy} onClick={() => onGet(a)}>{t('📥 Télécharger')}</button>}
           <button className="ghost" title={t('Masquer')} aria-label={t('Masquer')} onClick={() => onDismiss(a.key)}>✕</button>
         </div>
       ))}
@@ -480,6 +507,13 @@ function App() {
   useEffect(() => { if (view === 'search') loadAlerts(); }, [view, loadAlerts]);
   useEffect(() => { const id = setInterval(loadAlerts, 10 * 60 * 1000); return () => clearInterval(id); }, [loadAlerts]);
   const dismissAlert = key => { setAlerts(a => a.filter(x => x.key !== key)); axios.post('/api/alerts/dismiss', { key }).catch(() => {}); };
+  const [getting, setGetting] = useState(false);
+  const getAlert = async a => {
+    setGetting(true);
+    try { await axios.post(`/api/watch/${a.watch}/get`); loadAlerts(); }
+    catch (e) { setMsg({ type: 'err', text: e.response?.data?.error || e.message }); }
+    setGetting(false);
+  };
   const dismissAllAlerts = () => { setAlerts([]); axios.post('/api/alerts/dismiss', { all: true }).catch(() => {}); };
   const rgRef = useRef(null); // bloc « Rangement » des réglages : même bouton Enregistrer que le reste de la page
   // Présence de l'onglet Rangement retenue d'une visite à l'autre : sinon il s'ajoute après coup et décale les autres sous le doigt.
@@ -829,10 +863,11 @@ function App() {
   };
 
   // Plex d'abord, puis l'indexeur si le contenu n'y est pas déjà.
-  const findReleases = async (item, seasonObj, ep) => {
+  // all : montrer aussi les versions de ce qu'on a déjà (pour le remplacer).
+  const findReleases = async (item, seasonObj, ep, all) => {
     setLoading(true); setPlex(null); setReleases([]); setSummary(null); setBundle(null); setMsg(null);
     const ok = fresh('rel');
-    const end = begin({ kind: 'releases', args: [item, seasonObj, ep] });
+    const end = begin({ kind: 'releases', args: [item, seasonObj, ep, all] });
     const params = {
       tmdbId: item.id, title: item.title, originalTitle: item.originalTitle, year: item.year, type: item.type,
       season: seasonObj?.number, episode: ep || undefined, episodes: seasonObj?.aired ?? seasonObj?.episodes
@@ -841,8 +876,10 @@ function App() {
       const p = await axios.get('/api/media/check', { params });
       if (!ok()) return;
       setPlex(p.data);
-      if (!p.data.available && canGet) {
-        const r = await axios.get('/api/search', { params });
+      // Déjà là : le propriétaire voit quand même les autres versions, pour remplacer s'il veut.
+      const owned = !isGuest && (all || (p.data.available && (item.type === 'movie' || !!seasonObj)));
+      if (canGet && (!p.data.available || owned)) {
+        const r = await axios.get('/api/search', { params: owned ? { ...params, owned: 1 } : params });
         if (!ok()) return;
         setReleases(r.data.releases || []);
         setSummary(r.data.summary || null);
@@ -1368,7 +1405,7 @@ function App() {
       {isGuest && mine.length > 0 && !results && !selected && !person && <MyRequests items={mine} onOpen={openFromCalendar} />}
 
       {alerts.length > 0 && !results && !selected && !person && (
-        <Alerts items={alerts} onOpen={openFromCalendar} onDismiss={dismissAlert} onDismissAll={dismissAllAlerts} />
+        <Alerts items={alerts} onOpen={openFromCalendar} onDismiss={dismissAlert} onDismissAll={dismissAllAlerts} onGet={getAlert} busy={getting} />
       )}
 
       {msg && <div className={'banner ' + msg.type}>{msg.text}</div>}
@@ -1436,7 +1473,7 @@ function App() {
             {!isGuest && canGet && followed && (
               <button className={followed.includes(selected.type + selected.id) ? 'followed' : 'follow'} onClick={() => toggleFollow(selected)}
                 title={t('Télécharger automatiquement dès que c\'est sur {site}', { site })}>
-                {followed.includes(selected.type + selected.id) ? t('✓ Téléchargement automatique') : t('＋ Téléchargement automatique')}
+                {followed.includes(selected.type + selected.id) ? t('✓ Suivi') : t('＋ Suivre')}
               </button>
             )}
             {followErr && <span className="small graberr">{followErr}</span>}
@@ -1504,7 +1541,27 @@ function App() {
       {canAsk && <RequestBox key={'demande' + selected.id} item={selected} mine={mine} onSend={sendRequest}
         missing={selected.type === 'tv' ? overview.seasons.filter(s => s.status !== 'upcoming' && !s.plexComplete).map(s => s.number) : []} />}
 
-      {summary && summary.onPlex && summary.onPlex.length > 0 && releases.length > 0 && (
+      {plex && plex.versions && plex.versions.map((v, i) => (
+        <div key={i} className="card owned">
+          <b>{t('Votre version sur {srv}')}</b>{v.episodes ? <span className="small"> — {t('{n} épisode(s)', { n: v.episodes })}</span> : null}
+          <div className="meta">
+            <span className="badge">{v.quality}</span>
+            <span className={'badge ' + v.codec.toLowerCase()}>{v.codec}</span>
+            {v.hdr && <span className="badge">HDR</span>}
+            <span className="badge">{t('{size} Go', { size: v.sizeGB })}</span>
+            {v.audio.length > 0 && <span className="badge">{t('Audio : {list}', { list: v.audio.join(', ') })}</span>}
+          </div>
+        </div>
+      ))}
+      {!isGuest && hasRg && plex && (plex.available || summary?.all) && releases.length > 0 && (
+        <div className="small" style={{ margin: '6px 2px' }}>{t('Pour remplacer : récupérez une version, puis choisissez « Remplacer » dans le Rangement. L\'ancienne est gardée 7 jours dans la corbeille.')}</div>
+      )}
+
+      {!isGuest && canGet && season && plex && !plex.available && !loading && plex.versions && plex.versions.length > 0 && !summary?.all && (
+        <button className="ghost" style={{ marginTop: 8 }} onClick={() => findReleases(selected, season, episode, true)}>{t('Voir aussi les épisodes déjà présents (pour remplacer)')}</button>
+      )}
+
+      {summary && summary.onPlex && summary.onPlex.length > 0 && !summary.all && releases.length > 0 && (
         <div className="small" style={{ margin: '6px 2px' }}>
           {t('Déjà sur {srv}, donc masqués : {list}.', { list: summary.onPlex.map(n => 'E' + n).join(', ') })}
         </div>
@@ -1523,9 +1580,9 @@ function App() {
         </div>
       )}
 
-      {releases.length > (bundle ? 0 : 1) && (
+      {releases.length > (bundle || plex?.available ? 0 : 1) && (
         <>
-          <h2>{bundle ? t('Épisodes à l\'unité') : t('Autres versions')}</h2>
+          <h2>{bundle ? t('Épisodes à l\'unité') : plex?.available ? t('Autres versions sur {site}', { site }) : t('Autres versions')}</h2>
           {releases.slice(plex && !plex.available && !bundle ? 1 : 0).map((r, i) => (
             <div key={r.id} className="card release">
               <div>
@@ -1538,6 +1595,7 @@ function App() {
                   {r.kind === 'partial' && <span className="badge">{t('Plusieurs épisodes')}</span>}
                   {r.kind === 'episode' && <span className="badge">{t('Épisode')}</span>}
                   <span className="badge">{t('{size} Go', { size: r.sizeGB })}</span>
+                  {compare(r, plex?.versions, summary?.aired).map(c => <span key={c} className="badge cmp">{c}</span>)}
                   <span className="badge">{t('🌱 {n} sources', { n: r.seeders })}</span>
                   <span className="badge">{t('⏱ ~{eta}', { eta: r.estimatedLabel })}</span>
                 </div>

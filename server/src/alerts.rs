@@ -144,7 +144,24 @@ impl Alerts {
     }
 
     pub async fn list(&self) -> Vec<Value> {
-        let all = self.all().await;
+        let mut all = self.all().await;
+        // Mode Manuel : ce qui est en ligne et attend votre clic passe devant (sans cache : la liste change au fil des vérifications).
+        let mut ready: Vec<Value> = Vec::new();
+        for it in self.watcher.items() {
+            let tags: Vec<String> = it.get("ready").and_then(|g| g.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+            if tags.is_empty() {
+                continue;
+            }
+            let (kind, id) = (js_str(&it["type"]), js_str(&it["id"]));
+            all.retain(|a| !(a["type"] == it["type"] && a["id"] == it["id"]));
+            ready.push(json!({
+                "key": format!("ready:{kind}{id}:{}", tags.join(",")), "watch": format!("{kind}{id}"), "type": it["type"], "id": it["id"], "title": it["title"],
+                "originalTitle": it.get("originalTitle"), "year": it.get("year"), "poster": it.get("poster"),
+                "kind": "ready", "what": crate::watch::ready_label(&tags), "state": "ready"
+            }));
+        }
+        ready.append(&mut all);
+        let all = ready;
         let dismissed = self.dismissed.lock().unwrap().clone();
         all.into_iter().filter(|a| !dismissed.iter().any(|d| Some(d.as_str()) == a["key"].as_str())).collect()
     }

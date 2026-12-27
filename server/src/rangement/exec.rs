@@ -265,6 +265,7 @@ pub fn execute(r: &Request) -> Result<Entry, ExecError> {
     let created = first_missing_ancestors(parent);
     fs::create_dir_all(parent).map_err(|e| io_err(&format!("création de {}", parent.display()), e))?;
     let staging_root = parent.join(format!(".kesal-en-cours-{id}"));
+    let _protege = Protege::new(&staging_root);
     let final_name = r.vers.file_name().ok_or_else(|| ExecError::Io("nom de destination vide".into()))?;
     let staging = staging_root.join(final_name);
 
@@ -429,6 +430,7 @@ fn execute_plan(r: &Request) -> Result<Entry, ExecError> {
     let anchor = nearest_existing(r.vers);
     let anchor = if anchor.is_dir() { anchor } else { anchor.parent().map(|p| p.to_path_buf()).unwrap_or(anchor) };
     let staging_root = anchor.join(format!(".kesal-en-cours-{id}"));
+    let _protege = Protege::new(&staging_root);
     let mut fichiers: Vec<Fichier> = Vec::new();
     let mut staged: Vec<PathBuf> = Vec::new();
     let mut created: Vec<PathBuf> = Vec::new();
@@ -563,6 +565,7 @@ pub fn execute_replace(r: &ReplaceRequest) -> Result<Entry, ExecError> {
     let id = unique_id();
     let anchor = nearest_existing(r.ancre);
     let staging_root = anchor.join(format!(".kesal-en-cours-{id}"));
+    let _protege = Protege::new(&staging_root);
     let trash_id = format!("{}-{id}", now());
     let mut fichiers: Vec<Fichier> = Vec::new();
     let mut staged: Vec<PathBuf> = Vec::new();
@@ -1210,6 +1213,18 @@ mod tests {
     }
 
     #[test]
+    fn une_copie_en_cours_n_est_pas_nettoyee() {
+        let t = tempfile::tempdir().unwrap();
+        let d = t.path().join("series/.kesal-en-cours-longue");
+        fs::create_dir_all(&d).unwrap();
+        let garde = Protege::new(&d);
+        assert_eq!(sweep_staging(&[t.path().join("series")], 0), 0);
+        assert!(d.exists());
+        drop(garde);
+        assert_eq!(sweep_staging(&[t.path().join("series")], 0), 1);
+    }
+
+    #[test]
     fn erreurs_durables_ne_sont_pas_reessayees() {
         assert!(matches!(io_err("x", io::Error::from_raw_os_error(36)), ExecError::Fatal(_)));
         assert!(matches!(io_err("x", io::Error::from_raw_os_error(28)), ExecError::Fatal(_)));
@@ -1255,13 +1270,37 @@ pub fn selftest(from_dir: &Path, to_dir: &Path) -> Vec<(String, Result<String, S
     out
 }
 
+/// Dossiers provisoires des copies en cours dans ce programme : le ménage ne doit pas y toucher, même si elles durent des heures.
+static EN_COURS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// Protège un dossier provisoire tant que la valeur existe.
+struct Protege(PathBuf);
+
+impl Protege {
+    fn new(p: &Path) -> Self {
+        EN_COURS.lock().unwrap_or_else(|e| e.into_inner()).push(p.to_path_buf());
+        Protege(p.to_path_buf())
+    }
+}
+
+impl Drop for Protege {
+    fn drop(&mut self) {
+        EN_COURS.lock().unwrap_or_else(|e| e.into_inner()).retain(|p| p != &self.0);
+    }
+}
+
+fn en_cours(p: &Path) -> bool {
+    // le nom seul suffit (il est unique) et ne dépend pas de la façon d'écrire le chemin de la bibliothèque
+    EN_COURS.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|x| x.file_name() == p.file_name())
+}
+
 /// Supprime les dossiers provisoires `.kesal-en-cours-*` abandonnés (arrêt brutal pendant une copie).
 /// Ne touche qu'à des dossiers portant ce nom, plus vieux que `min_age_secs`, jusqu'à 2 niveaux sous chaque racine.
 pub fn sweep_staging(roots: &[PathBuf], min_age_secs: u64) -> usize {
     let mut removed = 0;
     for root in roots {
         for e in WalkDir::new(root).min_depth(1).max_depth(2).into_iter().filter_map(|e| e.ok()) {
-            if !e.file_type().is_dir() || !e.file_name().to_string_lossy().starts_with(".kesal-en-cours-") {
+            if !e.file_type().is_dir() || !e.file_name().to_string_lossy().starts_with(".kesal-en-cours-") || en_cours(e.path()) {
                 continue;
             }
             let age = e.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| SystemTime::now().duration_since(t).ok()).map(|d| d.as_secs()).unwrap_or(0);

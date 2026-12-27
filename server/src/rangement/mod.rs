@@ -31,6 +31,14 @@ pub async fn init(app: &Arc<crate::state::AppState>) {
     match api::build(dir.join("config.toml"), dir).await {
         Ok(st) => {
             reprendre(app, &st).await;
+            let (a, b) = (app.clone(), app.clone());
+            let _ = st.follow.set(api::Follow {
+                automatic: Box::new(move || a.watcher().automatic()),
+                ranged: Box::new(move |title| {
+                    use crate::pushes::{Event, Note};
+                    b.pushes.owner(Event::Follow, Note { title: crate::i18n::t("Disponible dans la bibliothèque"), body: title.to_string(), url: "/" });
+                }),
+            });
             api::start_background(&st);
             let _ = app.rangement.set(st.clone());
             // Sans dossier imposé dans les réglages, on demande au client où il enregistre (sans retarder le démarrage s'il ne répond pas).

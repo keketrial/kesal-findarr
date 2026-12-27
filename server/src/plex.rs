@@ -24,6 +24,24 @@ fn arr<'a>(v: &'a Value, k: &str) -> &'a [Value] {
     v[k].as_array().map(|a| a.as_slice()).unwrap_or(&[])
 }
 
+fn file_of(media: &Value, key: &str) -> String {
+    arr(media, "Part").first().and_then(|p| p["file"].as_str()).map(String::from).unwrap_or_else(|| format!("{key}-{media}"))
+}
+
+/// Un « Media » de Plex : poids, qualité, codec et pistes audio (ces dernières absentes des listes d'épisodes).
+fn owned_of(media: &Value) -> Owned {
+    let parts = arr(media, "Part");
+    let bytes: f64 = parts.iter().filter_map(|p| p["size"].as_f64()).sum();
+    let streams: Vec<&Value> = parts.iter().flat_map(|p| arr(p, "Stream")).collect();
+    let audio = streams.iter().filter(|s| as_i64(&s["streamType"]) == Some(2)).filter_map(|s| s["languageCode"].as_str().map(String::from)).collect();
+    let hdr = streams.iter().any(|s| matches!(s["colorTrc"].as_str(), Some("smpte2084" | "arib-std-b67")) || truthy(s.get("DOVIPresent")));
+    let (mut w, mut h) = (as_i64(&media["width"]).unwrap_or(0), as_i64(&media["height"]).unwrap_or(0));
+    if w == 0 && h == 0 {
+        (w, h) = match media["videoResolution"].as_str() { Some("4k") => (3840, 2160), Some("1080") => (1920, 1080), Some("720") => (1280, 720), Some(_) => (640, 480), None => (0, 0) };
+    }
+    Owned::new(w, h, media["videoCodec"].as_str().unwrap_or(""), bytes, audio, hdr)
+}
+
 impl Plex {
     pub fn new() -> Self {
         Plex { cache: Mutex::new(HashMap::new()) }
@@ -99,6 +117,43 @@ impl Plex {
             Ok::<_, AppError>(check_series(&found, &eps, q))
         };
         run.await.map_err(|e: AppError| AppError::new(tf("Erreur {srv} : {msg}", &[("msg", &e.msg)])))
+    }
+
+    /// Qualité, codec et poids des exemplaires d'un film.
+    pub async fn versions(&self, base: &str, token: &str, q: &Query) -> Res<Vec<Owned>> {
+        let lib = self.library(base, token, false).await?;
+        let mut out = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for found in all_matching(&lib, q.tmdb_id.as_deref(), &q.titles, q.year.as_deref(), false) {
+            let Some(key) = found.rating_key.as_deref() else { continue };
+            let full = get(base, token, &format!("/library/metadata/{key}"), &[]).await?;
+            for media in arr(container(&full), "Metadata").iter().flat_map(|m| arr(m, "Media")) {
+                // le même fichier vu par deux bibliothèques n'est montré qu'une fois
+                if seen.insert(file_of(media, key)) {
+                    out.push(owned_of(media));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Les épisodes d'une saison (ou un seul), regroupés par qualité et codec.
+    pub async fn season_versions(&self, base: &str, token: &str, q: &Query, season: i64, episode: Option<i64>) -> Res<Vec<Owned>> {
+        let lib = self.library(base, token, true).await?;
+        let mut eps: std::collections::BTreeMap<i64, Owned> = Default::default();
+        for found in all_matching(&lib, q.tmdb_id.as_deref(), &q.titles, q.year.as_deref(), true) {
+            let Some(key) = found.rating_key.as_deref() else { continue };
+            let seasons = get(base, token, &format!("/library/metadata/{key}/children"), &[]).await?;
+            let Some(sn) = arr(container(&seasons), "Metadata").iter().find(|x| as_i64(&x["index"]) == Some(season)) else { continue };
+            let kids = get(base, token, &format!("/library/metadata/{}/children", js_str(&sn["ratingKey"])), &[]).await?;
+            for e in arr(container(&kids), "Metadata") {
+                let Some(n) = as_i64(&e["index"]).filter(|n| episode.is_none_or(|w| w == *n)) else { continue };
+                if let Some(media) = arr(e, "Media").first() {
+                    eps.entry(n).or_insert_with(|| owned_of(media));
+                }
+            }
+        }
+        Ok(group_episodes(eps.into_values().collect()))
     }
 
     /// Épisodes présents sur Plex pour chaque saison d'une série : { present, ratingKey, seasons: { 1: 8, 2: 3 } }

@@ -57,6 +57,15 @@ pub struct AppState {
     /// Regroupement des dossiers de saison à la racine (essai à blanc puis validation).
     pub regroup: StdMutex<RegroupState>,
     pub regroup_journal: crate::rangement::regroup::Journal,
+    /// Lien avec le suivi de findarr, posé au démarrage (absent dans les essais du moteur seul).
+    pub follow: std::sync::OnceLock<Follow>,
+}
+
+pub struct Follow {
+    /// Titres suivis en mode Auto : (série ?, numéro TMDB).
+    pub automatic: Box<dyn Fn() -> Vec<(bool, u64)> + Send + Sync>,
+    /// Un de ces titres vient d'être copié dans la bibliothèque.
+    pub ranged: Box<dyn Fn(&str) + Send + Sync>,
 }
 
 #[derive(Default)]
@@ -117,6 +126,7 @@ pub async fn build(cfg_path: PathBuf, data_dir: PathBuf) -> anyhow::Result<S> {
         gate: tokio::sync::Semaphore::new(1),
         regroup: StdMutex::new(RegroupState::default()),
         regroup_journal: crate::rangement::regroup::Journal::new(&data_dir),
+        follow: Default::default(),
     });
     st.log("info", format!("Rangement démarré (kesal-findarr {})", env!("CARGO_PKG_VERSION")));
     Ok(st)
@@ -280,9 +290,12 @@ async fn run_scan(st: S) {
                 let c = st.cfg.read().await;
                 (c.essai, c.auto_range)
             };
-            if auto && !essai {
-                run_ready(st.clone(), None, false).await;
-                run_replacements(st.clone()).await;
+            if !essai {
+                run_followed(st.clone()).await;
+                if auto {
+                    run_ready(st.clone(), None, false).await;
+                    run_replacements(st.clone()).await;
+                }
             }
         }
         Err(e) => {
@@ -932,7 +945,9 @@ async fn replace_locked(st: &S, nom: &str, auto: bool) {
     let cat = rep.categorie;
     let action = Action::from_str(&input.action);
     let (src, ancre, vers, nom2, titre2, method, settle) = (it.source.clone(), rep.ancre.clone(), rep.vers.clone(), it.nom.clone(), titre.clone(), cfg.copy_method, if it.termine { 0 } else { input.settle_minutes });
+    let cfg2 = cfg.clone();
     let res = tokio::task::spawn_blocking(move || {
+        library_present(&cfg2, &vers)?;
         exec::execute_replace(&exec::ReplaceRequest { nom: &nom2, titre: &titre2, categorie: Some(cat), source: &src, ancre: &ancre, vers: &vers, placements: &placements, retraits: &retraits, action, method, settle_minutes: settle })
     })
     .await
@@ -965,6 +980,39 @@ async fn replace_locked(st: &S, nom: &str, auto: bool) {
         Err(motif) => {
             st.log("erreur", format!("Remplacement de « {nom} » impossible : {motif}"));
             st.history.add(Entry { id: format!("e-{}", exec::unique_id()), t: now(), nom: it.nom.clone(), titre, categorie: Some(cat), action, vers: rep.vers.clone(), fichiers: vec![], dossiers_crees: vec![], taille_totale: 0, plan: false, remplaces: vec![], statut: "erreur".into(), motif });
+        }
+    }
+}
+
+/// Même quand le Rangement est en Manuel : range les titres que le suivi télécharge en mode Auto (seulement ce qui est « À ranger », donc sûr).
+async fn run_followed(st: S) {
+    let Some(follow) = st.follow.get() else { return };
+    let wanted = (follow.automatic)();
+    if wanted.is_empty() {
+        return;
+    }
+    let todo: Vec<Item> = st
+        .items
+        .read()
+        .await
+        .iter()
+        .filter(|i| matches!(i.decision, Decision::Ranger { .. }))
+        .filter(|i| i.reconnu.as_ref().is_some_and(|r| wanted.contains(&(matches!(r.media, Media::Tv), r.tmdb_id))))
+        .cloned()
+        .collect();
+    for it in todo {
+        // après un échec, une heure de pause
+        if st.history.last_error_age(&it.nom).map_or(false, |age| age < 3600) {
+            continue;
+        }
+        if !st.busy.lock().unwrap().insert(it.nom.clone()) {
+            continue;
+        }
+        let _permit = st.gate.acquire().await;
+        run_one(&st, &it, false).await;
+        st.busy.lock().unwrap().remove(&it.nom);
+        if st.items.read().await.iter().all(|x| x.nom != it.nom || matches!(x.decision, Decision::Fait { .. })) {
+            (follow.ranged)(it.reconnu.as_ref().map_or(it.nom.as_str(), |r| r.titre.as_str()));
         }
     }
 }
@@ -1021,7 +1069,9 @@ async fn run_one(st: &S, it: &Item, test: bool) {
         }
         let plan2 = plan.clone();
         let (src, dst, ren, nom, titre2, action, method, settle) = (it.source.clone(), vers.clone(), renommages.clone(), it.nom.clone(), titre.clone(), Action::from_str(&input.action), cfg.copy_method, if it.termine { 0 } else { input.settle_minutes });
+        let cfg2 = cfg.clone();
         let res = tokio::task::spawn_blocking(move || {
+            library_present(&cfg2, &dst)?;
             exec::execute(&exec::Request { nom: &nom, titre: &titre2, categorie: cat, source: &src, vers: &dst, renommages: &ren, action, method, settle_minutes: settle, plan: &plan2 })
         })
         .await;
@@ -1058,6 +1108,14 @@ async fn run_one(st: &S, it: &Item, test: bool) {
 }
 
 /// Dossier de destination configuré (et sa catégorie) qui contient `path`.
+/// La bibliothèque d'arrivée doit déjà exister : si elle manque (disque démonté), recréer le dossier ferait copier sur un autre disque.
+fn library_present(cfg: &Config, vers: &Path) -> Result<(), exec::ExecError> {
+    match destination_of(cfg, vers) {
+        Some((_, root)) if !root.is_dir() => Err(exec::ExecError::Io(format!("bibliothèque introuvable : {} (disque démonté ?)", root.display()))),
+        _ => Ok(()),
+    }
+}
+
 fn destination_of(cfg: &Config, path: &Path) -> Option<(Category, PathBuf)> {
     cfg.destinations.iter().filter(|(_, root)| path.starts_with(root)).max_by_key(|(_, root)| root.components().count()).map(|(c, r)| (*c, r.clone()))
 }
@@ -1394,6 +1452,57 @@ async fn sweep_loop(st: S) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn en_manuel_seuls_les_titres_suivis_en_auto_sont_ranges() {
+        let t = tempfile::tempdir().unwrap();
+        let (arrivee, films) = (t.path().join("in"), t.path().join("films"));
+        std::fs::create_dir_all(&arrivee).unwrap();
+        std::fs::create_dir_all(&films).unwrap();
+        let st = build(t.path().join("config.toml"), t.path().join("data")).await.unwrap();
+        {
+            let mut c = st.cfg.write().await;
+            c.essai = false;
+            c.auto_range = false;
+            c.destinations.insert(Category::Film, films.clone());
+            c.inputs = vec![Input { path: arrivee.clone(), mode: "auto".into(), action: "copy".into(), settle_minutes: 0, masquer_ranges: true, suit_client: false }];
+        }
+        let film = |nom: &str, id: u64| {
+            std::fs::write(arrivee.join(nom), b"video").unwrap();
+            Item {
+                source: arrivee.join(nom),
+                entree: arrivee.clone(),
+                nom: nom.into(),
+                release: parser::parse(nom),
+                reconnu: Some(plan::Reconnu { tmdb_id: id, media: Media::Movie, titre: nom.into(), titre_original: nom.into(), annee: None, categorie: Category::Film, affiche: None }),
+                candidats: vec![],
+                decision: Decision::Ranger { vers: films.join(nom), nouveau_dossier: false, renumerotation: None, renommages: vec![], fichiers: vec![] },
+                remplacement: None,
+                termine: true,
+            }
+        };
+        *st.items.write().await = vec![film("Suivi.2020.mkv", 1), film("Autre.2020.mkv", 2)];
+        let told = Arc::new(StdMutex::new(Vec::<String>::new()));
+        let told2 = told.clone();
+        let _ = st.follow.set(Follow { automatic: Box::new(|| vec![(false, 1), (true, 2)]), ranged: Box::new(move |t| told2.lock().unwrap().push(t.into())) });
+        run_followed(st.clone()).await;
+        assert!(films.join("Suivi.2020.mkv").exists(), "le titre suivi est rangé");
+        assert!(!films.join("Autre.2020.mkv").exists(), "le reste attend (une série n'est pas un film du même numéro)");
+        assert_eq!(*told.lock().unwrap(), vec!["Suivi.2020.mkv".to_string()]);
+    }
+
+    #[test]
+    fn une_bibliotheque_demontee_n_est_pas_recreee() {
+        let t = tempfile::tempdir().unwrap();
+        let mut cfg = default_config();
+        let series = t.path().join("series");
+        cfg.destinations.insert(Category::Serie, series.clone());
+        let vers = series.join("Show/S01/e01.mkv");
+        assert!(library_present(&cfg, &vers).is_err());
+        assert!(!series.exists());
+        std::fs::create_dir(&series).unwrap();
+        assert!(library_present(&cfg, &vers).is_ok());
+    }
 
     #[test]
     fn bibliotheque_actualisee_est_celle_du_dossier_d_arrivee() {

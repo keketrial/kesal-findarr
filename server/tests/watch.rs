@@ -1,5 +1,6 @@
 mod common;
 use common::*;
+use kesal_findarr::tmdb::{Season, TvDetails};
 use kesal_findarr::watch::Watcher;
 use serde_json::json;
 use std::sync::Arc;
@@ -371,4 +372,90 @@ async fn rythme_de_lecture_du_flux_reglable() {
         s.w.set_prefs(&json!({ "everyMin": given }));
         assert_eq!(s.w.list()["prefs"]["everyMin"], kept);
     }
+}
+
+/// Deux saisons de 8 épisodes, toutes sorties.
+fn deux_saisons(mock: &Mock) {
+    let season = |n: i64| Season { number: n, name: json!(format!("Saison {n}")), episodes: 8, year: String::new(), air_date: String::new(), upcoming: false, aired: 8 };
+    mock.w().tv.insert("7".into(), TvDetails { id: json!("7"), last: None, seasons: vec![season(1), season(2)] });
+}
+
+#[tokio::test]
+async fn suivre_la_saison_2_ne_prend_pas_lintegrale() {
+    let s = setup(8, false);
+    deux_saisons(&s.mock);
+    s.w.add(&json!({ "id": 7, "type": "tv", "title": "Serie", "season": 2 })).await.unwrap();
+    let mut integrale = rel("S.S01-S02.MULTi.VFF.1080p.H265");
+    integrale.seeders = 500.0;
+    s.mock.w().series = vec![integrale.clone()];
+    assert!(s.pass(true).await.1.is_empty(), "l'intégrale ramènerait la saison 1");
+    s.mock.w().series = vec![integrale, rel("S.S02.MULTi.VFF.1080p.H265")];
+    assert_eq!(s.pass(true).await.1, vec!["S.S02.MULTi.VFF.1080p.H265"]);
+}
+
+#[tokio::test]
+async fn lintegrale_nest_prise_quune_fois_quand_tout_est_suivi() {
+    let s = setup(8, false);
+    deux_saisons(&s.mock);
+    s.w.add(&json!({ "id": 7, "type": "tv", "title": "Serie", "season": 1 })).await.unwrap();
+    s.mock.w().series = vec![rel("S.S01-S02.MULTi.VFF.1080p.H265")];
+    assert_eq!(s.pass(true).await.1, vec!["S.S01-S02.MULTi.VFF.1080p.H265"]);
+    assert!(s.pass(true).await.1.is_empty());
+}
+
+#[tokio::test]
+async fn mode_manuel_propose_previent_une_fois_puis_telecharge_au_clic() {
+    let s = setup(2, false);
+    s.w.add(&json!({ "id": 7, "type": "tv", "title": "Serie", "season": 1 })).await.unwrap();
+    assert!(s.w.set_item("tv7", &json!({ "mode": "manual" })));
+    s.mock.w().series = vec![rel("S.S01E01.MULTi.VFF.1080p.H265"), rel("S.S01E02.MULTi.VFF.1080p.H265")];
+    assert!(s.pass(true).await.1.is_empty(), "rien n'est pris sans accord");
+    assert_eq!(s.w.list()["items"][0]["ready"], json!(["S1E1", "S1E2"]));
+    s.pass(true).await;
+    assert_eq!(s.mock.w().offered, vec!["Serie S01 E1, E2"], "prévenu une seule fois");
+    s.pass(false).await;
+    assert_eq!(s.w.list()["items"][0]["ready"], json!(["S1E1", "S1E2"]), "reste proposé sans nouvelle recherche");
+    s.mock.w().taken.clear();
+    assert_eq!(s.w.fetch("tv7").await, Some(2));
+    assert_eq!(s.mock.w().taken.len(), 2);
+    let item = s.w.list()["items"][0].clone();
+    assert!(item.get("ready").is_none() && item.get("go").is_none() && item["mode"] == "manual", "{item}");
+}
+
+#[tokio::test]
+async fn une_langue_propre_au_titre_passe_avant_le_reglage_general() {
+    let s = setup(1, false);
+    s.w.add(&json!({ "id": 7, "type": "tv", "title": "Serie", "season": 1 })).await.unwrap();
+    s.mock.w().series = vec![rel("S.S01E01.FRENCH.1080p.H265")];
+    assert!(s.pass(true).await.1.is_empty(), "le réglage général exige MULTI VFF");
+    s.w.set_item("tv7", &json!({ "lang": "vf" }));
+    assert_eq!(s.pass(true).await.1, vec!["S.S01E01.FRENCH.1080p.H265"]);
+    assert_eq!(s.w.automatic(), vec![(true, 7)]);
+}
+
+#[tokio::test]
+async fn film_en_mode_manuel() {
+    let s = setup(0, true);
+    s.w.add(&json!({ "id": 1, "type": "movie", "title": "Film", "date": "2020-01-01" })).await.unwrap();
+    s.w.set_item("movie1", &json!({ "mode": "manual" }));
+    s.mock.w().movie = vec![rel("F.MULTi.VFF.1080p.H265")];
+    assert!(s.pass(true).await.1.is_empty());
+    assert_eq!(s.w.list()["items"][0]["ready"], json!(["film"]));
+    assert!(s.w.automatic().is_empty());
+    assert_eq!(s.w.fetch("movie1").await, Some(1));
+    assert_eq!(s.w.list()["items"][0]["done"], true);
+}
+
+#[tokio::test]
+async fn un_clic_prend_six_episodes_et_propose_toujours_le_reste() {
+    let s = setup(8, false);
+    s.w.add(&json!({ "id": 7, "type": "tv", "title": "Serie", "season": 1 })).await.unwrap();
+    s.w.set_item("tv7", &json!({ "mode": "manual" }));
+    s.mock.w().series = (1..=8).map(|e| rel(&format!("S.S01E0{e}.MULTi.VFF.1080p.H265"))).collect();
+    s.pass(true).await;
+    assert_eq!(s.w.list()["items"][0]["note"], "🟢 Disponible : S01 E1-E8");
+    assert_eq!(s.w.fetch("tv7").await, Some(6));
+    assert_eq!(s.w.list()["items"][0]["ready"], json!(["S1E7", "S1E8"]));
+    assert_eq!(s.w.fetch("tv7").await, Some(2));
+    assert!(s.w.list()["items"][0].get("ready").is_none());
 }

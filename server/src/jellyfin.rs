@@ -19,6 +19,15 @@ async fn get(base: &str, key: &str, path: &str, params: &[(&str, &str)]) -> Res<
     send(client().get(format!("{base}{path}")).query(params).header("Authorization", format!("MediaBrowser Token=\"{key}\"")).header("Accept", "application/json"), 15_000).await?.json()
 }
 
+fn owned_of(src: &Value) -> Owned {
+    let streams: Vec<&Value> = src["MediaStreams"].as_array().into_iter().flatten().collect();
+    let video = streams.iter().find(|s| s["Type"].as_str() == Some("Video"));
+    let audio = streams.iter().filter(|s| s["Type"].as_str() == Some("Audio")).filter_map(|s| s["Language"].as_str().map(String::from)).collect();
+    let hdr = video.is_some_and(|v| v["VideoRange"].as_str() == Some("HDR"));
+    let (w, h) = video.map(|v| (as_i64(&v["Width"]).unwrap_or(0), as_i64(&v["Height"]).unwrap_or(0))).unwrap_or((0, 0));
+    Owned::new(w, h, video.and_then(|v| v["Codec"].as_str()).unwrap_or(""), src["Size"].as_f64().unwrap_or(0.0), audio, hdr)
+}
+
 impl Jellyfin {
     pub fn new() -> Self {
         Jellyfin { cache: Mutex::new(HashMap::new()) }
@@ -100,6 +109,41 @@ impl Jellyfin {
             Ok::<_, AppError>(m)
         };
         run.await.map_err(|e: AppError| AppError::new(tf("Erreur {srv} : {msg}", &[("msg", &e.msg)])))
+    }
+
+    /// Qualité, codec et poids des exemplaires d'un film.
+    pub async fn versions(&self, base: &str, key: &str, q: &Query) -> Res<Vec<Owned>> {
+        let lib = self.library(base, key, false).await?;
+        let mut out = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for found in all_matching(&lib, q.tmdb_id.as_deref(), &q.titles, q.year.as_deref(), false) {
+            let Some(id) = found.rating_key.as_deref() else { continue };
+            let full = get(base, key, "/Items", &[("Ids", id), ("Fields", "MediaSources")]).await?;
+            let sources = full["Items"].as_array().into_iter().flatten().flat_map(|i| i["MediaSources"].as_array().into_iter().flatten());
+            for src in sources {
+                if seen.insert(src["Path"].as_str().map(String::from).unwrap_or_else(|| format!("{id}-{src}"))) {
+                    out.push(owned_of(src));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Les épisodes d'une saison (ou un seul), regroupés par qualité et codec.
+    pub async fn season_versions(&self, base: &str, key: &str, q: &Query, season: i64, episode: Option<i64>) -> Res<Vec<Owned>> {
+        let lib = self.library(base, key, true).await?;
+        let mut eps: std::collections::BTreeMap<i64, Owned> = Default::default();
+        for found in all_matching(&lib, q.tmdb_id.as_deref(), &q.titles, q.year.as_deref(), true) {
+            let Some(id) = found.rating_key.as_deref() else { continue };
+            let r = get(base, key, &format!("/Shows/{id}/Episodes"), &[("IsMissing", "false"), ("Fields", "MediaSources")]).await?;
+            for e in r["Items"].as_array().into_iter().flatten() {
+                let Some(n) = as_i64(&e["IndexNumber"]).filter(|n| as_i64(&e["ParentIndexNumber"]) == Some(season) && episode.is_none_or(|w| w == *n)) else { continue };
+                if let Some(src) = e["MediaSources"].as_array().and_then(|a| a.first()) {
+                    eps.entry(n).or_insert_with(|| owned_of(src));
+                }
+            }
+        }
+        Ok(group_episodes(eps.into_values().collect()))
     }
 
     /// Épisodes présents pour chaque saison d'une série : { present, seasons: { 1: 8, 2: 3 } }

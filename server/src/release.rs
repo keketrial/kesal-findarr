@@ -17,7 +17,7 @@ re!(RE_H265, r"h\.?265|hevc|x265");
 re!(RE_H264, r"h\.?264|\bavc\b|x264");
 re!(RE_MULTI, r"\bmulti\b");
 re!(RE_VOSTFR, r"vostfr");
-re!(RE_VF, r"truefrench|\bvff\b|\bvfi\b|\bvfq\b|\bfrench\b");
+re!(RE_VF, r"truefrench|\bvff\b|\bvfi\b|\bvfq\b|\bvf2\b|\bvof\b|\bfrench\b");
 
 pub static RE_S_E: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)s[0-9]+e[0-9]+").unwrap());
 pub static RE_S_E_RANGE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)s[0-9]+e[0-9]+[-_.]?(?:e|-)[0-9]+").unwrap());
@@ -160,4 +160,16 @@ pub fn pick(list: &[Release]) -> Option<Release> {
     }
     let not_sub: Vec<Release> = list.iter().filter(|r| !RE_VOSTFR_I.is_match(&r.name)).cloned().collect();
     best_of(if not_sub.is_empty() { list } else { &not_sub })
+}
+
+#[cfg(test)]
+mod tests_langue {
+    use super::*;
+
+    #[test]
+    fn vof_et_vf2_sont_du_francais() {
+        for n in ["Film.VOF.1080p.H265", "Film.VF2.1080p.H265"] {
+            assert_eq!(detect_lang(n), "VF", "{n}");
+        }
+    }
 }

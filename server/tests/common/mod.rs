@@ -173,6 +173,7 @@ pub struct World {
     /// Avancement des torrents chez le client (None : injoignable).
     pub progress: Option<HashMap<String, f64>>,
     pub stuck: Vec<String>,
+    pub offered: Vec<String>,
 }
 
 pub struct Mock(pub Mutex<World>);
@@ -244,6 +245,9 @@ impl Deps for Mock {
     }
     async fn progress(&self) -> Option<HashMap<String, f64>> {
         self.w().progress.clone()
+    }
+    fn available(&self, title: &str, what: &str) {
+        self.w().offered.push(format!("{title} {what}"));
     }
     fn stuck(&self, text: &str) {
         self.w().stuck.push(text.to_string());

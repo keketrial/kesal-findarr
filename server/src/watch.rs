@@ -87,6 +87,50 @@ fn since_season(it: &It) -> i64 {
     if v == 0 { 1 } else { v }
 }
 
+/// Mode Manuel (et pas de téléchargement demandé à l'instant) : on propose, on ne prend pas.
+fn manual(it: &It) -> bool {
+    st(it, "mode") == "manual" && !b(it, "go")
+}
+
+/// « S3E8 », « S3E9 » → « S03 E8, E9 » (ou « le film »).
+pub fn ready_label(tags: &[String]) -> String {
+    let mut seasons: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
+    for tag in tags {
+        if let Some((s, e)) = tag.strip_prefix('S').and_then(|r| r.split_once('E')) {
+            seasons.entry(s.parse().unwrap_or(0)).or_default().push(e.parse().unwrap_or(0));
+        }
+    }
+    if seasons.is_empty() {
+        return String::new(); // un film : son titre suffit
+    }
+    // trois épisodes qui se suivent ou plus s'écrivent en une plage : « E1-E21 »
+    let ranges = |l: &[i64]| {
+        let mut l = l.to_vec();
+        l.sort_unstable();
+        l.dedup();
+        let mut out: Vec<String> = Vec::new();
+        let mut i = 0;
+        while i < l.len() {
+            let mut j = i;
+            while j + 1 < l.len() && l[j + 1] == l[j] + 1 {
+                j += 1;
+            }
+            if j - i >= 2 {
+                out.push(format!("E{}-E{}", l[i], l[j]));
+            } else {
+                out.extend(l[i..=j].iter().map(|e| format!("E{e}")));
+            }
+            i = j + 1;
+        }
+        out.join(", ")
+    };
+    seasons.iter().map(|(s, l)| format!("S{} {}", pad2(&s.to_string()), ranges(l))).collect::<Vec<_>>().join(" · ")
+}
+
+fn ready_note(tags: &[String]) -> String {
+    tf("🟢 Disponible : {name}", &[("name", &ready_label(tags))])
+}
+
 /// Tout ce dont le suivi a besoin du monde extérieur (indexeur, qBittorrent, serveur de médias, TMDB). Des doublures s'y substituent dans les tests.
 #[async_trait]
 pub trait Deps: Send + Sync {
@@ -100,6 +144,8 @@ pub trait Deps: Send + Sync {
     async fn media_check(&self, q: &Query) -> Res<Map<String, Value>>;
     async fn tv_details(&self, id: &str) -> Res<TvDetails>;
     fn history_add(&self, entry: Value);
+    /// Titre en mode Manuel : une version qui convient est en ligne, au propriétaire de la prendre.
+    fn available(&self, _title: &str, _what: &str) {}
     /// Le suivi automatique vient d'envoyer une version au client de téléchargement.
     fn grabbed(&self, _label: &str, _name: &str) {}
     /// Avancement (0 à 1) des torrents du client, par empreinte. None : client injoignable ou qui ne le dit pas.
@@ -140,6 +186,14 @@ enum Fb {
     Wait(i64),
     /// Rien à faire de plus (option coupée ou pas de VOSTFR) : l'attente habituelle.
     No,
+}
+
+/// Même si une vérification plante, le drapeau retombe : sinon le suivi resterait bloqué jusqu'au redémarrage.
+struct Running<'a>(&'a AtomicBool);
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 pub struct Watcher {
@@ -191,14 +245,21 @@ impl Watcher {
         }
     }
 
-    fn wanted(&self, list: &[Release]) -> Vec<Release> {
+    /// Langue et codec voulus pour ce titre : sa langue à lui, sinon le réglage général.
+    fn prefs_of(&self, it: &It) -> (String, String) {
         let (l, c) = self.state.lock().unwrap().prefs.clone();
+        let own = st(it, "lang");
+        (if lang_pref(&own).is_some() { own } else { l }, c)
+    }
+
+    fn wanted(&self, it: &It, list: &[Release]) -> Vec<Release> {
+        let (l, c) = self.prefs_of(it);
         let (lp, cp) = (lang_pref(&l).unwrap(), codec_pref(&c).unwrap());
         list.iter().filter(|r| (lp.test)(&r.name) && (cp.test)(&r.name)).cloned().collect()
     }
 
-    fn wanted_label(&self) -> String {
-        let (l, c) = self.state.lock().unwrap().prefs.clone();
+    fn wanted_label(&self, it: &It) -> String {
+        let (l, c) = self.prefs_of(it);
         [lang_pref(&l).unwrap().label, codec_pref(&c).unwrap().label].iter().filter(|x| !x.is_empty()).map(|x| t(x)).collect::<Vec<_>>().join(" ")
     }
 
@@ -206,7 +267,8 @@ impl Watcher {
     /// VOSTFR existe, on laisse N jours à la VF pour sortir (compté depuis la première fois où l'on voit autre chose), puis on prend la VOSTFR.
     /// `key` distingue ce qu'on suit (« film » ou « S01E02 »).
     fn vf_fallback(&self, it: &mut It, key: &str, all: &[Release]) -> Fb {
-        let (lang, codec, days) = { let s = self.state.lock().unwrap(); (s.prefs.0.clone(), s.prefs.1.clone(), s.vostfr_days) };
+        let (lang, codec) = self.prefs_of(it);
+        let days = self.state.lock().unwrap().vostfr_days;
         if days <= 0 || lang == "any" {
             return Fb::No;
         }
@@ -339,6 +401,24 @@ impl Watcher {
         Ok(())
     }
 
+    /// Enregistre ce qui est proposé au propriétaire (mode Manuel) et le prévient une seule fois de chaque nouveauté.
+    fn offer(&self, it: &mut It, ready: Vec<String>) {
+        if ready.is_empty() {
+            it.remove("ready");
+            return;
+        }
+        let mut told: Vec<String> = it.get("told").and_then(|g| g.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+        let new: Vec<String> = ready.iter().filter(|r| !told.contains(r)).cloned().collect();
+        if !new.is_empty() {
+            let what = ready_label(&new);
+            self.deps.available(&st(it, "title"), &what);
+            self.log(format!("🟢 {} {what}", st(it, "title")));
+            told.extend(new);
+        }
+        it.insert("told".into(), json!(told));
+        it.insert("ready".into(), json!(ready));
+    }
+
     fn early_note(&self, it: &It) -> String {
         tf("⏳ Sort le {date} · flux {site} surveillé", &[("date", &fr(&st(it, "date"))), ("site", &self.site())])
     }
@@ -354,6 +434,7 @@ impl Watcher {
         let pres = self.deps.media_presence(&[Value::Object(it.clone())]).await?;
         if pres.first().map(|p| truthy(p.get("present"))).unwrap_or(false) {
             it.insert("done".into(), json!(true));
+            it.remove("ready");
             it.insert("note".into(), json!(t("✅ Déjà sur {srv}")));
             return Ok(0);
         }
@@ -365,11 +446,12 @@ impl Watcher {
         let id = st(it, "id");
         let rels: Vec<Release> = self.deps.search_movie(&id, &st(it, "title")).await?.into_iter().filter(|r| (r.tmdbid.is_empty() || r.tmdbid == id) && !BAD_MOVIE.is_match(&r.name)).collect();
         Self::asked(it, Asked::default());
+        it.remove("ready"); // recalculé à chaque vraie recherche
         if rels.is_empty() {
             it.insert("note".into(), json!(if early { self.early_note(it) } else { tf("🔎 Pas encore sur {site}", &[("site", &self.site())]) }));
             return Ok(0);
         }
-        let mut good = self.wanted(&rels);
+        let mut good = self.wanted(it, &rels);
         if good.is_empty() {
             match self.vf_fallback(it, "film", &rels) {
                 Fb::Use(v) => good = v,
@@ -379,7 +461,7 @@ impl Watcher {
                     return Ok(0);
                 }
                 Fb::No => {
-                    it.insert("note".into(), json!(tf("🔎 Sur {site}, mais pas encore en {want}", &[("site", &self.site()), ("want", &self.wanted_label())])));
+                    it.insert("note".into(), json!(tf("🔎 Sur {site}, mais pas encore en {want}", &[("site", &self.site()), ("want", &self.wanted_label(it))])));
                     return Ok(0);
                 }
             }
@@ -400,6 +482,11 @@ impl Watcher {
                 it.insert("note".into(), json!(t("🔎 Seulement en 720p/SD : j'attends un 1080p (48 h max)")));
                 return Ok(0);
             }
+        }
+        if manual(it) {
+            self.offer(it, vec!["film".into()]);
+            it.insert("note".into(), json!(tf("🟢 Disponible : {name}", &[("name", &best.name)])));
+            return Ok(0);
         }
         if budget < 1 {
             it.insert("hit".into(), json!(true));
@@ -443,6 +530,28 @@ impl Watcher {
         Ok((packs, eps))
     }
 
+    /// Une intégrale (S01-S05) ne sert à suivre une saison que si elle ne ramène rien d'autre : toutes ses saisons sont suivies
+    /// (`since`), et aucune n'est déjà prise ni sur le serveur.
+    #[allow(clippy::too_many_arguments)]
+    async fn span_wanted(&self, details: &TvDetails, since: i64, current: i64, name: &str, grabbed: &[String], q: &Query) -> Res<bool> {
+        let Some(c) = RE_SPAN.captures(name) else { return Ok(false) };
+        let (a, z): (i64, i64) = (c[1].parse().unwrap_or(0), c[2].parse().unwrap_or(0));
+        if a < since.max(1) {
+            return Ok(false);
+        }
+        for k in details.seasons.iter().filter(|k| k.number >= a && k.number <= z && k.number != current) {
+            let prefix = format!("S{}E", k.number);
+            if grabbed.iter().any(|g| g.starts_with(&prefix)) {
+                return Ok(false);
+            }
+            let q = Query { season: Some(k.number.to_string()), expected_episodes: Some(k.episodes.to_string()), ..q.clone() };
+            if self.deps.media_check(&q).await?.get("haveEpisodes").and_then(|h| h.as_array()).is_some_and(|h| !h.is_empty()) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     async fn check_tv(&self, it: &mut It, budget: i64) -> Res<i64> {
         let id = st(it, "id");
         let details = self.deps.tv_details(&id).await?;
@@ -455,8 +564,10 @@ impl Watcher {
         let ask = Self::due(it, Some(aired));
         it.insert("onIndexer".into(), json!(false));
         let titles = uniq([Some(st(it, "title")), Some(st(it, "originalTitle"))]);
+        let want = self.wanted_label(it);
+        let offered: Vec<String> = it.get("ready").and_then(|g| g.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+        let mut ready: Vec<String> = Vec::new();
         let wait_note = |sn: i64, list: &[i64]| {
-            let want = self.wanted_label();
             tf("S{n} : attend {list}{want} sur {site}", &[("n", &pad2(&sn.to_string())), ("list", &list.iter().map(|e| format!("E{e}")).collect::<Vec<_>>().join(", ")), ("want", &if want.is_empty() { String::new() } else { tf(" en {x}", &[("x", &want)]) }), ("site", &self.site())])
         };
         for s in &details.seasons {
@@ -470,12 +581,12 @@ impl Watcher {
                 }
                 let (packs, eps) = found.as_ref().unwrap();
                 let flat: Vec<Release> = eps.get(&s.number).map(|m| m.values().flatten().cloned().collect()).unwrap_or_default();
-                for r in self.wanted(&flat) {
+                for r in self.wanted(it, &flat) {
                     if let Some(c) = EP_NUM.captures(&r.name) {
                         out = out.max(c[1].parse().unwrap_or(0));
                     }
                 }
-                if s.aired == 0 && !self.wanted(packs.get(&s.number).map(|v| v.as_slice()).unwrap_or(&[])).is_empty() {
+                if s.aired == 0 && !self.wanted(it, packs.get(&s.number).map(|v| v.as_slice()).unwrap_or(&[])).is_empty() {
                     out = s.episodes; // saison mise en ligne d'un coup
                 }
             }
@@ -497,6 +608,14 @@ impl Watcher {
             }
             it.insert("onIndexer".into(), json!(true));
             if !ask && found.is_none() {
+                // rien de nouveau à chercher : ce qui était proposé et manque toujours le reste
+                let prefix = format!("S{}E", s.number);
+                let kept: Vec<String> = offered.iter().filter(|o| o.strip_prefix(&prefix).and_then(|e| e.parse().ok()).is_some_and(|e| missing.contains(&e))).cloned().collect();
+                if manual(it) && !kept.is_empty() {
+                    ready.extend(kept);
+                    waiting = true;
+                    continue;
+                }
                 notes.push(wait_note(s.number, &missing));
                 waiting = true;
                 continue;
@@ -508,28 +627,50 @@ impl Watcher {
             // Saison terminée, rien dessus : un pack complet vaut mieux que N épisodes.
             let prefix = format!("S{}E", s.number);
             let nothing_yet = have.is_empty() && !grabbed.iter().any(|g| g.starts_with(&prefix));
-            let mut good_packs = self.wanted(packs.get(&s.number).map(|v| v.as_slice()).unwrap_or(&[]));
+            let mut good_packs = self.wanted(it, packs.get(&s.number).map(|v| v.as_slice()).unwrap_or(&[]));
+            // Le pack de cette seule saison d'abord. Une intégrale (S01-S05) n'est prise que faute de mieux, et seulement si
+            // toutes les saisons qu'elle contient sont suivies et encore entièrement manquantes.
+            let (spans, singles): (Vec<Release>, Vec<Release>) = std::mem::take(&mut good_packs).into_iter().partition(|r| RE_SPAN.is_match(&r.name));
+            good_packs = singles;
+            if good_packs.is_empty() && nothing_yet && out >= s.episodes {
+                for r in spans {
+                    if self.span_wanted(&details, since, s.number, &r.name, &grabbed, &q).await? {
+                        good_packs.push(r);
+                    }
+                }
+            }
             if let Some(at) = self.av1_wait(it, &format!("S{}pack", s.number), &good_packs) {
                 retry_at = if retry_at != 0 { retry_at.min(at) } else { at };
                 good_packs.clear(); // pas de pack H265 pour l'instant : on regarde les épisodes
             }
             if nothing_yet && out >= s.episodes && !good_packs.is_empty() && budget - done >= 1 {
                 let best = pick(&good_packs).unwrap();
+                if manual(it) {
+                    let all: Vec<String> = (1..=s.episodes).map(|e| format!("S{}E{}", s.number, e)).collect();
+                    ready.extend(all);
+                    waiting = true;
+                    continue;
+                }
                 if let Err(e) = self.grab(&key_of(it), &best, &format!("{} S{} (pack)", st(it, "title"), pad2(&s.number.to_string()))).await {
                     it.insert("grabbed".into(), json!(grabbed)); // ce qui est déjà parti ne doit pas repartir au prochain passage
                     return Err(e);
                 }
-                for e in 1..=s.episodes {
-                    grabbed.push(format!("S{}E{}", s.number, e));
+                // une intégrale couvre aussi les saisons suivantes : sans les noter, elle serait renvoyée pour chacune
+                let (a, z) = RE_SPAN.captures(&best.name).map(|c| (c[1].parse().unwrap_or(s.number), c[2].parse().unwrap_or(s.number))).unwrap_or((s.number, s.number));
+                for k in details.seasons.iter().filter(|k| k.number == s.number || (k.number >= a && k.number <= z && !k.upcoming)) {
+                    for e in 1..=k.episodes {
+                        grabbed.push(format!("S{}E{}", k.number, e));
+                    }
                 }
                 notes.push(tf("S{n} : pack téléchargé", &[("n", &pad2(&s.number.to_string()))]));
                 done += 1;
                 continue;
             }
             let (mut got, mut wait): (Vec<i64>, Vec<i64>) = (vec![], vec![]);
+            let mut offer: Vec<String> = Vec::new();
             for e in &missing {
                 let all = eps.get(&s.number).and_then(|m| m.get(e)).map(|v| v.as_slice()).unwrap_or(&[]);
-                let mut list = self.wanted(all);
+                let mut list = self.wanted(it, all);
                 if list.is_empty() {
                     match self.vf_fallback(it, &format!("S{}E{}", s.number, e), all) {
                         Fb::Use(v) => list = v,
@@ -549,7 +690,11 @@ impl Watcher {
                     wait.push(*e);
                     continue;
                 }
-                if budget - done < 1 {
+                if !manual(it) && budget - done < 1 {
+                    if st(it, "mode") == "manual" {
+                        offer.push(format!("S{}E{}", s.number, e)); // au-delà d'un clic : reste proposé
+                        continue;
+                    }
                     wait.push(*e);
                     queued = true;
                     continue;
@@ -571,6 +716,10 @@ impl Watcher {
                         continue;
                     }
                 }
+                if manual(it) {
+                    offer.push(format!("S{}E{}", s.number, e));
+                    continue;
+                }
                 if let Err(e) = self.grab(&key_of(it), &best, &format!("{} S{}E{}", st(it, "title"), pad2(&s.number.to_string()), pad2(&e.to_string()))).await {
                     it.insert("grabbed".into(), json!(grabbed));
                     return Err(e);
@@ -582,18 +731,26 @@ impl Watcher {
             if !got.is_empty() {
                 notes.push(tf("S{n} : {list} téléchargé(s)", &[("n", &pad2(&s.number.to_string())), ("list", &got.iter().map(|e| format!("E{e}")).collect::<Vec<_>>().join(", "))]));
             }
+            if !offer.is_empty() {
+                ready.append(&mut offer);
+                waiting = true;
+            }
             if !wait.is_empty() {
                 notes.push(wait_note(s.number, &wait));
                 waiting = true;
             }
         }
         it.insert("grabbed".into(), json!(grabbed));
+        self.offer(it, ready);
         if found.is_some() {
             Self::asked(it, Asked { again: queued, retry_at, aired: Some(aired) });
         }
-        it.insert("note".into(), json!(if notes.is_empty() { "⏳ En attente".to_string() } else { notes.join(" · ") }));
-        // Une série reste suivie tant qu'une saison suivie est en cours ou à venir.
         it.insert("done".into(), json!(!waiting && done == 0 && !notes.is_empty()));
+        if let Some(ready) = it.get("ready").and_then(|r| r.as_array()) {
+            let tags: Vec<String> = ready.iter().filter_map(|x| x.as_str().map(String::from)).collect();
+            notes.insert(0, ready_note(&tags));
+        }
+        it.insert("note".into(), json!(if notes.is_empty() { "⏳ En attente".to_string() } else { notes.join(" · ") }));
         Ok(done)
     }
 
@@ -608,13 +765,6 @@ impl Watcher {
         if self.running.swap(true, Ordering::SeqCst) {
             return json!({ "already": true });
         }
-        // Même si un passage plante, le drapeau retombe : sinon le suivi resterait bloqué jusqu'au redémarrage.
-        struct Running<'a>(&'a AtomicBool);
-        impl Drop for Running<'_> {
-            fn drop(&mut self) {
-                self.0.store(false, Ordering::SeqCst);
-            }
-        }
         let _running = Running(&self.running);
         let mut total = 0i64;
         if force {
@@ -626,31 +776,100 @@ impl Watcher {
         }
         let keys: Vec<String> = self.state.lock().unwrap().items.iter().map(key_of).collect();
         for key in keys {
-            let Some(mut it) = self.state.lock().unwrap().items.iter().find(|i| key_of(i) == key).cloned() else { continue };
-            if b(&it, "done") {
-                continue; // jamais de nouveau téléchargement pour un titre déjà récupéré
-            }
             if total >= MAX_PER_RUN {
                 break;
             }
-            let r = if st(&it, "type") == "tv" { self.check_tv(&mut it, MAX_PER_RUN - total).await } else { self.check_movie(&mut it, MAX_PER_RUN - total).await };
-            match r {
-                Ok(d) => total += d,
-                Err(e) => {
-                    it.insert("note".into(), json!(format!("⚠️ {}", e.msg)));
-                    it.insert("hit".into(), json!(true)); // à refaire au prochain passage
-                }
-            }
-            it.insert("checked".into(), json!(iso_now()));
-            let mut s = self.state.lock().unwrap();
-            if let Some(slot) = s.items.iter_mut().find(|i| key_of(i) == key) {
-                *slot = it;
-            }
+            total += self.check_one(&key, MAX_PER_RUN - total, false).await;
         }
         self.check_sent().await;
         *self.last_run.lock().unwrap() = Some(iso_now());
         self.save();
         json!({ "downloaded": total })
+    }
+
+    /// Vérifie un titre et enregistre le résultat. `go` : le propriétaire a demandé le téléchargement d'un titre en mode Manuel.
+    async fn check_one(&self, key: &str, budget: i64, go: bool) -> i64 {
+        let Some(mut it) = self.state.lock().unwrap().items.iter().find(|i| key_of(i) == key).cloned() else { return 0 };
+        if b(&it, "done") {
+            return 0; // jamais de nouveau téléchargement pour un titre déjà récupéré
+        }
+        if go {
+            it.insert("go".into(), json!(true));
+            it.insert("hit".into(), json!(true));
+        }
+        let r = if st(&it, "type") == "tv" { self.check_tv(&mut it, budget).await } else { self.check_movie(&mut it, budget).await };
+        it.remove("go");
+        let got = match r {
+            Ok(d) => d,
+            Err(e) => {
+                it.insert("note".into(), json!(format!("⚠️ {}", e.msg)));
+                it.insert("hit".into(), json!(true)); // à refaire au prochain passage
+                0
+            }
+        };
+        it.insert("checked".into(), json!(iso_now()));
+        let mut s = self.state.lock().unwrap();
+        if let Some(slot) = s.items.iter_mut().find(|i| key_of(i) == key) {
+            // le mode et la langue ont pu changer pendant la recherche : ils restent ceux choisis en dernier
+            for k in ["mode", "lang"] {
+                match slot.get(k) {
+                    Some(v) => it.insert(k.into(), v.clone()),
+                    None => it.remove(k),
+                };
+            }
+            *slot = it;
+        }
+        got
+    }
+
+    /// Bouton « Télécharger » d'un titre en mode Manuel : prend tout ce qui est disponible. None : une vérification est déjà en cours.
+    pub async fn fetch(&self, key: &str) -> Option<i64> {
+        if self.running.swap(true, Ordering::SeqCst) {
+            return None;
+        }
+        let _running = Running(&self.running);
+        let got = self.check_one(key, MAX_PER_RUN, true).await;
+        self.save();
+        Some(got)
+    }
+
+    /// Mode (« auto » ou « manual ») et langue (vide = réglage général) d'un titre suivi. Faux s'il n'est pas suivi.
+    pub fn set_item(&self, key: &str, p: &Value) -> bool {
+        {
+            let mut s = self.state.lock().unwrap();
+            let Some(it) = s.items.iter_mut().find(|i| key_of(i) == key) else { return false };
+            let mut changed = false;
+            if let Some(m) = p["mode"].as_str().filter(|m| matches!(*m, "auto" | "manual")) {
+                changed |= (m == "manual") != manual(it);
+                it.insert("mode".into(), json!(m));
+                if m == "auto" {
+                    it.remove("ready");
+                }
+            }
+            if let Some(l) = p["lang"].as_str() {
+                if l.is_empty() {
+                    changed |= it.remove("lang").is_some();
+                } else if lang_pref(l).is_some() {
+                    changed |= st(it, "lang") != l;
+                    it.insert("lang".into(), json!(l));
+                }
+            }
+            if changed {
+                // une série « à jour » reste terminée ; un titre qui attend est cherché à nouveau
+                it.insert("hit".into(), json!(true));
+                if st(it, "type") == "tv" {
+                    it.insert("done".into(), json!(false));
+                }
+            }
+        }
+        self.save();
+        true
+    }
+
+    /// Titres suivis en mode Auto : (série ?, numéro TMDB). Le Rangement les copie tout seul.
+    pub fn automatic(&self) -> Vec<(bool, u64)> {
+        let s = self.state.lock().unwrap();
+        s.items.iter().filter(|i| !manual(i)).filter_map(|i| st(i, "id").parse().ok().map(|id| (st(i, "type") == "tv", id))).collect()
     }
 
     /// Ce que le suivi a envoyé est-il vraiment arrivé ? Un torrent sans source reste bloqué, alors que le titre est noté « téléchargé ».

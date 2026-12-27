@@ -135,6 +135,7 @@ export default function Notifications({ guest }) {
           <div className="small">{t('Vous prévenir, sur vos appareils et par les canaux ci-dessous :')}</div>
           <label className="check"><input type="checkbox" checked={form.onRequest} onChange={e => set('onRequest')(e.target.checked)} /><span>{t('Quand un invité fait une demande')}</span></label>
           <label className="check"><input type="checkbox" checked={form.onDownload} onChange={e => set('onDownload')(e.target.checked)} /><span>{t('Quand un téléchargement est lancé par le suivi automatique ou un invité')}</span></label>
+          <label className="check"><input type="checkbox" checked={form.onFollow} onChange={e => set('onFollow')(e.target.checked)} /><span>{t('Quand un titre suivi est disponible ou arrive dans la bibliothèque')}</span></label>
           <details>
             <summary>{t('Autres canaux (facultatif) : Home Assistant, ntfy, Discord')}</summary>
             <div className="grid">

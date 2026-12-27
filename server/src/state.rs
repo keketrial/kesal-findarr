@@ -6,7 +6,7 @@ use crate::history::History;
 use crate::http::Res;
 use crate::i18n::{self, t, tf};
 use crate::jellyfin::Jellyfin;
-use crate::matching::Query;
+use crate::matching::{Owned, Query};
 use crate::mylist::MyList;
 use crate::plexlink::PlexLinks;
 use crate::plex::{Plex, SeasonsOnServer};
@@ -455,6 +455,22 @@ impl AppState {
         }
     }
 
+    pub async fn media_versions(&self, q: &Query) -> Res<Vec<Owned>> {
+        match self.active_server() {
+            None => Ok(vec![]),
+            Some("plex") => self.plex.versions(&self.c("plex.url"), &self.c("plex.token"), q).await,
+            Some(_) => self.jellyfin.versions(&self.c("jellyfin.url"), &self.c("jellyfin.key"), q).await,
+        }
+    }
+
+    pub async fn media_season_versions(&self, q: &Query, season: i64, episode: Option<i64>) -> Res<Vec<Owned>> {
+        match self.active_server() {
+            None => Ok(vec![]),
+            Some("plex") => self.plex.season_versions(&self.c("plex.url"), &self.c("plex.token"), q, season, episode).await,
+            Some(_) => self.jellyfin.season_versions(&self.c("jellyfin.url"), &self.c("jellyfin.key"), q, season, episode).await,
+        }
+    }
+
     pub async fn media_seasons(&self, titles: &[String], id: Option<&str>) -> Res<SeasonsOnServer> {
         match self.active_server() {
             None => Ok(SeasonsOnServer::default()),
@@ -525,6 +541,10 @@ impl Deps for LiveDeps {
     }
     fn grabbed(&self, label: &str, name: &str) {
         self.state.pushes.owner(Event::Download, Note { title: t("Téléchargement lancé"), body: format!("{label} : {name}"), url: "/#history" });
+    }
+    fn available(&self, title: &str, what: &str) {
+        let body = if what.is_empty() { title.to_string() } else { format!("{title} : {what}") };
+        self.state.pushes.owner(Event::Follow, Note { title: t("Disponible au téléchargement"), body, url: "/" });
     }
     async fn progress(&self) -> Option<std::collections::HashMap<String, f64>> {
         let c = self.state.dl_conf();

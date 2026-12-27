@@ -63,6 +63,83 @@ pub fn find_in<'a>(items: &'a [Entry], tmdb_id: Option<&str>, titles: &[String],
     })
 }
 
+/// Une version d'un film déjà sur le serveur de médias. Jamais de chemin ni de nom de fichier : les invités la voient aussi.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Owned {
+    /// « 1080p », « 4K », « 720p », « SD » ou « ? »
+    pub quality: String,
+    /// « AV1 », « H265 », « H264 »… ou « ? »
+    pub codec: String,
+    #[serde(rename = "sizeGB")]
+    pub size_gb: String,
+    /// Langues des pistes audio, telles que le serveur les note.
+    pub audio: Vec<String>,
+    pub hdr: bool,
+    /// Série : nombre d'épisodes de la saison sous cette forme (0 pour un film).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub episodes: i64,
+    #[serde(skip)]
+    pub bytes: f64,
+}
+
+fn is_zero(n: &i64) -> bool {
+    *n == 0
+}
+
+/// Les épisodes d'une saison, regroupés par qualité et codec (le groupe le plus fourni d'abord).
+pub fn group_episodes(list: Vec<Owned>) -> Vec<Owned> {
+    let mut out: Vec<Owned> = Vec::new();
+    for e in list {
+        match out.iter_mut().find(|g| g.quality == e.quality && g.codec == e.codec && g.hdr == e.hdr) {
+            Some(g) => {
+                g.episodes += 1;
+                g.bytes += e.bytes;
+                g.size_gb = format!("{:.2}", g.bytes / 1024f64.powi(3));
+                for a in e.audio {
+                    if !g.audio.contains(&a) {
+                        g.audio.push(a);
+                    }
+                }
+            }
+            None => out.push(Owned { episodes: 1, ..e }),
+        }
+    }
+    out.sort_by_key(|g| std::cmp::Reverse(g.episodes));
+    out
+}
+
+impl Owned {
+    pub fn new(width: i64, height: i64, codec: &str, bytes: f64, audio: Vec<String>, hdr: bool) -> Self {
+        // la largeur d'abord : un film en 2,39 fait 1920 × 800, c'est bien du 1080p
+        let quality = if width >= 3200 || height >= 1800 { "4K" } else if width >= 1800 || height >= 1000 { "1080p" } else if width >= 1200 || height >= 700 { "720p" } else if width > 0 || height > 0 { "SD" } else { "?" };
+        let codec = match codec.to_lowercase().as_str() {
+            "av1" => "AV1".to_string(),
+            "hevc" | "h265" => "H265".to_string(),
+            "h264" | "avc" => "H264".to_string(),
+            "" => "?".to_string(),
+            other => other.to_uppercase(),
+        };
+        let mut seen: Vec<String> = Vec::new();
+        for a in audio {
+            let a = a.to_uppercase();
+            if !a.is_empty() && !seen.contains(&a) {
+                seen.push(a);
+            }
+        }
+        Owned { quality: quality.into(), codec, size_gb: format!("{:.2}", bytes / 1024f64.powi(3)), audio: seen, hdr, episodes: 0, bytes }
+    }
+}
+
+/// Toutes les fiches d'un même titre (un film peut être dans deux bibliothèques) ; à défaut de numéro TMDB, celle que donne `find_in`.
+pub fn all_matching<'a>(items: &'a [Entry], tmdb_id: Option<&str>, titles: &[String], year: Option<&str>, tv: bool) -> Vec<&'a Entry> {
+    let same: Vec<&Entry> = items.iter().filter(|e| tmdb_id.is_some() && e.tmdb.as_deref() == tmdb_id).collect();
+    if same.is_empty() {
+        find_in(items, tmdb_id, titles, year, tv).into_iter().collect()
+    } else {
+        same
+    }
+}
+
 /// Présence simple (oui / non + clé) d'une longue liste de films et séries.
 pub fn presence_in(movies: &[Entry], shows: &[Entry], items: &[Value]) -> Vec<Value> {
     items

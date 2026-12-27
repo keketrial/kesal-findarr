@@ -147,6 +147,9 @@ section.notifs summary { cursor: pointer; font-size: 14px; }
 .backups label.check input { width: auto; }
 .watchrow { display: flex; gap: 12px; align-items: center; margin-bottom: 8px; }
 .watchrow img { width: 44px; border-radius: 4px; flex: none; }
+.watchopts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.watchopts select { padding: 6px; border-radius: 8px; border: 1px solid var(--line); background: var(--select); color: inherit; font-size: 13px; max-width: 100%; }
+.watchopts button { padding: 6px 12px; font-size: 13px; }
 
 .grab { text-align: center; flex-shrink: 0; }
 .graberr { color: var(--err-text); max-width: 240px; margin-top: 4px; }
@@ -234,7 +237,10 @@ textarea { width: 100%; background: var(--field); border: 1px solid var(--line);
 .amain img, .amain .noimg { width: 46px; aspect-ratio: 2/3; object-fit: cover; border-radius: 6px; flex: none; }
 .atxt { min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 480px) { .mlrow, .mlrow .amain { gap: 8px; } .mlrow > button { padding: 8px 10px; font-size: 13px; } }
-.astate.plex { color: var(--ok); } .astate.sent { color: var(--accent); } .astate.wait { color: var(--warn); }
+.astate.plex { color: var(--ok); } .astate.sent { color: var(--accent); } .astate.wait { color: var(--warn); } .astate.ready { color: var(--ok); }
+.owned { margin-top: 10px; padding: 10px 12px; }
+@media (max-width: 480px) { .alerts .arow { flex-wrap: wrap; } .alerts .arow .amain { flex: 1 1 0; } .alerts .arow .aget { order: 3; flex-basis: 100%; } }
+.badge.cmp { border-style: dashed; }
 .rgframe { width: 100%; height: calc(100vh - 150px); min-height: 520px; border: 0; background: transparent; color-scheme: light dark; }
 
 /* réglages : les étapes suivent le trajet d'un fichier (chercher → télécharger → bibliothèque → ranger) */

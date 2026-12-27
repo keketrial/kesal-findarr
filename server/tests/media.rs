@@ -46,8 +46,12 @@ async fn fake_plex() -> Fake {
             "/library/sections" => mc(json!({ "Directory": [{ "key": "1", "type": "movie" }, { "key": "2", "type": "show" }] })),
             "/library/sections/1/all" => mc(json!({ "Metadata": [{ "ratingKey": "10", "title": "Dune", "originalTitle": "Dune", "year": 2021, "Guid": [{ "id": "tmdb://438631" }] }] })),
             "/library/sections/2/all" => mc(json!({ "Metadata": [{ "ratingKey": "20", "title": "Severance", "year": 2022, "Guid": [{ "id": "tmdb://95396" }] }] })),
+            "/library/metadata/10" => mc(json!({ "Metadata": [{ "Media": [{ "videoCodec": "h264", "videoResolution": "1080", "width": 1920, "height": 800, "Part": [{ "size": 8589934592u64, "file": "/x/film.mkv", "Stream": [{ "streamType": 1 }, { "streamType": 2, "languageCode": "fra" }, { "streamType": 2, "languageCode": "eng" }] }] }] }] })),
             "/library/metadata/20/children" => mc(json!({ "Metadata": [{ "index": 1, "ratingKey": "21", "leafCount": 3 }, { "index": 2, "ratingKey": "22", "leafCount": 1 }] })),
-            "/library/metadata/21/children" => mc(json!({ "Metadata": [{ "index": 1 }, { "index": 2 }, { "index": 3 }] })),
+            "/library/metadata/21/children" => mc(json!({ "Metadata": [
+                { "index": 1, "Media": [{ "videoCodec": "h264", "width": 1920, "height": 1080, "Part": [{ "size": 1073741824u64 }] }] },
+                { "index": 2, "Media": [{ "videoCodec": "h264", "width": 1920, "height": 1080, "Part": [{ "size": 1073741824u64 }] }] },
+                { "index": 3, "Media": [{ "videoCodec": "hevc", "width": 1920, "height": 1080, "Part": [{ "size": 536870912u64 }] }] }] })),
             "/library/metadata/22/children" => mc(json!({ "Metadata": [{ "index": 1 }] })),
             _ => status(404),
         }
@@ -124,6 +128,28 @@ async fn plex_films_series_saisons_et_episodes() {
     let _g = SERIAL.lock().await;
     let srv = fake_plex().await;
     scenario("Plex", &srv.base, "TOK").await;
+}
+
+#[tokio::test]
+async fn plex_dit_sous_quelle_forme_est_un_film() {
+    let _g = SERIAL.lock().await;
+    let srv = fake_plex().await;
+    let v = Plex::new().versions(&srv.base, "TOK", &q(false, Some("438631"), &["Dune"], Some("2021"))).await.unwrap();
+    assert_eq!(serde_json::to_value(&v).unwrap(), json!([{ "quality": "1080p", "codec": "H264", "sizeGB": "8.00", "audio": ["FRA", "ENG"], "hdr": false }]));
+    assert!(Plex::new().versions(&srv.base, "TOK", &q(false, Some("1"), &["Inconnu"], None)).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn plex_regroupe_les_episodes_dune_saison_par_forme() {
+    let _g = SERIAL.lock().await;
+    let srv = fake_plex().await;
+    let plex = Plex::new();
+    let v = plex.season_versions(&srv.base, "TOK", &q(true, Some("95396"), &["Severance"], None), 1, None).await.unwrap();
+    assert_eq!(serde_json::to_value(&v).unwrap(), json!([
+        { "quality": "1080p", "codec": "H264", "sizeGB": "2.00", "audio": [], "hdr": false, "episodes": 2 },
+        { "quality": "1080p", "codec": "H265", "sizeGB": "0.50", "audio": [], "hdr": false, "episodes": 1 }]));
+    let un = plex.season_versions(&srv.base, "TOK", &q(true, Some("95396"), &["Severance"], None), 1, Some(3)).await.unwrap();
+    assert_eq!((un.len(), un[0].codec.as_str()), (1, "H265"));
 }
 
 #[tokio::test]

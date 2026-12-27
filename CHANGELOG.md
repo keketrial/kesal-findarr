@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.3.15
+
+- **Titres suivis : Auto ou Manuel.** En Auto, le titre est téléchargé puis rangé tout seul dans la bibliothèque, même si le Rangement est en mode Manuel (pas en Simulation). En Manuel, vous êtes prévenu et un bouton « Télécharger » apparaît sur l'accueil et le calendrier. Les titres déjà suivis sont en Auto.
+- **Épisodes en Manuel** : ils s'affichent en plages (« S01 E1-E21 ») et le bouton « Télécharger » en envoie six par clic, les autres restent proposés. Sur la fiche, le bouton s'appelle désormais « Suivre ».
+- **Langue par titre** : chaque titre suivi peut avoir sa propre langue, par exemple « en français » pour une série française.
+- **Notifications** : nouveau choix « titre suivi disponible ou arrivé dans la bibliothèque », activé par défaut.
+- **Déjà sur Plex ou Jellyfin** (film ou saison de série) : la fiche montre votre version (qualité, codec, poids, pistes audio) et liste quand même les versions de l'indexeur, avec ce qu'elles changeraient. Pour remplacer, le Rangement garde l'ancienne 7 jours.
+- **Intégrales** : suivre une saison ne télécharge plus l'intégrale quand le pack de la saison existe ou que d'autres saisons sont déjà là.
+- **Disque démonté** : une bibliothèque introuvable n'est plus recréée ailleurs.
+- **Longues copies** : le ménage ne supprime plus une copie en cours.
+- **VOF et VF2** sont reconnus comme du français.
+
 ## 2.3.14
 
 - **Double clic sur une affiche** : le deuxième clic tombait sur ce qui venait d'apparaître sous le doigt. Il pouvait ouvrir l'onglet Rangement ou le calendrier, et même lancer un téléchargement. Il est maintenant ignoré.

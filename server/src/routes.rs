@@ -173,7 +173,8 @@ pub fn router(st: Arc<AppState>) -> Router {
         .route("/api/alerts", get(alerts))
         .route("/api/alerts/dismiss", post(alerts_dismiss))
         .route("/api/watch", get(watch_list).post(watch_add))
-        .route("/api/watch/:key", delete(watch_remove))
+        .route("/api/watch/:key", delete(watch_remove).post(watch_item))
+        .route("/api/watch/:key/get", post(watch_fetch))
         .route("/api/watch/prefs", post(watch_prefs))
         .route("/api/watch/enabled", post(watch_enabled))
         .route("/api/watch/run", post(watch_run))
@@ -674,7 +675,26 @@ async fn media_check(State(st): S, q: Q) -> Response {
         expected_episodes: q.get("episodes").map(String::from),
     };
     match st.media_check(&query).await {
-        Ok(m) => json_res(Value::Object(m)),
+        Ok(mut m) => {
+            // Déjà là (film, ou épisodes de la saison) : sous quelle forme, pour savoir si une autre version vaut le coup.
+            // Facultatif : une erreur ne bloque rien.
+            let season: Option<i64> = query.season.as_deref().and_then(|s| s.parse().ok()).filter(|_| query.tv);
+            let have = m.get("haveEpisodes").and_then(|h| h.as_array()).is_some_and(|h| !h.is_empty()) || m.get("available") == Some(&Value::Bool(true));
+            let found = match season {
+                Some(s) if have => Some(st.media_season_versions(&query, s, query.episode.as_deref().and_then(|e| e.parse().ok())).await),
+                None if !query.tv && m.get("available") == Some(&Value::Bool(true)) => Some(st.media_versions(&query).await),
+                _ => None,
+            };
+            if let Some(found) = found {
+                match found {
+                    Ok(v) => {
+                        m.insert("versions".into(), json!(v));
+                    }
+                    Err(e) => eprintln!("fiche : détails de la version illisibles : {}", e.msg),
+                }
+            }
+            json_res(Value::Object(m))
+        }
         Err(e) => e500(e),
     }
 }
@@ -967,7 +987,11 @@ async fn search_inner(st: &AppState, q: &Q, title: &str) -> Res<Value> {
         let expected = { let a = as_i64(&sm["aired"]).unwrap_or(0); if a != 0 { a } else { as_i64(&sm["total"]).unwrap_or(0) } };
         let q2 = Query { titles: titles.clone(), tv: true, tmdb_id: tmdb_id.clone(), season: season.clone(), expected_episodes: Some(expected.to_string()), ..Default::default() };
         let have: Vec<i64> = st.media_check(&q2).await.ok().and_then(|m| m.get("haveEpisodes").and_then(|h| h.as_array().map(|a| a.iter().filter_map(as_i64).collect()))).unwrap_or_default(); // Plex facultatif ici
-        if !have.is_empty() {
+        if !have.is_empty() && q.get("owned").is_some() {
+            // pour remplacer : on montre tout, épisodes déjà présents compris
+            summary.as_mut().unwrap().insert("onPlex".into(), json!(have));
+            summary.as_mut().unwrap().insert("all".into(), json!(true));
+        } else if !have.is_empty() {
             let covered = |n: &str| -> bool {
                 if let Some(r) = RE_RANGE.captures(n) {
                     let (a, z): (i64, i64) = (r[1].parse().unwrap_or(0), r[2].parse().unwrap_or(0));
@@ -1013,7 +1037,7 @@ async fn search_inner(st: &AppState, q: &Q, title: &str) -> Res<Value> {
     let mut bundle_out = Value::Null;
     if whole_season && !releases.iter().any(|r| is_pack(r)) {
         let sm = summary.as_ref().unwrap();
-        let on_plex: Vec<i64> = sm.get("onPlex").and_then(|o| o.as_array()).map(|a| a.iter().filter_map(as_i64).collect()).unwrap_or_default();
+        let on_plex: Vec<i64> = sm.get("onPlex").filter(|_| !sm.contains_key("all")).and_then(|o| o.as_array()).map(|a| a.iter().filter_map(as_i64).collect()).unwrap_or_default();
         let b = bundle::season_bundle(&season_releases, as_i64(&sm["aired"]).unwrap_or(0), as_i64(&sm["total"]).unwrap_or(0), &on_plex);
         if !b.items.is_empty() && b.wanted.len() > 1 {
             let bytes: f64 = b.items.iter().map(|x| x.0.size).sum();
@@ -1098,6 +1122,22 @@ async fn watch_add(State(st): S, Body(b): Body) -> Response {
         }
         Err(e) => e500(e),
     }
+}
+
+async fn watch_item(State(st): S, Path(key): Path<String>, Body(b): Body) -> Response {
+    if !st.watcher().set_item(&key, &b) {
+        return err(StatusCode::NOT_FOUND, t("Introuvable"));
+    }
+    st.alerts().invalidate();
+    json_res(st.watcher().list())
+}
+
+async fn watch_fetch(State(st): S, Path(key): Path<String>) -> Response {
+    if st.watcher().fetch(&key).await.is_none() {
+        return err(StatusCode::CONFLICT, t("Une vérification est en cours, réessayez dans un instant."));
+    }
+    st.alerts().invalidate();
+    json_res(st.watcher().list())
 }
 
 async fn watch_remove(State(st): S, Path(key): Path<String>) -> Response {

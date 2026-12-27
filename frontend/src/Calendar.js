@@ -67,6 +67,15 @@ export default function Calendar({ onOpen, listed, onList, memo, onReady }) {
     if (!window.confirm(t('Ne plus suivre « {title} » ?', { title: it.title }))) return;
     setWatch((await axios.delete(`/api/watch/${keyOf(it)}`)).data);
   };
+  const setItem = async (it, patch) => {
+    try { setWatch((await axios.post(`/api/watch/${keyOf(it)}`, patch)).data); }
+    catch (e) { setErr(e.response?.data?.error || e.message); }
+  };
+  const fetchNow = async it => {
+    setBusy(true);
+    try { setWatch((await axios.post(`/api/watch/${keyOf(it)}/get`)).data); } catch (e) { setErr(e.response?.data?.error || e.message); }
+    setBusy(false);
+  };
   const toggleAuto = async () => setWatch((await axios.post('/api/watch/enabled', { enabled: !watch.enabled })).data);
   const setPref = async (key, value) => {
     try { setWatch((await axios.post('/api/watch/prefs', { [key]: value })).data); }
@@ -116,7 +125,7 @@ export default function Calendar({ onOpen, listed, onList, memo, onReady }) {
         <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
           <div>
             <b>{t('🤖 Téléchargement automatique')}</b>
-            <div className="small">{t('Les titres suivis sont récupérés tout seuls dès qu\'ils sont chez {site} et pas encore sur {srv} (flux des derniers ajouts).', { site })}</div>
+            <div className="small">{t('Chaque titre suivi est en Auto (récupéré dès qu\'il est chez {site}, puis rangé) ou en Manuel (vous êtes prévenu et vous décidez).', { site })}</div>
           </div>
           <div className="row" style={{ gap: 8 }}>
             <button className={watch.enabled ? '' : 'ghost'} onClick={toggleAuto}>{watch.enabled ? t('● Activé') : t('○ En pause')}</button>
@@ -181,6 +190,20 @@ export default function Calendar({ onOpen, listed, onList, memo, onReady }) {
             <div className="name"><span role="button" tabIndex={0} style={{ cursor: 'pointer' }} onClick={() => onOpen(it)} onKeyDown={e => { if (e.key === 'Enter') onOpen(it); }}>{it.title}</span>{' '}
               <span className="small">{it.type === 'tv' ? t('Série · saison {n}', { n: it.sinceSeason || 1 }) : t('Film')}{it.date ? ` · ${shortDate(it.date)}` : ''}</span></div>
             <div className="small" style={{ marginTop: 4 }}>{it.note}</div>
+            <div className="watchopts">
+              <select aria-label={t('Mode de « {title} »', { title: it.title })} value={it.mode || 'auto'} onChange={e => setItem(it, { mode: e.target.value })}>
+                <option value="auto">{t('Auto : télécharger et ranger')}</option>
+                <option value="manual">{t('Manuel : me prévenir')}</option>
+              </select>
+              <select aria-label={t('Langue de « {title} »', { title: it.title })} value={it.lang || ''} onChange={e => setItem(it, { lang: e.target.value })}>
+                <option value="">{t('Langue : réglage général')}</option>
+                <option value="multivff">MULTI VFF</option>
+                <option value="multi">{t('MULTI (toute version française)')}</option>
+                <option value="vf">{t('En français (MULTI ou VF)')}</option>
+                <option value="any">{t('Peu importe')}</option>
+              </select>
+              {it.ready && <button onClick={() => fetchNow(it)} disabled={busy}>{t('📥 Télécharger')}</button>}
+            </div>
           </div>
           <button className="ghost" onClick={() => unfollow(it)} title={t('Ne plus suivre')}>✕</button>
         </div>
