@@ -55,6 +55,8 @@ pub struct Paire {
     pub nouveau: Version,
     /// Remplacé sans demander en mode Auto.
     pub auto: bool,
+    /// C'est sûrement le même film ou le même épisode, quelle que soit la qualité (« Remplacer ma version » depuis la fiche).
+    pub sur: bool,
     pub motif: String,
     pub placements: Vec<Placement>,
     pub retraits: Vec<Retrait>,
@@ -280,6 +282,7 @@ pub fn movie(m: &Movie) -> Option<Remplacement> {
     // En automatique : titre et année strictement identiques, et un seul exemplaire.
     let same_title = m.titles.iter().any(|t| !t.is_empty() && norm::key(t) == norm::key(&title));
     let same_year = year.is_some() && m.years.contains(&year);
+    let sur = !several && same_title && same_year;
     let (auto, motif) = if several {
         (false, "plusieurs exemplaires dans la bibliothèque".to_string())
     } else if !same_title || !same_year {
@@ -294,7 +297,7 @@ pub fn movie(m: &Movie) -> Option<Remplacement> {
         categorie: m.category,
         ancre: m.dest_root.to_path_buf(),
         vers,
-        paires: vec![Paire { libelle: "Film".into(), ancien: old, nouveau: new, auto, motif, placements, retraits }],
+        paires: vec![Paire { libelle: "Film".into(), ancien: old, nouveau: new, auto, sur, motif, placements, retraits }],
     })
 }
 
@@ -395,7 +398,7 @@ pub fn series(s: &Series) -> Option<Remplacement> {
                 Err(why) => (false, why),
             },
         };
-        paires.push(Paire { libelle: label(ep), ancien, nouveau, auto, motif, placements, retraits });
+        paires.push(Paire { libelle: label(ep), ancien, nouveau, auto, sur: s.certain.is_ok(), motif, placements, retraits });
     }
     if paires.is_empty() {
         return None;

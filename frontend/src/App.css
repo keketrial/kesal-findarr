@@ -152,6 +152,7 @@ section.notifs summary { cursor: pointer; font-size: 14px; }
 .watchopts button { padding: 6px 12px; font-size: 13px; }
 
 .grab { text-align: center; flex-shrink: 0; }
+.grabbtns { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
 .graberr { color: var(--err-text); max-width: 240px; margin-top: 4px; }
 
 .bundle { margin-top: 12px; border-color: var(--accent); }
@@ -240,7 +241,10 @@ textarea { width: 100%; background: var(--field); border: 1px solid var(--line);
 .astate.plex { color: var(--ok); } .astate.sent { color: var(--accent); } .astate.wait { color: var(--warn); } .astate.ready { color: var(--ok); }
 .owned { margin-top: 10px; padding: 10px 12px; }
 @media (max-width: 480px) { .alerts .arow { flex-wrap: wrap; } .alerts .arow .amain { flex: 1 1 0; } .alerts .arow .aget { order: 3; flex-basis: 100%; } }
-.badge.cmp { border-style: dashed; }
+.badge.cmp { border: 1px dashed var(--mute); }
+.swap { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+.swap > div:first-child { flex: 1 1 240px; min-width: 0; }
+.swap .name { overflow-wrap: anywhere; margin: 4px 0; }
 .rgframe { width: 100%; height: calc(100vh - 150px); min-height: 520px; border: 0; background: transparent; color-scheme: light dark; }
 
 /* réglages : les étapes suivent le trajet d'un fichier (chercher → télécharger → bibliothèque → ranger) */

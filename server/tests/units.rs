@@ -102,6 +102,9 @@ fn empreinte_dun_torrent_sha1_du_dictionnaire_info() {
     let torrent = format!("d8:announce12:http://t/ann4:info{info}e");
     let expected = hex::encode(Sha1::digest(info.as_bytes()));
     assert_eq!(info_hash(torrent.as_bytes()).unwrap(), Some(expected));
+    assert_eq!(kesal_findarr::qbit::torrent_names(torrent.as_bytes()), ["x"]);
+    assert_eq!(kesal_findarr::qbit::torrent_names("d4:infod4:name3:a b10:name.utf-84:é ce".as_bytes()), ["a b", "é c"]);
+    assert!(kesal_findarr::qbit::torrent_names(b"d4:spamle").is_empty() && kesal_findarr::qbit::torrent_names(b"d4:infod4:name99:x").is_empty());
 }
 
 #[test]

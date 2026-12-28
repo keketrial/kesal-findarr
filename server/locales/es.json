@@ -154,5 +154,10 @@
  "Disponible au téléchargement": "Disponible para descargar",
  "Disponible dans la bibliothèque": "Disponible en la biblioteca",
  "Une vérification est en cours, réessayez dans un instant.": "Hay una comprobación en curso, inténtelo en un momento.",
- "🟢 Disponible : {name}": "🟢 Disponible: {name}"
+ "🟢 Disponible : {name}": "🟢 Disponible: {name}",
+ "Version remplacée": "Versión reemplazada",
+ "{title} : {n} épisodes": "{title}: {n} episodios",
+ "Remplacement à finir vous-même": "Reemplazo pendiente de usted",
+ "Remplacement impossible : le Rangement est désactivé.": "No se puede reemplazar: la Organización está desactivada.",
+ "Remplacement impossible : le Rangement est en Simulation, sans dossier d'arrivée, ou renomme les fichiers.": "No se puede reemplazar: la Organización está en Simulación, sin carpeta de llegada o renombra los archivos."
 }

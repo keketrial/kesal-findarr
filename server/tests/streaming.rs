@@ -213,3 +213,34 @@ async fn films_filtres_et_dates_sur_le_pays_pas_sur_la_sortie_mondiale() {
 fn i18n_fr() {
     kesal_findarr::i18n::set_lang("fr");
 }
+
+// Une plateforme en panne n'emporte pas tout le calendrier ; toutes en panne, l'erreur s'affiche.
+#[tokio::test]
+async fn toutes_les_plateformes_survit_a_une_panne() {
+    let down = Arc::new(Mutex::new(false));
+    let d2 = down.clone();
+    let srv = fake_fn(move |req| {
+        let all_down = *d2.lock().unwrap();
+        async move {
+            let q = query_of(&req);
+            match req.uri().path() {
+                "/discover/movie" if all_down || q["with_watch_providers"] == "381" => status(500),
+                "/discover/movie" if q["with_watch_providers"] == "8" && q["page"] == "1" => {
+                    jres(json!({ "results": [{ "id": 2, "title": "Un film", "release_date": day(10), "popularity": 50, "vote_count": 100, "genre_ids": [18], "original_language": "fr", "poster_path": "/a.jpg" }] }))
+                }
+                "/discover/movie" => jres(json!({ "results": [] })),
+                _ => status(404),
+            }
+        }
+    })
+    .await;
+    let s = start(Opts { disabled: true, config: Some(json!({ "tmdb": { "key": "cle-test" } })), ..Default::default() }).await;
+    s.state.tmdb.set_base(&srv.base);
+    let r = s.get("/api/tmdb/streaming?platform=all&when=soon&type=movie").await;
+    assert_eq!(r.status, 200, "{}", r.json);
+    assert_eq!(r.json["failed"], json!(["Canal+"]));
+    assert_eq!(r.json["items"].as_array().unwrap().len(), 1);
+    *down.lock().unwrap() = true;
+    let r = s.get("/api/tmdb/streaming?platform=all&when=new&type=movie").await;
+    assert_eq!(r.status, 500, "tout est en panne : on le dit");
+}

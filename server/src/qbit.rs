@@ -185,40 +185,61 @@ impl Qbit {
     }
 }
 
+/// Position juste après l'élément bencode qui commence en `i`.
+fn end(buf: &[u8], i: usize, depth: u32) -> Option<usize> {
+    if depth > 64 {
+        return None; // un .torrent n'imbrique jamais autant : fichier hostile ou corrompu
+    }
+    let c = *buf.get(i)?;
+    match c {
+        b'i' => buf[i..].iter().position(|b| *b == b'e').map(|p| i + p + 1),
+        b'l' | b'd' => {
+            let mut j = i + 1;
+            while j < buf.len() && buf[j] != b'e' {
+                j = end(buf, j, depth + 1)?;
+            }
+            (j < buf.len()).then_some(j + 1)
+        }
+        _ => {
+            let colon = i + buf[i..].iter().position(|b| *b == b':')?;
+            let len: usize = std::str::from_utf8(&buf[i..colon]).ok()?.parse().ok()?;
+            let next = colon.checked_add(1)?.checked_add(len)?;
+            (next <= buf.len()).then_some(next)
+        }
+    }
+}
+
+/// Les paires (clé, valeur) d'un dictionnaire bencode, telles qu'écrites. `None` : illisible.
+fn pairs(buf: &[u8]) -> Option<Vec<(&[u8], &[u8])>> {
+    let (mut i, mut out) = (1, Vec::new());
+    while i < buf.len() && buf[i] != b'e' {
+        let k = end(buf, i, 0)?;
+        let v = end(buf, k, 0)?;
+        out.push((&buf[i..k], &buf[k..v]));
+        i = v;
+    }
+    Some(out)
+}
+
+fn info(buf: &[u8]) -> Res<Option<&[u8]>> {
+    let all = pairs(buf).ok_or_else(|| AppError::new(t("fichier .torrent illisible")))?;
+    Ok(all.into_iter().find(|(k, _)| *k == b"4:info").map(|(_, v)| v))
+}
+
 /// Empreinte (infohash) d'un .torrent : SHA-1 du dictionnaire « info », tel qu'écrit dans le fichier.
 pub fn info_hash(buf: &[u8]) -> Res<Option<String>> {
-    let bad = || AppError::new(t("fichier .torrent illisible"));
-    // Position juste après l'élément bencode qui commence en `i`.
-    fn end(buf: &[u8], i: usize, depth: u32) -> Option<usize> {
-        if depth > 64 {
-            return None; // un .torrent n'imbrique jamais autant : fichier hostile ou corrompu
-        }
-        let c = *buf.get(i)?;
-        match c {
-            b'i' => buf[i..].iter().position(|b| *b == b'e').map(|p| i + p + 1),
-            b'l' | b'd' => {
-                let mut j = i + 1;
-                while j < buf.len() && buf[j] != b'e' {
-                    j = end(buf, j, depth + 1)?;
-                }
-                (j < buf.len()).then_some(j + 1)
-            }
-            _ => {
-                let colon = i + buf[i..].iter().position(|b| *b == b':')?;
-                let len: usize = std::str::from_utf8(&buf[i..colon]).ok()?.parse().ok()?;
-                let next = colon.checked_add(1)?.checked_add(len)?;
-                (next <= buf.len()).then_some(next)
-            }
-        }
-    }
-    let mut i = 1;
-    while i < buf.len() && buf[i] != b'e' {
-        let key_end = end(buf, i, 0).ok_or_else(bad)?;
-        let value_end = end(buf, key_end, 0).ok_or_else(bad)?;
-        if &buf[i..key_end] == b"4:info" {
-            return Ok(Some(hex::encode(Sha1::digest(&buf[key_end..value_end]))));
-        }
-        i = value_end;
-    }
-    Ok(None)
+    Ok(info(buf)?.map(|v| hex::encode(Sha1::digest(v))))
+}
+
+/// Nom du fichier ou du dossier que ce .torrent créera (deux écritures possibles).
+pub fn torrent_names(buf: &[u8]) -> Vec<String> {
+    let Some(all) = info(buf).ok().flatten().and_then(pairs) else { return vec![] };
+    let mut out: Vec<String> = all
+        .into_iter()
+        .filter(|(k, _)| *k == b"4:name" || *k == b"10:name.utf-8")
+        .filter_map(|(_, v)| v.iter().position(|b| *b == b':').and_then(|p| String::from_utf8(v[p + 1..].to_vec()).ok()))
+        .filter(|n| !n.is_empty())
+        .collect();
+    out.dedup();
+    out
 }

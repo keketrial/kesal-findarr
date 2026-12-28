@@ -270,6 +270,8 @@ function itemCard(it, opts = {}) {
   if (r) tags.push(`<span class="tag info">${catName(r.categorie)}</span>`);
   if (r && r.titre_original && r.titre_original !== r.titre) tags.push(`<span class="tag">${esc(r.titre_original)}</span>`);
   if (it.release.resolution) tags.push(`<span class="tag">${esc(it.release.resolution)}</span>`);
+  const swap = ((S.status || {}).remplacements || []).find((o) => !o.motif && o.noms.some((n) => n === it.nom || n.replace(/\.[a-z0-9]{2,4}$/i, "") === it.nom));
+  if (swap) tags.push(`<span class="tag info">Remplacement demandé : fait tout seul</span>`);
   let detail = "";
   switch (d.decision) {
     case "ranger":

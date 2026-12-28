@@ -154,5 +154,10 @@
  "Disponible au téléchargement": "Available to download",
  "Disponible dans la bibliothèque": "Available in the library",
  "Une vérification est en cours, réessayez dans un instant.": "A check is running, try again in a moment.",
- "🟢 Disponible : {name}": "🟢 Available: {name}"
+ "🟢 Disponible : {name}": "🟢 Available: {name}",
+ "Version remplacée": "Version replaced",
+ "{title} : {n} épisodes": "{title}: {n} episodes",
+ "Remplacement à finir vous-même": "Replacement needs you",
+ "Remplacement impossible : le Rangement est désactivé.": "Cannot replace: Filing is turned off.",
+ "Remplacement impossible : le Rangement est en Simulation, sans dossier d'arrivée, ou renomme les fichiers.": "Cannot replace: Filing is in Simulation, has no arrival folder, or renames files."
 }

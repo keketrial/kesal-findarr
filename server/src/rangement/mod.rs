@@ -10,6 +10,7 @@ pub mod library;
 pub mod naming;
 pub mod norm;
 pub mod notify;
+pub mod orders;
 pub mod parser;
 pub mod plan;
 pub mod qbit;
@@ -31,12 +32,22 @@ pub async fn init(app: &Arc<crate::state::AppState>) {
     match api::build(dir.join("config.toml"), dir).await {
         Ok(st) => {
             reprendre(app, &st).await;
-            let (a, b) = (app.clone(), app.clone());
+            let (a, b, c) = (app.clone(), app.clone(), app.clone());
             let _ = st.follow.set(api::Follow {
                 automatic: Box::new(move || a.watcher().automatic()),
                 ranged: Box::new(move |title| {
                     use crate::pushes::{Event, Note};
                     b.pushes.owner(Event::Follow, Note { title: crate::i18n::t("Disponible dans la bibliothèque"), body: title.to_string(), url: "/" });
+                }),
+                replaced: Box::new(move |title, r| {
+                    use crate::i18n::{t, tf};
+                    use crate::pushes::{Event, Note};
+                    let (head, body) = match r {
+                        Ok(n) if n > 1 => (t("Version remplacée"), tf("{title} : {n} épisodes", &[("title", &title), ("n", &n)])),
+                        Ok(_) => (t("Version remplacée"), title.to_string()),
+                        Err(why) => (t("Remplacement à finir vous-même"), format!("{title} : {why}")),
+                    };
+                    c.pushes.owner(Event::Follow, Note { title: head, body, url: "/#library" });
                 }),
             });
             api::start_background(&st);

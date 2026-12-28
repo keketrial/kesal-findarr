@@ -544,8 +544,17 @@ async fn tmdb_streaming(State(st): S, q: Q) -> Response {
     // Toutes les plateformes : fusion sans doublon, triée par date (à venir) ou ordre d'arrivée (récent).
     let all = join_all(PLATFORM_KEYS.iter().map(|pf| one(pf.to_string()))).await;
     let mut merged: indexmap::IndexMap<String, Value> = indexmap::IndexMap::new();
+    let (mut failed, mut error) = (Vec::new(), None);
     for (pf, r) in PLATFORM_KEYS.iter().zip(all) {
-        let items = match r { Ok(v) => v, Err(e) => return e500(e) };
+        // Une plateforme en panne n'emporte pas les autres : ses titres manquent, et l'écran le dit.
+        let items = match r {
+            Ok(v) => v,
+            Err(e) => {
+                failed.push(json!(platform_name(pf)));
+                error = Some(e);
+                continue;
+            }
+        };
         for i in items.as_array().cloned().unwrap_or_default() {
             let k = format!("{}{}", js_str(&i["type"]), js_str(&i["id"]));
             match merged.get_mut(&k) {
@@ -558,11 +567,14 @@ async fn tmdb_streaming(State(st): S, q: Q) -> Response {
             }
         }
     }
+    if let Some(e) = error.filter(|_| failed.len() == PLATFORM_KEYS.len()) {
+        return e500(e);
+    }
     let mut items: Vec<Value> = merged.into_values().collect();
     if w == "soon" {
         items.sort_by(|a, b| js_str(&a["date"]).cmp(&js_str(&b["date"])));
     }
-    json_res(json!({ "items": items }))
+    json_res(json!({ "items": items, "failed": failed }))
 }
 
 async fn tmdb_credits(State(st): S, q: Q) -> Response {
@@ -1057,10 +1069,37 @@ async fn download(State(st): S, Extension(me): Me, Body(b): Body) -> Response {
         return err(StatusCode::BAD_REQUEST, t("releaseId requis"));
     }
     let id = js_str(&b["releaseId"]);
+    // « Remplacer ma version » (propriétaire) : l'ancienne sera échangée par le Rangement quand ce téléchargement sera arrivé.
+    let replace = match b.get("replace").filter(|r| r.is_object()) {
+        None => None,
+        Some(_) if is_guest(&me) => return err(StatusCode::FORBIDDEN, t("Réservé au propriétaire de l'application.")),
+        Some(r) => {
+            let (kind, tmdb) = (js_str(&r["type"]), js_str(&r["id"]).parse::<u64>().unwrap_or(0));
+            if !matches!(kind.as_str(), "movie" | "tv") || tmdb == 0 {
+                return err(StatusCode::BAD_REQUEST, t("id, type et title requis"));
+            }
+            let Some(rg) = st.rangement.get().cloned() else { return err(StatusCode::CONFLICT, t("Remplacement impossible : le Rangement est désactivé.")) };
+            if !crate::rangement::api::can_replace(&*rg.cfg.read().await) {
+                return err(StatusCode::CONFLICT, t("Remplacement impossible : le Rangement est en Simulation, sans dossier d'arrivée, ou renomme les fichiers."));
+            }
+            Some((rg, kind == "tv", tmdb, js_str(&r["title"])))
+        }
+    };
     let r: Res<Value> = async {
         let buf = st.torznab.get_release_file(&id).await?;
+        let order = match &replace {
+            None => None,
+            Some((_, tv, tmdb_id, titre)) => {
+                let (hash, noms) = (crate::qbit::info_hash(&buf)?, crate::qbit::torrent_names(&buf));
+                let Some(hash) = hash.filter(|_| !noms.is_empty()) else { return Err(AppError::new(t("fichier .torrent illisible"))) };
+                Some(crate::rangement::orders::Order { id: hash, noms, tv: *tv, tmdb_id: *tmdb_id, titre: titre.clone(), t: crate::rangement::api::now(), motif: String::new(), echecs: 0 })
+            }
+        };
         let ok = st.dl.add(&st.dl_conf(), &buf, &format!("release-{id}.torrent")).await?;
         let Some(ok) = ok else { return Err(AppError::new(tf("{client} a refusé le fichier", &[("client", &st.dl_conf().kind.label())]))) };
+        if let (Some((rg, ..)), Some(o)) = (&replace, order) {
+            rg.orders.add(o);
+        }
         let (name, size) = st.torznab.release_info(&id);
         let mut entry = json!({ "name": name, "size": num(size), "source": if is_guest(&me) { "invité" } else { "manuel" }, "status": if ok == crate::qbit::Added::Duplicate { "duplicate" } else { "added" } });
         if let Some(g) = me.as_ref().and_then(|w| w.guest.as_ref()) {

@@ -552,5 +552,19 @@
  "🔔 {n} réponses à vos demandes": "🔔 {n} answers to your requests",
  "🔔 Réponse à votre demande": "🔔 Answer to your request",
  "OK, vu": "OK, got it",
- "… et {n} de plus dans « Mes demandes »": "… and {n} more in “My requests”"
+ "… et {n} de plus dans « Mes demandes »": "… and {n} more in “My requests”",
+ "Remplacer votre version de « {title} » ?": "Replace your version of “{title}”?",
+ "Actuelle : {v}": "Current: {v}",
+ "Nouvelle : {v}": "New: {v}",
+ "Seuls les épisodes contenus dans cette version sont remplacés.": "Only the episodes this version contains are replaced.",
+ "L'ancienne reste en place jusqu'à ce que la nouvelle soit arrivée et copiée, puis elle est gardée 7 jours dans la corbeille.": "The old one stays in place until the new one has arrived and been copied, then it is kept 7 days in the bin.",
+ "Ne plus remplacer ? Le téléchargement continue, et votre version actuelle reste en place.": "Stop replacing? The download goes on, and your current version stays in place.",
+ "🔁 Remplacer ma version": "🔁 Replace my version",
+ "✅ Remplacement demandé": "✅ Replacement requested",
+ "⚠️ Remplacement à finir vous-même": "⚠️ Replacement needs you",
+ "🔁 Remplacement en cours": "🔁 Replacement in progress",
+ "{why}. Votre version actuelle n'a pas été touchée : décidez dans le Rangement.": "{why}. Your current version was not touched: decide in Filing.",
+ "Votre version actuelle est échangée dès que celle-ci est arrivée. Vous serez prévenu.": "Your current version is swapped as soon as this one has arrived. You will be told.",
+ "Annuler": "Cancel",
+ "Sans réponse pour l'instant : {list}. Ces titres manquent ci-dessous, revenez dans un moment.": "No answer right now: {list}. Those titles are missing below, come back in a moment."
 }

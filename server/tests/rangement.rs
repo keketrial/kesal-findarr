@@ -372,3 +372,47 @@ async fn bibliotheques_jellyfin_proposees_et_dossier_par_defaut_de_qbittorrent()
     assert_eq!(libs["bibliotheques"], json!([]));
     assert!(libs["erreur"].as_str().unwrap().contains("401"), "{libs}");
 }
+
+// « Remplacer ma version » : propriétaire seulement, jamais en simulation, et la demande est gardée une fois le téléchargement lancé.
+#[tokio::test]
+async fn remplacer_ma_version_depuis_la_fiche() {
+    let site = fake_fn(|req| async move {
+        let host = header_of(&req, "host");
+        axum::response::IntoResponse::into_response(if req.uri().path() == "/dl" {
+            "d4:infod6:lengthi5e4:name19:Film.2020.MULTi.mkvee".to_string()
+        } else {
+            format!(r#"<?xml version="1.0"?><rss xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel><item><title>Film.2020.MULTi.1080p</title><enclosure url="http://{host}/dl" length="1000"/><torznab:attr name="tmdbid" value="7"/><torznab:attr name="seeders" value="5"/></item></channel></rss>"#)
+        })
+    })
+    .await;
+    let drop = tempfile::tempdir().unwrap();
+    let cfg = json!({ "indexer": { "url": site.base, "key": "CLE" }, "downloader": "folder", "downloadFolder": drop.path() });
+    let s = start(Opts { config: Some(cfg), rangement: true, ..Default::default() }).await;
+    let owner = s.post("/api/auth/setup", json!({ "password": "motdepasse1" })).await.cookie;
+    s.post_as("/api/auth/guests", json!({ "name": "Sophie", "password": "invites-2026", "download": true }), &owner).await;
+    let guest = s.login("Sophie", "invites-2026").await.cookie;
+    let id = s.get_as("/api/search?title=Film&type=movie&tmdbId=7", &owner).await.json["releases"][0]["id"].clone();
+    let body = json!({ "releaseId": id, "replace": { "type": "movie", "id": 7, "title": "Film" } });
+    let count = || std::fs::read_dir(drop.path()).unwrap().count();
+
+    assert_eq!(s.post_as("/api/download", body.clone(), &guest).await.status, 403);
+    assert_eq!(s.post_as("/api/download", body.clone(), &owner).await.status, 409, "en simulation, rien ne sera remplacé : refusé avant de télécharger");
+    assert_eq!(count(), 0);
+    let rg = s.state.rangement.get().unwrap().clone();
+    {
+        let mut c = rg.cfg.write().await;
+        c.essai = false;
+        c.inputs = vec![kesal_findarr::rangement::config::Input { path: "/arrivee".into(), mode: "auto".into(), action: "copy".into(), settle_minutes: 0, masquer_ranges: true, suit_client: false }];
+    }
+    let bad = json!({ "releaseId": id, "replace": { "type": "movie", "title": "Film" } });
+    assert_eq!(s.post_as("/api/download", bad, &owner).await.status, 400);
+    let r = s.post_as("/api/download", body, &owner).await;
+    assert_eq!((r.status, count()), (200, 1), "{}", r.json);
+    let st = s.get_as("/api/rangement/status", &owner).await.json;
+    assert_eq!(st["remplacer"], true);
+    let o = &st["remplacements"][0];
+    assert_eq!((o["tmdb_id"].clone(), o["tv"].clone(), o["noms"].clone(), o["motif"].clone()), (json!(7), json!(false), json!(["Film.2020.MULTi.mkv"]), json!("")));
+    assert_eq!(s.post_as("/api/rangement/replace/cancel", json!({ "id": o["id"] }), &guest).await.status, 403);
+    let r = s.post_as("/api/rangement/replace/cancel", json!({ "id": o["id"] }), &owner).await;
+    assert_eq!(r.json["remplacements"], json!([]));
+}

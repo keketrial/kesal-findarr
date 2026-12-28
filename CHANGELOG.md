@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.18
+
+- **Remplacer ma version, en un clic** : sur la fiche d'un film ou d'une saison déjà dans votre bibliothèque, le bouton « 🔁 Remplacer ma version » télécharge la version choisie, puis l'échange toute seule à son arrivée, même avec le Rangement en Manuel (jamais en Simulation). La fiche montre le remplacement en cours et permet de l'annuler ; une notification prévient quand c'est fait.
+- **Sans risque pour l'ancienne version** : elle reste en place tant que la nouvelle n'est pas entièrement copiée, puis elle est gardée 7 jours dans la corbeille, et tout s'annule depuis l'historique du Rangement. Au moindre doute sur le titre (plusieurs exemplaires, autre film, ancienne version introuvable), rien n'est touché et l'appli vous laisse décider.
+- **Calendrier « Toutes »** : une plateforme qui ne répond pas n'empêche plus d'afficher les autres. L'écran indique laquelle manque.
+
 ## 2.3.17
 
 Corrections trouvées en relisant tout le code des deux versions précédentes.

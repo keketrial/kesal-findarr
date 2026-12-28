@@ -744,9 +744,14 @@ function App() {
 
   // Pastille de l'onglet Rangement : ce qui attend un geste (prêt à ranger, ou à trier). Rien en Simulation : on ne peut pas ranger.
   const [rgTodo, setRgTodo] = useState(0);
+  // « Remplacer ma version » : possible ou non (réglages du Rangement), et les remplacements en cours.
+  const [swaps, setSwaps] = useState({ can: false, list: [] });
   const loadRgTodo = useCallback(() => {
     if (isGuest || !hasRg) return;
-    axios.get('/api/rangement/status').then(({ data }) => setRgTodo(data.essai ? 0 : (data.compteurs?.ranger || 0) + (data.compteurs?.a_trier || 0))).catch(() => {});
+    axios.get('/api/rangement/status').then(({ data }) => {
+      setRgTodo(data.essai ? 0 : (data.compteurs?.ranger || 0) + (data.compteurs?.a_trier || 0));
+      setSwaps({ can: !!data.remplacer, list: data.remplacements || [] });
+    }).catch(() => {});
   }, [isGuest, hasRg]);
   useEffect(() => { loadRgTodo(); const id = setInterval(loadRgTodo, (view === 'rg' ? 5 : 60) * 1000); return () => clearInterval(id); }, [loadRgTodo, view]);
 
@@ -1082,18 +1087,40 @@ function App() {
   const openSeason = s => { go('search', season !== null); setSeason(s); setEpisode(''); findReleases(selected, s, ''); };
   const backToSeasons = () => { gen.current.rel++; job.current = null; setLoading(false); setSeason(null); setEpisode(''); setPlex(null); setReleases([]); setSummary(null); setBundle(null); setMsg(null); };
 
-  const handleDownload = async (r) => {
+  const handleDownload = async (r, replace) => {
     const mark = v => setSent(s => ({ ...s, [r.id]: v }));
     mark('busy');
     try {
-      const { data } = await axios.post('/api/download', { releaseId: r.id });
-      mark(data.duplicate ? 'duplicate' : 'added');
+      const { data } = await axios.post('/api/download', { releaseId: r.id, replace: replace ? { type: selected.type, id: selected.id, title: selected.title } : undefined });
+      mark(replace ? 'replace' : data.duplicate ? 'duplicate' : 'added');
+      if (replace) loadRgTodo();
     } catch (err) {
       mark(err.response?.data?.error || err.message);
     }
   };
 
-  const isSent = r => sent[r.id] === 'added' || sent[r.id] === 'duplicate';
+  // Une version de ce qu'on possède déjà : téléchargée, puis échangée avec l'ancienne par le Rangement.
+  const canSwap = !isGuest && hasRg && swaps.can && !!plex?.available && (plex.versions || []).length > 0;
+  const describe = v => [v.quality, v.codec, v.hdr && 'HDR', v.lang || (v.audio || []).join(', '), t('{size} Go', { size: v.sizeGB })].filter(Boolean).join(' · ');
+  const swap = r => {
+    const lines = [
+      t('Remplacer votre version de « {title} » ?', { title: selected.title }), '',
+      ...plex.versions.map(v => t('Actuelle : {v}', { v: describe(v) + (v.episodes ? ' — ' + t('{n} épisode(s)', { n: v.episodes }) : '') })),
+      t('Nouvelle : {v}', { v: describe(r) }),
+      ...compare(r, plex.versions, summary?.aired), '',
+      ...(selected.type === 'tv' ? [t('Seuls les épisodes contenus dans cette version sont remplacés.')] : []),
+      t('L\'ancienne reste en place jusqu\'à ce que la nouvelle soit arrivée et copiée, puis elle est gardée 7 jours dans la corbeille.')
+    ];
+    if (window.confirm(lines.join('\n'))) handleDownload(r, true);
+  };
+  const mySwaps = selected && !isGuest ? swaps.list.filter(o => o.tv === (selected.type === 'tv') && String(o.tmdb_id) === String(selected.id)) : [];
+  const dropSwap = async o => {
+    if (!o.motif && !window.confirm(t('Ne plus remplacer ? Le téléchargement continue, et votre version actuelle reste en place.'))) return;
+    try { const { data } = await axios.post('/api/rangement/replace/cancel', { id: o.id }); setSwaps(s => ({ ...s, list: data.remplacements || [] })); }
+    catch (e) { setMsg({ type: 'err', text: e.response?.data?.error || e.message }); }
+  };
+
+  const isSent = r => ['added', 'duplicate', 'replace'].includes(sent[r.id]);
   // Un épisode après l'autre : chacun affiche son propre résultat, et un échec n'arrête pas les suivants.
   const grabAll = async items => {
     setBulk(items[0].id);
@@ -1155,12 +1182,15 @@ function App() {
   // Le résultat s'affiche sur le bouton lui-même : un message en haut de page passe inaperçu.
   const grabButton = r => {
     const s = sent[r.id];
-    const done = s === 'added' || s === 'duplicate';
+    const done = isSent(r);
     return (
       <div className="grab">
-        <button onClick={() => handleDownload(r)} disabled={s === 'busy' || done}>
-          {s === 'busy' ? t('⏳ Envoi…') : s === 'added' ? t('✅ Envoyé') : s === 'duplicate' ? t('✅ Déjà dans {client}') : t('📥 Récupérer')}
+        <div className="grabbtns">
+        {canSwap && !done && s !== 'busy' && <button onClick={() => swap(r)}>{t('🔁 Remplacer ma version')}</button>}
+        <button className={canSwap && !done && s !== 'busy' ? 'ghost' : ''} onClick={() => handleDownload(r)} disabled={s === 'busy' || done}>
+          {s === 'busy' ? t('⏳ Envoi…') : s === 'replace' ? t('✅ Remplacement demandé') : s === 'added' ? t('✅ Envoyé') : s === 'duplicate' ? t('✅ Déjà dans {client}') : t('📥 Récupérer')}
         </button>
+        </div>
         {s === 'added' && <div className="small">{t('Sur {srv} dans ~{eta}', { eta: r.estimatedLabel })}</div>}
         {s && s !== 'busy' && !done && <div className="small graberr">{t('Erreur : {msg}', { msg: s })}</div>}
       </div>
@@ -1614,7 +1644,22 @@ function App() {
       {loading && selected && (selected.type === 'movie' || season) && (
         <Loader rows={canGet ? 3 : 0} text={plex ? t('Recherche des versions sur {site}…', { site }) : t('Vérification sur {srv}…')} />
       )}
-      {!isGuest && hasRg && plex && (plex.available || summary?.all) && releases.length > 0 && (
+      {mySwaps.map(o => (
+        <div key={o.id} className="banner warn swap">
+          <div>
+            <b>{o.motif ? t('⚠️ Remplacement à finir vous-même') : t('🔁 Remplacement en cours')}</b>
+            <div className="small name">{o.noms[0]}</div>
+            <div className="small">{o.motif
+              ? t('{why}. Votre version actuelle n\'a pas été touchée : décidez dans le Rangement.', { why: o.motif.charAt(0).toUpperCase() + o.motif.slice(1) })
+              : t('Votre version actuelle est échangée dès que celle-ci est arrivée. Vous serez prévenu.')}</div>
+          </div>
+          <div className="row">
+            {o.motif && <button onClick={() => openTab('rg')}>{t('Ouvrir le Rangement')}</button>}
+            <button className="ghost" onClick={() => dropSwap(o)}>{o.motif ? t('OK, vu') : t('Annuler')}</button>
+          </div>
+        </div>
+      ))}
+      {!isGuest && hasRg && !canSwap && plex && (plex.available || summary?.all) && releases.length > 0 && (
         <div className="small" style={{ margin: '6px 2px' }}>{t('Pour remplacer : récupérez une version, puis choisissez « Remplacer » dans le Rangement. L\'ancienne est gardée 7 jours dans la corbeille.')}</div>
       )}
 

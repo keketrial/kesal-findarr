@@ -432,6 +432,8 @@ pub struct Planner {
     pub series: BTreeMap<Category, Vec<LibEntry>>,
     choices: Mutex<HashMap<String, Choice>>,
     choices_path: PathBuf,
+    /// Fiche déjà connue d'un élément (nom → film ou série, numéro TMDB) : « Remplacer ma version » a été demandé depuis cette fiche.
+    known: Mutex<HashMap<String, (Media, u64)>>,
     /// Dernier état lu chez qBittorrent (None = non configuré ou injoignable).
     qb: Mutex<Option<crate::rangement::qbit::Snapshot>>,
     /// Dernier message d'erreur de qBittorrent (pour l'affichage).
@@ -458,7 +460,7 @@ impl Planner {
         let choices_path = cfg.data_dir.join("choices.json");
         let choices = std::fs::read_to_string(&choices_path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         let movies = MovieIndex::scan(&roots);
-        Planner { cfg, tmdb, movies, series, choices: Mutex::new(choices), choices_path, qb: Mutex::new(None), qb_erreur: Mutex::new(None) }
+        Planner { cfg, tmdb, movies, series, choices: Mutex::new(choices), choices_path, known: Default::default(), qb: Mutex::new(None), qb_erreur: Mutex::new(None) }
     }
 
     /// Même bibliothèques déjà lues, autres réglages (sert aux essais de configuration : pas de nouvelle lecture du NAS).
@@ -472,7 +474,7 @@ impl Planner {
         } else {
             self.movies.clone()
         };
-        Planner { choices_path: self.choices_path.clone(), choices: Mutex::new(self.choices.lock().unwrap().clone()), series: self.series.clone(), movies, cfg, tmdb, qb: Mutex::new(self.qb.lock().unwrap().clone()), qb_erreur: Mutex::new(None) }
+        Planner { choices_path: self.choices_path.clone(), choices: Mutex::new(self.choices.lock().unwrap().clone()), series: self.series.clone(), movies, cfg, tmdb, known: Mutex::new(self.known.lock().unwrap().clone()), qb: Mutex::new(self.qb.lock().unwrap().clone()), qb_erreur: Mutex::new(None) }
     }
 
     /// Films déjà présents (titre lu, année, chemin), pour l'onglet Bibliothèque.
@@ -505,6 +507,10 @@ impl Planner {
             let _ = std::fs::create_dir_all(&self.cfg.data_dir);
             let _ = std::fs::write(&self.choices_path, t);
         }
+    }
+
+    pub fn set_known(&self, m: HashMap<String, (Media, u64)>) {
+        *self.known.lock().unwrap() = m;
     }
 
     /// Fiche déjà choisie à la main pour cette série (toutes saisons confondues), s'il y en a une.
@@ -687,22 +693,31 @@ impl Planner {
         let tmdb_year = known.and_then(|r| r.annee);
         let is_series = known.map_or(rel.is_series_like(), |r| r.media == Media::Tv);
         if !is_series {
-            let dest_root = self.cfg.destinations.get(&Category::Film)?;
-            let existing: Vec<(String, Option<u16>, PathBuf)> = self
-                .movies
+            // d'ordinaire dans les dossiers de films ; sinon dans celui de sa catégorie (dessin animé…), où la nouvelle version ira aussi
+            let elsewhere = match &item.decision {
+                Decision::Doublon { existant, .. } => self.cfg.destinations.iter().find(|(c, d)| **c != Category::Film && existant.parent() == Some(d.as_path()) && !self.cfg.film_libraries.contains(d)),
+                _ => None,
+            };
+            let (category, dest_root) = match elsewhere {
+                Some((c, d)) => (*c, d),
+                None => (Category::Film, self.cfg.destinations.get(&Category::Film)?),
+            };
+            let scanned = elsewhere.map(|(_, d)| tokio::task::block_in_place(|| MovieIndex::scan(&[d.clone()])));
+            let movies = scanned.as_ref().unwrap_or(&self.movies);
+            let existing: Vec<(String, Option<u16>, PathBuf)> = movies
                 .find_all(&titles, tmdb_year.or(rel.year))
                 .into_iter()
-                .chain(self.movies.find_all(&titles, rel.year))
+                .chain(movies.find_all(&titles, rel.year))
                 .map(|(t, y, _, p)| (p.clone(), (t.clone(), *y)))
                 .collect::<BTreeMap<_, _>>()
                 .into_iter()
                 .map(|(p, (t, y))| (t, y, p))
                 .collect();
-            let mut roots = self.cfg.film_libraries.clone();
+            let mut roots = if elsewhere.is_some() { vec![] } else { self.cfg.film_libraries.clone() };
             roots.push(dest_root.clone());
             let years: Vec<Option<u16>> = vec![rel.year, tmdb_year];
             return tokio::task::block_in_place(|| {
-                replace::movie(&replace::Movie { source: &item.source, item_name: &item.nom, existing, roots: &roots, dest_root, category: Category::Film, titles: &titles, years: &years })
+                replace::movie(&replace::Movie { source: &item.source, item_name: &item.nom, existing, roots: &roots, dest_root, category, titles: &titles, years: &years })
             });
         }
         let lib = self.find_series_years(&titles, tmdb_year, rel.year)?;
@@ -916,6 +931,10 @@ impl Planner {
                 }
             }
         }
+        let known = self.known.lock().unwrap().get(&item.nom).copied();
+        if choice.is_none() {
+            choice = known.map(|(media, id)| Choice { media, id, category: None });
+        }
         // Déjà dans la bibliothèque ? Le nom et l'année suffisent, sans même interroger TMDB (et sans ambiguïté d'homonymes).
         if choice.is_none() && per_series.is_none() {
             if rel.is_movie_like() {
@@ -1006,6 +1025,12 @@ impl Planner {
                 return Decision::Doublon { existant: p.clone(), raison: raison.into() };
             }
             let Some(dest_root) = dest_root else { return no_dest() };
+            // « Remplacer ma version » d'un dessin animé, d'un documentaire… : l'ancienne est dans le dossier de sa catégorie.
+            if known.is_some() && cat != Category::Film {
+                if let Some((_, _, _, p)) = tokio::task::block_in_place(|| MovieIndex::scan(&[dest_root.clone()])).find(&names, c.year.or(rel.year)) {
+                    return Decision::Doublon { existant: p.clone(), raison: "déjà présent".into() };
+                }
+            }
             if let Some(fmt) = self.cfg.naming.formats() {
                 return self.name_movie(item, c, &fmt, dest_root, &props);
             }

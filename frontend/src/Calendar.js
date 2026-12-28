@@ -22,6 +22,7 @@ export default function Calendar({ onOpen, listed, onList, memo, onReady }) {
   const [mode, setMode] = useState(memo.mode || 'soon');      // soon = calendrier à venir | new = sorties récentes
   const [type, setType] = useState(memo.type || 'all');
   const [items, setItems] = useState(null);
+  const [failed, setFailed] = useState([]); // plateformes qui n'ont pas répondu
   const [presence, setPresence] = useState({});
   const [err, setErr] = useState(null);
   const [watch, setWatch] = useState({ enabled: true, items: [], log: [] });
@@ -35,12 +36,13 @@ export default function Calendar({ onOpen, listed, onList, memo, onReady }) {
 
   useEffect(() => {
     let stale = false;
-    setItems(null); setErr(null); setPresence({});
+    setItems(null); setErr(null); setPresence({}); setFailed([]);
     axios.get('/api/tmdb/streaming', { params: { platform, when: mode, type } })
       .then(r => {
         if (stale) return;
         const list = r.data.items || [];
         setItems(list);
+        setFailed(r.data.failed || []);
         axios.post('/api/media/presence', { items: list }).then(p => {
           if (stale) return;
           const m = {}; list.forEach((it, i) => { m[keyOf(it)] = p.data.present[i]; });
@@ -230,6 +232,7 @@ export default function Calendar({ onOpen, listed, onList, memo, onReady }) {
       </div>
 
       {err && <div className="banner err">{err}</div>}
+      {failed.length > 0 && <div className="banner warn">{t('Sans réponse pour l\'instant : {list}. Ces titres manquent ci-dessous, revenez dans un moment.', { list: failed.join(', ') })}</div>}
       {!items && !err && <div className="banner">{t('⏳ Chargement…')}</div>}
       {items && items.length === 0 && <div className="small">{t('Rien d\'annoncé pour cette sélection.')}</div>}
 
