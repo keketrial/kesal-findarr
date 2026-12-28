@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.3.17
+
+Corrections trouvées en relisant tout le code des deux versions précédentes.
+
+- **Épisodes oubliés** : après une intégrale (S01-S02), les épisodes à venir d'une saison en cours étaient notés comme déjà pris et n'étaient jamais cherchés.
+- **Annuler un rangement** : l'appli ne le refait plus toute seule à l'analyse suivante. L'élément reste proposé, à vous de le ranger.
+- **Télécharger (mode Manuel)** : fermer l'appli juste après n'interrompt plus l'envoi. Si rien n'a pu partir, la raison s'affiche. Les saisons en pack au-delà de six par clic restent proposées, et un film trouvé avant sa date garde sa mention « Disponible ».
+- **Changer le mode ou la langue** d'un titre pendant une vérification est pris en compte dès le passage suivant.
+- **« Tout masquer »** masque aussi les titres disponibles.
+- **Notification « arrivé dans la bibliothèque »** : envoyée seulement si la copie a réussi. Un élément supprimé ou mis de côté pendant qu'il attendait n'est plus copié.
+- **Demandes des invités** : les réponses d'avant la 2.3.16 ne sont plus annoncées comme des nouveautés, et une demande acceptée une deuxième fois est bien annoncée.
+- **Votre version** : l'image plus petite est signalée aussi pour le 720p et le SD, une intégrale n'est plus comparée au poids d'une seule saison, Plex indique le HDR et les langues des séries, et un fichier de deux épisodes compte pour deux.
+- **Disque démonté** : une bibliothèque soudain vide (il ne reste que le point de montage) est refusée au lieu de remplir le disque système.
+- **Rangement en Manuel** : l'écran et l'assistant IA précisent que les titres suivis en Auto sont rangés tout seuls.
+
 ## 2.3.16
 
 - **Chargement visible** : pendant que les versions, les saisons ou une filmographie arrivent, un rond tourne avec l'étape en cours (« Vérification sur Plex », puis « Recherche des versions »). Avant, la fiche d'un film ou d'une saison avait l'air terminée alors que la recherche continuait.

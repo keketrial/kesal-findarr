@@ -67,7 +67,7 @@ function route() {
 }
 // ---------- sélecteur de mode (en haut) ----------
 const MODES = [["simulation", "🛡️", "Simulation", "Rien n'est écrit : l'appli montre ce qu'elle ferait."],
-  ["manuel", "✋", "Manuel", "Vous validez et rangez chaque élément vous-même."],
+  ["manuel", "✋", "Manuel", "Vous validez et rangez chaque élément vous-même (sauf les titres suivis en Auto dans le calendrier)."],
   ["auto", "⚡", "Auto", "L'appli surveille le dossier d'arrivée et range seule ce qui est sûr."]];
 function renderModeSwitch(st) {
   const cur = st.essai ? "simulation" : st.auto_range ? "auto" : "manuel";
@@ -80,7 +80,7 @@ async function setMode(m) {
     if (!st.dernier_scan) { toast("Lancez d'abord une analyse et regardez la Simulation."); return; }
     const msg = m === "auto"
       ? `Passer en mode AUTO ?\n\nL'appli analysera le dossier d'arrivée toutes les ${st.intervalle_min || 2} min et rangera seule ce qui est sûr (action choisie pour chaque dossier : copier ou déplacer).\n\nUn doublon de MEILLEURE qualité REMPLACE l'ancien : celui-ci part dans une corbeille, vidée après 7 jours.\n\nLes doutes ne sont jamais traités seuls. Chaque action reste annulable.`
-      : `Passer en mode MANUEL ?\n\nRien ne se fera tout seul : vous validez chaque élément avec « Valider et ranger ». Chaque rangement reste annulable.`;
+      : `Passer en mode MANUEL ?\n\nVous validez chaque élément avec « Valider et ranger ». Seule exception : les titres que vous suivez en Auto dans le calendrier sont rangés tout seuls. Chaque rangement reste annulable.`;
     if (!confirm(msg)) return;
   }
   try { await api("/api/rangement/mode", { method: "POST", body: { mode: m, confirm: true } }); toast(m === "simulation" ? "Retour en simulation" : m === "auto" ? "Mode Auto activé" : "Mode Manuel activé"); invalidate(); await refreshStatus(); render(); }

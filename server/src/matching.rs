@@ -128,6 +128,12 @@ impl Owned {
         }
         Owned { quality: quality.into(), codec, size_gb: format!("{:.2}", bytes / 1024f64.powi(3)), audio: seen, hdr, episodes: 0, bytes }
     }
+
+    /// Fichier déjà compté pour un autre épisode : il n'ajoute pas de poids.
+    pub fn weightless(&mut self) {
+        self.bytes = 0.0;
+        self.size_gb = "0.00".into();
+    }
 }
 
 /// Toutes les fiches d'un même titre (un film peut être dans deux bibliothèques) ; à défaut de numéro TMDB, celle que donne `find_in`.

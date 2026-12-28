@@ -26,7 +26,7 @@ fn fake_jellyfin(seen: Arc<Mutex<String>>) -> impl std::future::Future<Output = 
                     json!([{ "Id": "m1", "Name": "Dune", "OriginalTitle": "Dune", "ProductionYear": 2021, "ProviderIds": { "Tmdb": "438631" } }])
                 } })),
                 "/Shows/s1/Episodes" => jres(json!({ "Items": [
-                    { "ParentIndexNumber": 1, "IndexNumber": 1 }, { "ParentIndexNumber": 1, "IndexNumber": 2, "IndexNumberEnd": 3 }, // fichier double E2-E3
+                    { "ParentIndexNumber": 1, "IndexNumber": 1 }, { "ParentIndexNumber": 1, "IndexNumber": 2, "IndexNumberEnd": 3, "MediaSources": [{ "Size": 2147483648u64, "MediaStreams": [{ "Type": "Video", "Codec": "hevc", "Width": 1920, "Height": 1080 }] }] }, // fichier double E2-E3
                     { "ParentIndexNumber": 1, "IndexNumber": 9, "LocationType": "Virtual" },                                          // épisode « manquant » affiché
                     { "ParentIndexNumber": 2, "IndexNumber": 1 }, { "ParentIndexNumber": 0, "IndexNumber": 1 }                         // saison 2 partielle, spécial
                 ] })),
@@ -45,13 +45,17 @@ async fn fake_plex() -> Fake {
         match req.uri().path() {
             "/library/sections" => mc(json!({ "Directory": [{ "key": "1", "type": "movie" }, { "key": "2", "type": "show" }] })),
             "/library/sections/1/all" => mc(json!({ "Metadata": [{ "ratingKey": "10", "title": "Dune", "originalTitle": "Dune", "year": 2021, "Guid": [{ "id": "tmdb://438631" }] }] })),
-            "/library/sections/2/all" => mc(json!({ "Metadata": [{ "ratingKey": "20", "title": "Severance", "year": 2022, "Guid": [{ "id": "tmdb://95396" }] }] })),
+            "/library/sections/2/all" => mc(json!({ "Metadata": [{ "ratingKey": "20", "title": "Severance", "year": 2022, "Guid": [{ "id": "tmdb://95396" }] }, { "ratingKey": "30", "title": "Serie HDR", "year": 2020, "Guid": [{ "id": "tmdb://3030" }] }] })),
             "/library/metadata/10" => mc(json!({ "Metadata": [{ "Media": [{ "videoCodec": "h264", "videoResolution": "1080", "width": 1920, "height": 800, "Part": [{ "size": 8589934592u64, "file": "/x/film.mkv", "Stream": [{ "streamType": 1 }, { "streamType": 2, "languageCode": "fra" }, { "streamType": 2, "languageCode": "eng" }] }] }] }] })),
             "/library/metadata/20/children" => mc(json!({ "Metadata": [{ "index": 1, "ratingKey": "21", "leafCount": 3 }, { "index": 2, "ratingKey": "22", "leafCount": 1 }] })),
             "/library/metadata/21/children" => mc(json!({ "Metadata": [
                 { "index": 1, "Media": [{ "videoCodec": "h264", "width": 1920, "height": 1080, "Part": [{ "size": 1073741824u64 }] }] },
                 { "index": 2, "Media": [{ "videoCodec": "h264", "width": 1920, "height": 1080, "Part": [{ "size": 1073741824u64 }] }] },
                 { "index": 3, "Media": [{ "videoCodec": "hevc", "width": 1920, "height": 1080, "Part": [{ "size": 536870912u64 }] }] }] })),
+            // liste de saison sans détail des pistes, fiches complètes demandées ensemble ; E1-E2 dans un même fichier
+            "/library/metadata/30/children" => mc(json!({ "Metadata": [{ "index": 1, "ratingKey": "31" }] })),
+            "/library/metadata/31/children" => mc(json!({ "Metadata": (1..=3).map(|n| json!({ "index": n, "ratingKey": format!("{}", 310 + n), "Media": [{ "videoCodec": "hevc", "width": 3840, "height": 2160, "Part": [{ "size": 1073741824u64 }] }] })).collect::<Vec<_>>() })),
+            "/library/metadata/311,312,313" => mc(json!({ "Metadata": (1..=3).map(|n| json!({ "ratingKey": format!("{}", 310 + n), "Media": [{ "videoCodec": "hevc", "width": 3840, "height": 2160, "Part": [{ "size": 1073741824u64, "file": if n < 3 { "/x/e01-e02.mkv" } else { "/x/e03.mkv" }, "Stream": [{ "streamType": 1, "colorTrc": "smpte2084" }, { "streamType": 2, "languageCode": "fra" }] }] }] })).collect::<Vec<_>>() })),
             "/library/metadata/22/children" => mc(json!({ "Metadata": [{ "index": 1 }] })),
             _ => status(404),
         }
@@ -224,4 +228,23 @@ async fn demande_deja_sur_le_serveur_de_medias_est_fermee_toute_seule() {
     let rouverte = s.state.requests.list().into_iter().find(|r| r.id == id).unwrap();
     assert_eq!((rouverte.status.as_str(), rouverte.auto), ("pending", false));
     assert_eq!(s.state.sweep_requests().await, 1);
+}
+
+#[tokio::test]
+async fn plex_dit_le_hdr_dune_saison_et_ne_compte_un_fichier_double_quune_fois() {
+    let _g = SERIAL.lock().await;
+    let srv = fake_plex().await;
+    let v = Plex::new().season_versions(&srv.base, "TOK", &q(true, Some("3030"), &["Serie HDR"], None), 1, None).await.unwrap();
+    assert_eq!(serde_json::to_value(&v).unwrap(), json!([{ "quality": "4K", "codec": "H265", "sizeGB": "2.00", "audio": ["FRA"], "hdr": true, "episodes": 3 }]));
+}
+
+#[tokio::test]
+async fn jellyfin_un_fichier_double_compte_pour_ses_deux_episodes() {
+    let _g = SERIAL.lock().await;
+    let srv = fake_jellyfin(Arc::default()).await;
+    let ask = |e| { let (b, j) = (srv.base.clone(), Jellyfin::new()); async move { j.season_versions(&b, "KEY", &q(true, Some("95396"), &["Severance"], None), 1, e).await.unwrap() } };
+    let all = ask(None).await;
+    assert_eq!((all.len(), all[0].episodes, all[0].size_gb.as_str()), (1, 2, "2.00"));
+    let second = ask(Some(3)).await;
+    assert_eq!((second[0].episodes, second[0].size_gb.as_str()), (1, "2.00"));
 }

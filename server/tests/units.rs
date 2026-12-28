@@ -392,3 +392,19 @@ fn langue_vff_h264_avant_vostfr_h265() {
     // Seul le VOSTFR existe : on le garde.
     assert_eq!(best_of(&[vostfr_h265.clone()]).unwrap().name, vostfr_h265.name);
 }
+
+#[test]
+fn les_reponses_davant_la_mise_a_jour_ne_sont_pas_des_nouvelles() {
+    let d = tempfile::tempdir().unwrap();
+    let f = d.path().join("r.json");
+    let old = |id: &str, status: &str| json!({ "id": id, "type": "movie", "tmdbId": id, "title": "T", "status": status, "at": "", "updated": "", "by": [{ "id": "s1", "name": "Sophie", "at": "" }] });
+    std::fs::write(&f, json!([old("1", "done"), old("2", "pending"), old("3", "follow")]).to_string()).unwrap();
+    let rq = Requests::new(f);
+    assert!(rq.mine("s1").iter().all(|r| r["news"] == false));
+    rq.set_status("2", "declined");
+    assert_eq!(rq.mine("s1")[1]["news"], true, "une nouvelle réponse est annoncée");
+    // plus suivi, puis accepté à nouveau : la même réponse est annoncée une deuxième fois
+    rq.unfollowed("movie3");
+    rq.set_status("3", "follow");
+    assert_eq!(rq.mine("s1")[2]["news"], true);
+}

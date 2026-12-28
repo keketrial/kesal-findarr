@@ -137,9 +137,15 @@ impl Jellyfin {
             let Some(id) = found.rating_key.as_deref() else { continue };
             let r = get(base, key, &format!("/Shows/{id}/Episodes"), &[("IsMissing", "false"), ("Fields", "MediaSources")]).await?;
             for e in r["Items"].as_array().into_iter().flatten() {
-                let Some(n) = as_i64(&e["IndexNumber"]).filter(|n| as_i64(&e["ParentIndexNumber"]) == Some(season) && episode.is_none_or(|w| w == *n)) else { continue };
-                if let Some(src) = e["MediaSources"].as_array().and_then(|a| a.first()) {
-                    eps.entry(n).or_insert_with(|| owned_of(src));
+                let Some(n) = as_i64(&e["IndexNumber"]).filter(|_| as_i64(&e["ParentIndexNumber"]) == Some(season)) else { continue };
+                let Some(src) = e["MediaSources"].as_array().and_then(|a| a.first()) else { continue };
+                // un fichier double (E01-E02) compte pour ses deux épisodes, mais son poids une seule fois
+                let mut own = owned_of(src);
+                for k in (n..=n.max(as_i64(&e["IndexNumberEnd"]).unwrap_or(0))).filter(|k| episode.is_none_or(|w| w == *k)) {
+                    if let std::collections::btree_map::Entry::Vacant(slot) = eps.entry(k) {
+                        slot.insert(own.clone());
+                        own.weightless();
+                    }
                 }
             }
         }

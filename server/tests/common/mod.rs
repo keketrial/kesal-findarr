@@ -174,6 +174,8 @@ pub struct World {
     pub progress: Option<HashMap<String, f64>>,
     pub stuck: Vec<String>,
     pub offered: Vec<String>,
+    /// Lenteur de l'indexeur et du client (ms) : laisse le temps d'agir pendant une vérification.
+    pub slow: u64,
 }
 
 pub struct Mock(pub Mutex<World>);
@@ -186,6 +188,12 @@ impl Mock {
     }
     pub fn w(&self) -> std::sync::MutexGuard<'_, World> {
         self.0.lock().unwrap()
+    }
+    async fn drag(&self) {
+        let ms = self.w().slow;
+        if ms > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+        }
     }
 }
 
@@ -209,6 +217,7 @@ impl Deps for Mock {
         Ok(w.movie.clone())
     }
     async fn list_series(&self, _id: &str) -> Res<Vec<Release>> {
+        self.drag().await;
         let mut w = self.w();
         w.calls.push("série".into());
         Ok(w.series.clone())
@@ -217,6 +226,7 @@ impl Deps for Mock {
         Ok(id.as_bytes().to_vec())
     }
     async fn qbit_add(&self, buf: &[u8], _filename: &str) -> Res<Option<Added>> {
+        self.drag().await;
         self.w().taken.push(String::from_utf8_lossy(buf).to_string());
         Ok(Some(Added::Added))
     }

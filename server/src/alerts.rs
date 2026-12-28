@@ -188,7 +188,10 @@ impl Alerts {
     }
 
     pub async fn dismiss_all(&self) {
-        let keys: Vec<String> = self.all().await.iter().filter_map(|a| a["key"].as_str().map(String::from)).collect();
+        // `list` ajoute les titres « disponibles » (mode Manuel) et cache alors leur alerte ordinaire : on masque les deux
+        let mut shown = self.list().await;
+        shown.extend(self.all().await);
+        let keys: Vec<String> = shown.iter().filter_map(|a| a["key"].as_str().map(String::from)).collect();
         {
             let mut d = self.dismissed.lock().unwrap();
             for k in keys {

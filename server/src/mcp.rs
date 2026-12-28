@@ -263,7 +263,7 @@ Checklist (do it step by step, confirming each step with the user before moving 
 6. Naming: explain the presets: keep (original names, default), simple (Title (year) / Series - S01E01 - Episode title), plex (one folder per movie, Season 01), custom (variables {{n}} {{y}} {{ny}} {{s00e00}} {{t}}…). If the user wants renaming, show `rangement_preview_naming` results for the candidate preset and apply it with `rangement_configure` (naming).\n\
 7. Optional: Plex / Jellyfin / Home Assistant notifications (URLs via `rangement_configure`, tokens typed in the web UI), then `rangement_test_services`.\n\
 8. Dry-run review: call `rangement_scan`, then `rangement_plan` (filter by ranger, doublon, a_trier, attendre, ignorer). Walk the user through what the app WOULD do: destinations, renamings, duplicates. For `a_trier` items use `rangement_search_tmdb` and `rangement_choose` after the user picks the right title. Items in `attendre` are still being transferred. Fix the settings and rescan until the user is satisfied.\n\
-9. Only when the user explicitly validates the results: tell them real copies will start, get a clear yes, then call `rangement_set_dry_run` with enabled=false and confirm=\"{CONFIRM_PHRASE}\". Start prudently with a single item (`rangement_run` with `nom`), check it with `rangement_history`, mention `rangement_undo`, then run the rest. Offer `scan_interval_min` / `auto_range` for hands-off operation only if they ask.\n\
+9. Only when the user explicitly validates the results: tell them real copies will start, get a clear yes, then call `rangement_set_dry_run` with enabled=false and confirm=\"{CONFIRM_PHRASE}\". Start prudently with a single item (`rangement_run` with `nom`), check it with `rangement_history`, mention `rangement_undo`, then run the rest. Warn them first that titles followed in Auto mode in the calendar are filed by themselves after each scan as soon as dry-run is off, even without `auto_range`. Offer `scan_interval_min` / `auto_range` for hands-off operation only if they ask.\n\
 \n\
 Resources: kesal://rangement-help (full user guide) and kesal://rangement-settings (current settings)."
     )
@@ -790,7 +790,7 @@ pub async fn call_tool(api: &Api, name: &str, args: &Map<String, Value>) -> Resu
             Ok(if enabled {
                 "Dry-run is now ON: nothing will be copied, moved, renamed or deleted.".into()
             } else {
-                "Dry-run is now OFF: real copies/moves are possible (`rangement_run`, or automatically if auto_range is on). Every filing can be undone with `rangement_undo`.".into()
+                "Dry-run is now OFF: real copies/moves are possible (`rangement_run`, or automatically: every safe item if auto_range is on, and titles followed in Auto mode in the calendar even if it is off). Every filing can be undone with `rangement_undo`.".into()
             })
         }
         "rangement_test_tmdb" => Ok(pretty(&api.post("/api/rangement/tmdb/test", &json!({})).await?)),

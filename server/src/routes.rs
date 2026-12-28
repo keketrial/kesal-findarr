@@ -1134,11 +1134,16 @@ async fn watch_item(State(st): S, Path(key): Path<String>, Body(b): Body) -> Res
 }
 
 async fn watch_fetch(State(st): S, Path(key): Path<String>) -> Response {
-    if st.watcher().fetch(&key).await.is_none() {
+    let Some(got) = st.watcher().fetch(&key).await else {
         return err(StatusCode::CONFLICT, t("Une vérification est en cours, réessayez dans un instant."));
-    }
+    };
     st.alerts().invalidate();
-    json_res(st.watcher().list())
+    let mut v = st.watcher().list();
+    v["downloaded"] = json!(got);
+    if got == 0 {
+        v["problem"] = json!(st.watcher().note(&key)); // rien n'est parti : l'écran dit pourquoi
+    }
+    json_res(v)
 }
 
 async fn watch_remove(State(st): S, Path(key): Path<String>) -> Response {

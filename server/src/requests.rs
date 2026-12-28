@@ -118,7 +118,17 @@ pub struct Requests {
 
 impl Requests {
     pub fn new(file: PathBuf) -> Self {
-        let items = read_json(&file).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+        let raw = read_json(&file).unwrap_or(Value::Null);
+        let mut items: Vec<Request> = serde_json::from_value(raw.clone()).unwrap_or_default();
+        // Fichier d'avant l'annonce des réponses (pas de champ « seen ») : les anciennes réponses ne sont pas des nouvelles.
+        for (r, old) in items.iter_mut().zip(raw.as_array().into_iter().flatten()) {
+            let answer = r.answer();
+            for (b, was) in r.by.iter_mut().zip(old["by"].as_array().into_iter().flatten()) {
+                if was.get("seen").is_none() {
+                    b.seen = answer.into();
+                }
+            }
+        }
         Requests { file, items: Mutex::new(items), last_sweep: Mutex::new(None) }
     }
 
@@ -287,6 +297,7 @@ impl Requests {
         let mut n = 0;
         for r in items.iter_mut().filter(|r| r.status == "follow" && r.key() == key) {
             r.status = "pending".into();
+            r.by.iter_mut().for_each(|b| b.seen.clear()); // la prochaine réponse sera annoncée, même identique
             r.followed = false;
             r.updated = iso_now();
             n += 1;

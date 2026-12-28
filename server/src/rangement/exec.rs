@@ -805,6 +805,10 @@ impl History {
         let last = v.iter().rev().find(|e| e.nom == nom)?;
         (last.statut == "erreur").then(|| now().saturating_sub(last.t))
     }
+    /// Le dernier rangement de cet élément a-t-il été annulé ? (on ne le refait pas tout seul : au propriétaire de décider)
+    pub fn undone(&self, nom: &str) -> bool {
+        self.entries.lock().unwrap().iter().rev().find(|e| e.nom == nom).is_some_and(|e| e.statut == "annule")
+    }
     /// Un remplacement de cet élément a-t-il été annulé ? (en Auto, on ne le refait pas tout seul)
     pub fn replacement_undone(&self, nom: &str) -> bool {
         self.entries.lock().unwrap().iter().any(|e| e.nom == nom && !e.remplaces.is_empty() && e.statut == "annule")

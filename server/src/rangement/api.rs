@@ -280,6 +280,8 @@ async fn run_scan(st: S) {
             let n = items.len();
             *st.planner.write().await = Some(planner);
             *st.items.write().await = items;
+            let c = cfg_now.clone();
+            let _ = tokio::task::spawn_blocking(move || c.destinations.values().for_each(|root| { let _ = library_ready(&c.data_dir, root); })).await;
             {
                 let mut sc = st.scan.lock().unwrap();
                 sc.running = false;
@@ -293,7 +295,7 @@ async fn run_scan(st: S) {
             if !essai {
                 run_followed(st.clone()).await;
                 if auto {
-                    run_ready(st.clone(), None, false).await;
+                    run_ready(st.clone(), None, false, true).await;
                     run_replacements(st.clone()).await;
                 }
             }
@@ -871,7 +873,7 @@ async fn api_run(State(st): State<S>, Json(req): Json<RunReq>) -> R<Value> {
         return Err((StatusCode::FORBIDDEN, "Mode simulation actif : rien n'est écrit. Passez en mode Manuel ou Auto (en haut) quand vous êtes prêt, ou utilisez « Essayer sur cet élément ».".into()));
     }
     let st2 = st.clone();
-    tokio::spawn(async move { run_ready(st2, req.nom, test).await });
+    tokio::spawn(async move { run_ready(st2, req.nom, test, false).await });
     Ok(Json(json!({"demarre": true})))
 }
 
@@ -1001,24 +1003,30 @@ async fn run_followed(st: S) {
         .cloned()
         .collect();
     for it in todo {
-        // après un échec, une heure de pause
-        if st.history.last_error_age(&it.nom).map_or(false, |age| age < 3600) {
+        // après un échec, une heure de pause ; un rangement annulé n'est pas refait tout seul
+        if st.history.undone(&it.nom) || st.history.last_error_age(&it.nom).map_or(false, |age| age < 3600) {
             continue;
         }
         if !st.busy.lock().unwrap().insert(it.nom.clone()) {
             continue;
         }
         let _permit = st.gate.acquire().await;
-        run_one(&st, &it, false).await;
+        let ok = still_listed(&st, &it).await && run_one(&st, &it, false).await;
         st.busy.lock().unwrap().remove(&it.nom);
-        if st.items.read().await.iter().all(|x| x.nom != it.nom || matches!(x.decision, Decision::Fait { .. })) {
+        if ok {
             (follow.ranged)(it.reconnu.as_ref().map_or(it.nom.as_str(), |r| r.titre.as_str()));
         }
     }
 }
 
+/// L'élément attendait peut-être derrière une longue copie : supprimé ou mis de côté entre-temps, on n'y touche plus.
+async fn still_listed(st: &S, it: &Item) -> bool {
+    st.items.read().await.iter().any(|x| x.nom == it.nom && x.entree == it.entree)
+}
+
 /// Range les éléments « À ranger » (un seul si `only` est donné). Une copie à la fois.
-async fn run_ready(st: S, only: Option<String>, test: bool) {
+/// `alone` : l'appli range d'elle-même (mode Auto) ; elle ne refait pas ce que le propriétaire a annulé.
+async fn run_ready(st: S, only: Option<String>, test: bool, alone: bool) {
     let todo: Vec<Item> = st
         .items
         .read()
@@ -1033,6 +1041,9 @@ async fn run_ready(st: S, only: Option<String>, test: bool) {
         if only.is_none() && st.history.last_error_age(&it.nom).map_or(false, |age| age < 3600) {
             continue;
         }
+        if alone && st.history.undone(&it.nom) {
+            continue;
+        }
         {
             let mut b = st.busy.lock().unwrap();
             if !b.insert(it.nom.clone()) {
@@ -1040,19 +1051,22 @@ async fn run_ready(st: S, only: Option<String>, test: bool) {
             }
         }
         let _permit = st.gate.acquire().await;
-        run_one(&st, &it, test).await;
+        if still_listed(&st, &it).await {
+            run_one(&st, &it, test).await;
+        }
         st.busy.lock().unwrap().remove(&it.nom);
     }
 }
 
-async fn run_one(st: &S, it: &Item, test: bool) {
+/// Vrai si l'élément est bien arrivé dans la bibliothèque.
+async fn run_one(st: &S, it: &Item, test: bool) -> bool {
     let cfg = st.cfg.read().await.clone();
     if cfg.essai && !test {
-        return; // double sécurité : en simulation, seul l'essai sur un élément est permis
+        return false; // double sécurité : en simulation, seul l'essai sur un élément est permis
     }
-    let Decision::Ranger { vers, renommages, fichiers: placements, .. } = &it.decision else { return };
+    let Decision::Ranger { vers, renommages, fichiers: placements, .. } = &it.decision else { return false };
     let plan: Vec<(PathBuf, PathBuf)> = placements.iter().map(|p| (p.src.clone(), p.dst.clone())).collect();
-    let Some(mut input) = cfg.inputs.iter().find(|i| i.path == it.entree).cloned() else { return };
+    let Some(mut input) = cfg.inputs.iter().find(|i| i.path == it.entree).cloned() else { return false };
     if test {
         // Essai : toujours une COPIE (l'original reste en place), quoi qu'indique le réglage du dossier d'arrivée.
         input.action = "copy".into();
@@ -1088,7 +1102,7 @@ async fn run_one(st: &S, it: &Item, test: bool) {
                 }
                 drop(items);
                 after_success(st, &cfg, it, cat).await;
-                return;
+                return true;
             }
             Ok(Err(e)) => {
                 last_err = e.to_string();
@@ -1105,17 +1119,68 @@ async fn run_one(st: &S, it: &Item, test: bool) {
     }
     st.log("erreur", format!("Échec du rangement de « {} » : {last_err}", it.nom));
     st.history.add(Entry { id: format!("e-{}", exec::unique_id()), t: now(), nom: it.nom.clone(), titre, categorie: cat, action: Action::from_str(&input.action), vers: vers.clone(), fichiers: vec![], dossiers_crees: vec![], taille_totale: 0, plan: false, remplaces: vec![], statut: "erreur".into(), motif: last_err });
+    false
 }
 
-/// Dossier de destination configuré (et sa catégorie) qui contient `path`.
-/// La bibliothèque d'arrivée doit déjà exister : si elle manque (disque démonté), recréer le dossier ferait copier sur un autre disque.
-fn library_present(cfg: &Config, vers: &Path) -> Result<(), exec::ExecError> {
-    match destination_of(cfg, vers) {
-        Some((_, root)) if !root.is_dir() => Err(exec::ExecError::Io(format!("bibliothèque introuvable : {} (disque démonté ?)", root.display()))),
+/// Les bibliothèques déjà vues avec du contenu (`bibliotheques.json`) : l'une d'elles soudain vide est un disque démonté,
+/// dont il ne reste que le point de montage.
+static LIBRARIES: StdMutex<()> = StdMutex::new(());
+
+fn libraries_file(data_dir: &Path) -> PathBuf {
+    data_dir.join("bibliotheques.json")
+}
+
+fn libraries_seen(data_dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_to_string(libraries_file(data_dir)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+fn libraries_save(data_dir: &Path, seen: &[PathBuf]) {
+    let file = libraries_file(data_dir);
+    let tmp = file.with_extension("json.tmp");
+    if let Err(e) = serde_json::to_string(seen).map_err(std::io::Error::other).and_then(|t| std::fs::write(&tmp, t)).and_then(|_| std::fs::rename(&tmp, &file)) {
+        eprintln!("[erreur] bibliotheques.json non enregistré : {e}");
+    }
+}
+
+/// La bibliothèque est-elle vraiment là ? Retient au passage celles qui ont du contenu.
+fn library_ready(data_dir: &Path, root: &Path) -> Result<(), exec::ExecError> {
+    let absente = |quoi: &str| exec::ExecError::Io(format!("bibliothèque {quoi} : {} (disque démonté ?)", root.display()));
+    if !root.is_dir() {
+        return Err(absente("introuvable"));
+    }
+    let vide = std::fs::read_dir(root).map_err(|_| absente("illisible"))?.next().is_none();
+    let _un_seul = LIBRARIES.lock().unwrap_or_else(|e| e.into_inner());
+    let mut seen = libraries_seen(data_dir);
+    match (vide, seen.iter().any(|p| p == root)) {
+        (true, true) => Err(exec::ExecError::Io(format!("bibliothèque vide alors qu'elle ne l'était pas : {} (disque démonté ? si elle est vraiment vide, créez-y un dossier)", root.display()))),
+        (false, false) => {
+            seen.push(root.to_path_buf());
+            libraries_save(data_dir, &seen);
+            Ok(())
+        }
         _ => Ok(()),
     }
 }
 
+/// Après une annulation : une bibliothèque qui n'avait que cet élément est vide pour de bon.
+fn library_emptied(data_dir: &Path, root: &Path) {
+    if std::fs::read_dir(root).is_ok_and(|mut d| d.next().is_none()) {
+        let _un_seul = LIBRARIES.lock().unwrap_or_else(|e| e.into_inner());
+        let mut seen = libraries_seen(data_dir);
+        seen.retain(|p| p != root);
+        libraries_save(data_dir, &seen);
+    }
+}
+
+/// La bibliothèque d'arrivée doit déjà exister : si elle manque (disque démonté), recréer le dossier ferait copier sur un autre disque.
+fn library_present(cfg: &Config, vers: &Path) -> Result<(), exec::ExecError> {
+    match destination_of(cfg, vers) {
+        Some((_, root)) => library_ready(&cfg.data_dir, &root),
+        None => Ok(()),
+    }
+}
+
+/// Dossier de destination configuré (et sa catégorie) qui contient `path`.
 fn destination_of(cfg: &Config, path: &Path) -> Option<(Category, PathBuf)> {
     cfg.destinations.iter().filter(|(_, root)| path.starts_with(root)).max_by_key(|(_, root)| root.components().count()).map(|(c, r)| (*c, r.clone()))
 }
@@ -1266,7 +1331,17 @@ struct UndoReq {
 async fn api_undo(State(st): State<S>, Json(req): Json<UndoReq>) -> R<Value> {
     let e = st.history.get(&req.id).ok_or_else(|| bad("rangement introuvable"))?;
     let e2 = e.clone();
-    tokio::task::spawn_blocking(move || exec::undo(&e2)).await.map_err(err500)?.map_err(|er| bad(er))?;
+    let cfg = st.cfg.read().await.clone();
+    tokio::task::spawn_blocking(move || {
+        exec::undo(&e2)?;
+        if let Some((_, root)) = destination_of(&cfg, &e2.vers) {
+            library_emptied(&cfg.data_dir, &root);
+        }
+        Ok::<_, exec::ExecError>(())
+    })
+    .await
+    .map_err(err500)?
+    .map_err(|er| bad(er))?;
     st.history.set_status(&req.id, "annule", "annulé à la demande");
     st.log("info", format!("Annulé : « {} »", e.nom));
     Ok(Json(json!({"ok": true})))
@@ -1489,12 +1564,46 @@ mod tests {
         assert!(films.join("Suivi.2020.mkv").exists(), "le titre suivi est rangé");
         assert!(!films.join("Autre.2020.mkv").exists(), "le reste attend (une série n'est pas un film du même numéro)");
         assert_eq!(*told.lock().unwrap(), vec!["Suivi.2020.mkv".to_string()]);
+
+        // annulé par le propriétaire : l'analyse suivante le propose encore, mais rien ne le recopie tout seul
+        let id = st.history.all().last().unwrap().id.clone();
+        assert!(api_undo(State(st.clone()), Json(UndoReq { id })).await.is_ok());
+        *st.items.write().await = vec![film("Suivi.2020.mkv", 1)];
+        run_followed(st.clone()).await;
+        run_ready(st.clone(), None, false, true).await;
+        assert!(!films.join("Suivi.2020.mkv").exists(), "un rangement annulé n'est pas refait");
+        run_ready(st.clone(), Some("Suivi.2020.mkv".into()), false, false).await;
+        assert!(films.join("Suivi.2020.mkv").exists(), "un clic du propriétaire passe toujours");
+
+        // supprimé de la liste pendant qu'il attendait derrière une autre copie : ni copié, ni annoncé
+        let parti = film("Parti.2020.mkv", 1);
+        assert!(!still_listed(&st, &parti).await);
+        // copie impossible : pas d'annonce
+        let mut perdu = film("Perdu.2020.mkv", 1);
+        perdu.source = arrivee.join("n-existe-pas.mkv");
+        *st.items.write().await = vec![perdu];
+        run_followed(st.clone()).await;
+        assert_eq!(told.lock().unwrap().len(), 1, "seule une vraie copie est annoncée");
+    }
+
+    #[test]
+    fn un_point_de_montage_vide_est_refuse() {
+        let t = tempfile::tempdir().unwrap();
+        let (data, series) = (t.path().join("data"), t.path().join("series"));
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::create_dir_all(series.join("Show")).unwrap();
+        assert!(library_ready(&data, &series).is_ok());
+        std::fs::remove_dir(series.join("Show")).unwrap();
+        assert!(library_ready(&data, &series).is_err(), "pleine hier, vide aujourd'hui : disque démonté");
+        library_emptied(&data, &series);
+        assert!(library_ready(&data, &series).is_ok(), "vidée par une annulation : on peut y ranger");
     }
 
     #[test]
     fn une_bibliotheque_demontee_n_est_pas_recreee() {
         let t = tempfile::tempdir().unwrap();
         let mut cfg = default_config();
+        cfg.data_dir = t.path().to_path_buf();
         let series = t.path().join("series");
         cfg.destinations.insert(Category::Serie, series.clone());
         let vers = series.join("Show/S01/e01.mkv");

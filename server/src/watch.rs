@@ -427,7 +427,8 @@ impl Watcher {
         it.insert("onIndexer".into(), json!(false));
         let date = st(it, "date");
         let early = !date.is_empty() && date > today();
-        if early && !Self::signal(it) {
+        // (un film déjà proposé en Manuel garde sa note, et on regarde quand même s'il est arrivé autrement)
+        if early && !Self::signal(it) && it.get("ready").is_none() {
             it.insert("note".into(), json!(self.early_note(it)));
             return Ok(0);
         }
@@ -643,12 +644,19 @@ impl Watcher {
                 retry_at = if retry_at != 0 { retry_at.min(at) } else { at };
                 good_packs.clear(); // pas de pack H265 pour l'instant : on regarde les épisodes
             }
-            if nothing_yet && out >= s.episodes && !good_packs.is_empty() && budget - done >= 1 {
+            if nothing_yet && out >= s.episodes && !good_packs.is_empty() {
                 let best = pick(&good_packs).unwrap();
-                if manual(it) {
-                    let all: Vec<String> = (1..=s.episodes).map(|e| format!("S{}E{}", s.number, e)).collect();
-                    ready.extend(all);
+                // en Manuel : proposé ; au-delà d'un clic, le pack reste proposé
+                let full = budget - done < 1;
+                if manual(it) || (full && st(it, "mode") == "manual") {
+                    ready.extend((1..=s.episodes).map(|e| format!("S{}E{}", s.number, e)));
                     waiting = true;
+                    continue;
+                }
+                if full {
+                    notes.push(t("⏳ File d'attente (plafond de téléchargements atteint)"));
+                    waiting = true;
+                    queued = true;
                     continue;
                 }
                 if let Err(e) = self.grab(&key_of(it), &best, &format!("{} S{} (pack)", st(it, "title"), pad2(&s.number.to_string()))).await {
@@ -658,7 +666,8 @@ impl Watcher {
                 // une intégrale couvre aussi les saisons suivantes : sans les noter, elle serait renvoyée pour chacune
                 let (a, z) = RE_SPAN.captures(&best.name).map(|c| (c[1].parse().unwrap_or(s.number), c[2].parse().unwrap_or(s.number))).unwrap_or((s.number, s.number));
                 for k in details.seasons.iter().filter(|k| k.number == s.number || (k.number >= a && k.number <= z && !k.upcoming)) {
-                    for e in 1..=k.episodes {
+                    // une autre saison encore en cours : ses épisodes à venir ne sont pas dans l'intégrale
+                    for e in 1..=(if k.number == s.number { k.episodes } else { k.aired }) {
                         grabbed.push(format!("S{}E{}", k.number, e));
                     }
                 }
@@ -790,6 +799,7 @@ impl Watcher {
     /// Vérifie un titre et enregistre le résultat. `go` : le propriétaire a demandé le téléchargement d'un titre en mode Manuel.
     async fn check_one(&self, key: &str, budget: i64, go: bool) -> i64 {
         let Some(mut it) = self.state.lock().unwrap().items.iter().find(|i| key_of(i) == key).cloned() else { return 0 };
+        let before = it.clone();
         if b(&it, "done") {
             return 0; // jamais de nouveau téléchargement pour un titre déjà récupéré
         }
@@ -804,18 +814,38 @@ impl Watcher {
             Err(e) => {
                 it.insert("note".into(), json!(format!("⚠️ {}", e.msg)));
                 it.insert("hit".into(), json!(true)); // à refaire au prochain passage
+                // ce qui est parti avant l'erreur n'est plus à proposer
+                let gone = it.get("grabbed").and_then(|g| g.as_array()).cloned().unwrap_or_default();
+                if let Some(ready) = it.get_mut("ready").and_then(|r| r.as_array_mut()) {
+                    ready.retain(|x| !gone.contains(x));
+                    if ready.is_empty() {
+                        it.remove("ready");
+                    }
+                }
                 0
             }
         };
         it.insert("checked".into(), json!(iso_now()));
         let mut s = self.state.lock().unwrap();
         if let Some(slot) = s.items.iter_mut().find(|i| key_of(i) == key) {
-            // le mode et la langue ont pu changer pendant la recherche : ils restent ceux choisis en dernier
-            for k in ["mode", "lang"] {
+            // le mode, la langue et la première saison ont pu changer pendant la recherche : ils restent ceux choisis en dernier,
+            // et le titre est cherché à nouveau au prochain passage
+            let mut changed = false;
+            for k in ["mode", "lang", "sinceSeason"] {
+                changed |= slot.get(k) != before.get(k);
                 match slot.get(k) {
                     Some(v) => it.insert(k.into(), v.clone()),
                     None => it.remove(k),
                 };
+            }
+            if changed && st(&it, "type") == "tv" {
+                it.insert("done".into(), json!(false));
+            }
+            if changed || (b(slot, "hit") && !b(&before, "hit")) {
+                it.insert("hit".into(), json!(true));
+            }
+            if !manual(&it) {
+                it.remove("ready");
             }
             *slot = it;
         }
@@ -823,14 +853,24 @@ impl Watcher {
     }
 
     /// Bouton « Télécharger » d'un titre en mode Manuel : prend tout ce qui est disponible. None : une vérification est déjà en cours.
-    pub async fn fetch(&self, key: &str) -> Option<i64> {
-        if self.running.swap(true, Ordering::SeqCst) {
-            return None;
-        }
-        let _running = Running(&self.running);
-        let got = self.check_one(key, MAX_PER_RUN, true).await;
-        self.save();
-        Some(got)
+    /// Le travail continue même si l'appli est fermée entre-temps : sinon on oublierait ce qui vient d'être envoyé.
+    pub async fn fetch(self: &Arc<Self>, key: &str) -> Option<i64> {
+        let (w, key) = (self.clone(), key.to_string());
+        let task = tokio::spawn(async move {
+            if w.running.swap(true, Ordering::SeqCst) {
+                return None;
+            }
+            let _running = Running(&w.running);
+            let got = w.check_one(&key, MAX_PER_RUN, true).await;
+            w.save();
+            Some(got)
+        });
+        task.await.unwrap_or(Some(0))
+    }
+
+    /// Ce que le suivi dit d'un titre (« 📥 Téléchargé… », « ⚠️ … »).
+    pub fn note(&self, key: &str) -> String {
+        self.state.lock().unwrap().items.iter().find(|i| key_of(i) == key).map(|i| st(i, "note")).unwrap_or_default()
     }
 
     /// Mode (« auto » ou « manual ») et langue (vide = réglage général) d'un titre suivi. Faux s'il n'est pas suivi.

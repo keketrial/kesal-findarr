@@ -141,15 +141,35 @@ impl Plex {
     pub async fn season_versions(&self, base: &str, token: &str, q: &Query, season: i64, episode: Option<i64>) -> Res<Vec<Owned>> {
         let lib = self.library(base, token, true).await?;
         let mut eps: std::collections::BTreeMap<i64, Owned> = Default::default();
+        let mut files = std::collections::HashSet::new();
         for found in all_matching(&lib, q.tmdb_id.as_deref(), &q.titles, q.year.as_deref(), true) {
             let Some(key) = found.rating_key.as_deref() else { continue };
             let seasons = get(base, token, &format!("/library/metadata/{key}/children"), &[]).await?;
             let Some(sn) = arr(container(&seasons), "Metadata").iter().find(|x| as_i64(&x["index"]) == Some(season)) else { continue };
             let kids = get(base, token, &format!("/library/metadata/{}/children", js_str(&sn["ratingKey"])), &[]).await?;
-            for e in arr(container(&kids), "Metadata") {
-                let Some(n) = as_i64(&e["index"]).filter(|n| episode.is_none_or(|w| w == *n)) else { continue };
-                if let Some(media) = arr(e, "Media").first() {
-                    eps.entry(n).or_insert_with(|| owned_of(media));
+            let list: Vec<&Value> = arr(container(&kids), "Metadata").iter().filter(|e| as_i64(&e["index"]).is_some_and(|n| episode.is_none_or(|w| w == n))).collect();
+            // La liste d'une saison ne dit ni le HDR ni les langues : on relit les fiches complètes, toutes ensemble.
+            let mut full: HashMap<String, Value> = HashMap::new();
+            for some in list.chunks(100) {
+                let ids = some.iter().map(|e| js_str(&e["ratingKey"])).filter(|k| !k.is_empty()).collect::<Vec<_>>().join(",");
+                if ids.is_empty() {
+                    continue;
+                }
+                match get(base, token, &format!("/library/metadata/{ids}"), &[]).await {
+                    Ok(r) => full.extend(arr(container(&r), "Metadata").iter().map(|m| (js_str(&m["ratingKey"]), m.clone()))),
+                    Err(e) => eprintln!("plex : détail des épisodes illisible, liste simple utilisée ({})", e.msg),
+                }
+            }
+            for e in list {
+                let Some(n) = as_i64(&e["index"]) else { continue };
+                let key = js_str(&e["ratingKey"]);
+                let media = full.get(&key).and_then(|m| arr(m, "Media").first()).or_else(|| arr(e, "Media").first());
+                if let (Some(media), std::collections::btree_map::Entry::Vacant(slot)) = (media, eps.entry(n)) {
+                    let mut own = owned_of(media);
+                    if !files.insert(file_of(media, &format!("{key}-{n}"))) {
+                        own.weightless(); // fichier double (E01-E02) : son poids ne compte qu'une fois
+                    }
+                    slot.insert(own);
                 }
             }
         }

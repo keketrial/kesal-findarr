@@ -81,6 +81,7 @@ const kindName = type => (type === 'tv' ? t('Série') : t('Film'));
 const daysSince = d => Math.max(0, Math.round((Date.parse(new Date().toISOString().slice(0, 10)) - Date.parse(d)) / 86400000));
 // Par rapport à la version qu'on a déjà : ce que celle-ci changerait (la meilleure des nôtres sert de référence).
 const RES_RANK = { '4K': 4, '1080p': 3, '720p': 2, SD: 1 };
+const SPAN = /\bS\d{1,2}\s?[-–_.]\s?S\d{1,2}\b/i; // intégrale : « S01-S05 »
 const CODEC_RANK = { AV1: 3, H265: 2, H264: 1 };
 function compare(r, owned, aired) {
   if (!owned || !owned.length) return [];
@@ -88,7 +89,9 @@ function compare(r, owned, aired) {
   const series = !!owned[0].episodes;
   const best = series ? owned[0] : [...owned].sort((a, b) => (RES_RANK[b.quality] || 0) - (RES_RANK[a.quality] || 0) || (CODEC_RANK[b.codec] || 0) - (CODEC_RANK[a.codec] || 0))[0];
   const out = [];
-  const res = RES_RANK[r.quality], had = RES_RANK[best.quality];
+  const had = RES_RANK[best.quality];
+  // « SD/720p » : le nom ne dit pas lequel des deux. On sait seulement que c'est moins bien que du 1080p.
+  const res = r.quality === 'SD/720p' ? (had > 2 ? 2 : had) : RES_RANK[r.quality];
   if (res && had && res !== had) out.push(res > had ? t('▲ Meilleure image') : t('▼ Image plus petite'));
   const codec = CODEC_RANK[r.codec], old = CODEC_RANK[best.codec];
   if (codec && old && codec > old) out.push(t('▲ Meilleur codec'));
@@ -98,7 +101,7 @@ function compare(r, owned, aired) {
   let ref = null;
   if (!series) ref = Number(best.sizeGB);
   else if (r.kind === 'episode') ref = total / count;
-  else if (r.kind === 'pack' && aired && count >= aired) ref = total;
+  else if (r.kind === 'pack' && !SPAN.test(r.title) && aired && count >= aired) ref = total;
   const diff = Number(r.sizeGB) - ref;
   if (ref !== null && Math.abs(diff) >= 0.1) out.push(t(diff < 0 ? '{size} Go de moins' : '{size} Go de plus', { size: Math.abs(diff).toFixed(1) }));
   return out;
@@ -544,7 +547,11 @@ function App() {
   const [getting, setGetting] = useState(false);
   const getAlert = async a => {
     setGetting(true);
-    try { await axios.post(`/api/watch/${a.watch}/get`); loadAlerts(); }
+    try {
+      const { data } = await axios.post(`/api/watch/${a.watch}/get`);
+      setMsg(data.problem ? { type: 'err', text: `${a.title} : ${data.problem}` } : null);
+      loadAlerts();
+    }
     catch (e) { setMsg({ type: 'err', text: e.response?.data?.error || e.message }); }
     setGetting(false);
   };

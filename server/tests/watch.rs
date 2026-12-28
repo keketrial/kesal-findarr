@@ -459,3 +459,76 @@ async fn un_clic_prend_six_episodes_et_propose_toujours_le_reste() {
     assert_eq!(s.w.fetch("tv7").await, Some(2));
     assert!(s.w.list()["items"][0].get("ready").is_none());
 }
+
+#[tokio::test]
+async fn une_integrale_ne_couvre_pas_les_episodes_a_venir() {
+    let s = setup(8, false);
+    let season = |n: i64, aired: i64| Season { number: n, name: json!(format!("Saison {n}")), episodes: 8, year: String::new(), air_date: String::new(), upcoming: false, aired };
+    s.mock.w().tv.insert("7".into(), TvDetails { id: json!("7"), last: None, seasons: vec![season(1, 8), season(2, 3)] });
+    s.w.add(&json!({ "id": 7, "type": "tv", "title": "Serie", "season": 1 })).await.unwrap();
+    s.mock.w().series = vec![rel("S.S01-S02.MULTi.VFF.1080p.H265")];
+    assert_eq!(s.pass(true).await.1.len(), 1);
+    s.mock.w().tv.insert("7".into(), TvDetails { id: json!("7"), last: None, seasons: vec![season(1, 8), season(2, 4)] });
+    s.mock.w().series = vec![rel("S.S02E04.MULTi.VFF.1080p.H265")];
+    assert_eq!(s.pass(true).await.1, vec!["S.S02E04.MULTi.VFF.1080p.H265"], "l'épisode 4 sort plus tard : il est pris");
+}
+
+#[tokio::test]
+async fn les_packs_au_dela_de_six_restent_proposes() {
+    let s = setup(8, false);
+    let season = |n: i64| Season { number: n, name: json!(format!("Saison {n}")), episodes: 8, year: String::new(), air_date: String::new(), upcoming: false, aired: 8 };
+    s.mock.w().tv.insert("7".into(), TvDetails { id: json!("7"), last: None, seasons: (1..=8).map(season).collect() });
+    s.w.add(&json!({ "id": 7, "type": "tv", "title": "Serie", "season": 1 })).await.unwrap();
+    s.w.set_item("tv7", &json!({ "mode": "manual" }));
+    s.mock.w().series = (1..=8).map(|n| rel(&format!("S.S0{n}.MULTi.VFF.1080p.H265"))).collect();
+    s.pass(true).await;
+    assert_eq!(s.w.fetch("tv7").await, Some(6));
+    assert_eq!(s.w.list()["items"][0]["ready"].as_array().unwrap().len(), 16, "S07 et S08 restent proposées");
+    assert_eq!(s.w.fetch("tv7").await, Some(2));
+}
+
+#[tokio::test]
+async fn un_film_propose_avant_sa_date_garde_sa_note() {
+    let s = setup(0, true);
+    s.w.add(&json!({ "id": 1, "type": "movie", "title": "Film", "date": "2999-01-01" })).await.unwrap();
+    s.w.set_item("movie1", &json!({ "mode": "manual" }));
+    s.mock.w().movie = vec![rel("F.MULTi.VFF.1080p.H265")];
+    s.pass(true).await;
+    let note = s.w.list()["items"][0]["note"].clone();
+    assert!(note.as_str().unwrap().contains("Disponible"), "{note}");
+    s.pass(false).await;
+    assert_eq!(s.w.list()["items"][0]["note"], note);
+    assert_eq!(s.w.note("movie1"), note.as_str().unwrap());
+}
+
+#[tokio::test]
+async fn changer_de_mode_pendant_une_verification_compte() {
+    let s = setup(1, false);
+    s.w.add(&json!({ "id": 7, "type": "tv", "title": "Serie", "season": 1 })).await.unwrap();
+    s.w.set_item("tv7", &json!({ "mode": "manual" }));
+    s.mock.w().series = vec![rel("S.S01E01.MULTi.VFF.1080p.H265")];
+    s.mock.w().slow = 80;
+    let w = s.w.clone();
+    let run = tokio::spawn(async move { w.run_once(true).await });
+    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+    s.w.set_item("tv7", &json!({ "mode": "auto" }));
+    run.await.unwrap();
+    assert!(s.w.list()["items"][0].get("ready").is_none(), "en Auto, plus rien à proposer");
+    assert_eq!(s.pass(false).await.1, vec!["S.S01E01.MULTi.VFF.1080p.H265"], "pris dès le passage suivant, sans rien de neuf dans le flux");
+}
+
+#[tokio::test]
+async fn fermer_lappli_ninterrompt_pas_un_telechargement_demande() {
+    let s = setup(3, false);
+    s.w.add(&json!({ "id": 7, "type": "tv", "title": "Serie", "season": 1 })).await.unwrap();
+    s.w.set_item("tv7", &json!({ "mode": "manual" }));
+    s.mock.w().series = (1..=3).map(|e| rel(&format!("S.S01E0{e}.MULTi.VFF.1080p.H265"))).collect();
+    s.pass(true).await;
+    s.mock.w().slow = 20;
+    // la page se ferme : la demande est abandonnée en cours de route
+    assert!(tokio::time::timeout(std::time::Duration::from_millis(50), s.w.fetch("tv7")).await.is_err());
+    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    let item = s.w.list()["items"][0].clone();
+    assert_eq!(item["grabbed"], json!(["S1E1", "S1E2", "S1E3"]), "tout ce qui est parti est noté");
+    assert!(item.get("ready").is_none());
+}

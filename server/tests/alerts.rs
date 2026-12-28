@@ -200,3 +200,12 @@ async fn serie_terminee_reveillee_en_tache_de_fond_par_un_nouvel_episode() {
     s.alerts.wake_finished().await;
     assert_eq!(s.watcher.items()[1]["done"], false);
 }
+
+#[tokio::test]
+async fn tout_masquer_vaut_aussi_pour_les_titres_disponibles() {
+    let s = setup(vec![tv(json!({ "mode": "manual", "ready": ["S3E5"] }))]);
+    s.set("1", details(3, 5, day(-1), None));
+    assert_eq!(keys(&s.alerts.list().await), vec!["ready:tv1:S3E5"]);
+    s.alerts.dismiss_all().await;
+    assert!(s.alerts.list().await.is_empty());
+}

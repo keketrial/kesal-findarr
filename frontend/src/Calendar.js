@@ -73,7 +73,10 @@ export default function Calendar({ onOpen, listed, onList, memo, onReady }) {
   };
   const fetchNow = async it => {
     setBusy(true);
-    try { setWatch((await axios.post(`/api/watch/${keyOf(it)}/get`)).data); } catch (e) { setErr(e.response?.data?.error || e.message); }
+    try {
+      const { data } = await axios.post(`/api/watch/${keyOf(it)}/get`);
+      setWatch(data); setErr(data.problem ? `${it.title} : ${data.problem}` : null);
+    } catch (e) { setErr(e.response?.data?.error || e.message); }
     setBusy(false);
   };
   const toggleAuto = async () => setWatch((await axios.post('/api/watch/enabled', { enabled: !watch.enabled })).data);
