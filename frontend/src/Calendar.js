@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useContext, useRef } from 'rea
 import axios from 'axios';
 import { t, locale } from './i18n';
 import { SiteContext, AccessContext } from './site';
+import Countries, { countryName, flag } from './Countries';
 
 const PLATFORMS = [['all', t('Toutes')], ['netflix', 'Netflix'], ['prime', 'Prime Video'], ['disney', 'Disney+'], ['apple', 'Apple TV+'], ['canal', 'Canal+'], ['paramount', 'Paramount+']];
 
@@ -11,6 +12,7 @@ const longDate = d => {
   return dt.toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long', year: dt.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
 };
 const shortDate = d => (d ? d.split('-').reverse().join('/') : '');
+const dayMonth = d => new Date(d + 'T12:00:00').toLocaleDateString(locale(), { day: '2-digit', month: '2-digit' });
 const keyOf = it => it.type + it.id;
 
 // listed : clés (type + id) des titres de la liste d'un invité (null pour le propriétaire) ; onList(item) l'ajoute ou la retire.
@@ -23,6 +25,8 @@ export default function Calendar({ onOpen, listed, onList, memo, onReady }) {
   const [type, setType] = useState(memo.type || 'all');
   const [items, setItems] = useState(null);
   const [failed, setFailed] = useState([]); // plateformes qui n'ont pas répondu
+  const [countries, setCountries] = useState([]); // pays dont les sorties sont affichées
+  const [reload, setReload] = useState(0);        // le choix de pays a changé
   const [presence, setPresence] = useState({});
   const [err, setErr] = useState(null);
   const [watch, setWatch] = useState({ enabled: true, items: [], log: [] });
@@ -43,6 +47,7 @@ export default function Calendar({ onOpen, listed, onList, memo, onReady }) {
         const list = r.data.items || [];
         setItems(list);
         setFailed(r.data.failed || []);
+        setCountries(r.data.countries || []);
         axios.post('/api/media/presence', { items: list }).then(p => {
           if (stale) return;
           const m = {}; list.forEach((it, i) => { m[keyOf(it)] = p.data.present[i]; });
@@ -51,7 +56,7 @@ export default function Calendar({ onOpen, listed, onList, memo, onReady }) {
       })
       .catch(e => { if (!stale) setErr(e.response?.data?.error || e.message); });
     return () => { stale = true; };
-  }, [platform, mode, type]);
+  }, [platform, mode, type, reload]);
 
   useEffect(() => { Object.assign(memo, { platform, mode, type }); }, [memo, platform, mode, type]);
   const ready = useRef(onReady);
@@ -112,6 +117,9 @@ export default function Calendar({ onOpen, listed, onList, memo, onReady }) {
         </div>
         <div className="psub"><span className={'badge ' + (it.type === 'tv' ? 'h265' : '')}>{it.type === 'tv' ? t('Série') : t('Film')}</span> {mode === 'new' ? shortDate(it.date) : ''}</div>
         {it.tag && <div className="small eptag">{it.tag}</div>}
+        {countries.length > 1 && Object.keys(it.dates || {}).length > 0 && (
+          <div className="small cdates">{countries.filter(c => it.dates[c]).map(c => <span key={c} title={countryName(c)}>{flag(c)} {dayMonth(it.dates[c])}</span>)}</div>
+        )}
         <div className="pfs">{(it.platforms || []).map(n => <span key={n} className={'pf pf-' + n.split(/[ +]/)[0].toLowerCase()}>{n}</span>)}</div>
         {p && (p.present ? <div className="plexb ok">✅ {it.type === 'tv' ? t('Série sur {srv}') : t('Déjà sur {srv}')}</div> : null)}
         {guest ? (listed && (listed.has(keyOf(it))
@@ -222,6 +230,7 @@ export default function Calendar({ onOpen, listed, onList, memo, onReady }) {
       </>}
 
       <h2>{mode === 'soon' ? t('Calendrier des sorties') : t('Sorties récentes')}</h2>
+      <Countries onChange={() => setReload(n => n + 1)} />
       <div className="row filters" style={{ gap: 8, marginBottom: 10 }}>
         {[['soon', t('📅 À venir')], ['new', t('🆕 Récentes')]].map(([k, l]) => <button key={k} className={'chipbtn' + (mode === k ? ' on' : '')} onClick={() => setMode(k)}>{l}</button>)}
         <span style={{ width: 10 }} />

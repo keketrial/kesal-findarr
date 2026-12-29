@@ -6,8 +6,9 @@ use futures::future::{join_all, try_join_all};
 use indexmap::IndexMap;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
-use std::collections::HashSet;
-use std::sync::RwLock;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, RwLock};
+use std::time::{Duration, Instant};
 use unicode_normalization::UnicodeNormalization;
 
 const IMG: &str = "https://image.tmdb.org/t/p/w185";
@@ -17,12 +18,17 @@ pub struct Tmdb {
     lang: RwLock<String>,
     region: RwLock<String>,
     base: RwLock<String>,
+    /// Fiches lues pour le calendrier, gardées un moment : elles sont les mêmes d'un pays et d'une plateforme à l'autre.
+    sheets: Mutex<HashMap<String, (Instant, Value)>>,
 }
+
+const SHEET_TTL: Duration = Duration::from_secs(30 * 60);
+const MAX_SHEETS: usize = 1500;
 
 impl Tmdb {
     pub fn new() -> Self {
         let base = std::env::var("TMDB_API_URL").unwrap_or_else(|_| "https://api.themoviedb.org/3".to_string());
-        Tmdb { lang: RwLock::new("fr-FR".into()), region: RwLock::new("FR".into()), base: RwLock::new(base.trim_end_matches('/').to_string()) }
+        Tmdb { lang: RwLock::new("fr-FR".into()), region: RwLock::new("FR".into()), base: RwLock::new(base.trim_end_matches('/').to_string()), sheets: Mutex::new(HashMap::new()) }
     }
     /// Adresse de l'API (pour les tests : un faux TMDB).
     pub fn set_base(&self, url: &str) {
@@ -65,6 +71,27 @@ impl Tmdb {
             Err(e) if e.status == Some(401) => Err(AppError::new(t("Clé TMDB invalide"))),
             Err(e) => Err(AppError::new(tf("Erreur TMDB : {msg}", &[("msg", &e.msg)]))),
         }
+    }
+
+    /// Une fiche du calendrier. `fields` : ce qu'on en garde.
+    async fn sheet(&self, key: &str, path: &str, fields: &[&str]) -> Res<Value> {
+        let id = format!("{}{path}", self.lang());
+        if let Some((at, v)) = self.sheets.lock().unwrap().get(&id) {
+            if at.elapsed() < SHEET_TTL {
+                return Ok(v.clone());
+            }
+        }
+        let full = self.get(key, path, &[]).await?;
+        let v = Value::Object(fields.iter().map(|f| (f.to_string(), full[*f].clone())).collect());
+        let mut sheets = self.sheets.lock().unwrap();
+        if sheets.len() >= MAX_SHEETS {
+            sheets.retain(|_, (at, _)| at.elapsed() < SHEET_TTL);
+            if sheets.len() >= MAX_SHEETS {
+                sheets.clear();
+            }
+        }
+        sheets.insert(id, (Instant::now(), v.clone()));
+        Ok(v)
     }
 
     // ---------------------------------------------------------------- recherche
@@ -294,12 +321,12 @@ impl Tmdb {
 
     // ---------------------------------------------------------------- streaming
 
-    /// Séries d'une plateforme ayant des épisodes dans la période.
-    ///  - récentes : au catalogue en France ET venant de la chaîne de la plateforme ou d'un partenaire ;
+    /// Séries d'une plateforme ayant des épisodes dans la période, dans le pays `region`.
+    ///  - récentes : au catalogue du pays ET venant de la chaîne de la plateforme ou d'un partenaire ;
     ///  - à venir : annonces de la chaîne de la plateforme (sans pays, donc filtrées par langue), plus les épisodes
-    ///    des partenaires déjà au catalogue en France.
+    ///    des partenaires déjà au catalogue du pays.
     /// TMDB ne donne pas l'épisode avec la liste : on lit chaque fiche.
-    pub async fn series_episodes(&self, key: &str, pf: &Platform, when: &str) -> Res<Vec<Value>> {
+    pub async fn series_episodes(&self, key: &str, pf: &Platform, when: &str, region: &str) -> Res<Vec<Value>> {
         let new = when == "new";
         let range: Vec<(&str, String)> = if new {
             vec![("air_date.gte", iso_day(-45)), ("air_date.lte", iso_day(0))]
@@ -309,11 +336,11 @@ impl Tmdb {
         // Journaux, talk-shows et feuilletons écartés : ils rempliraient la liste.
         let mut base = range;
         base.push(("sort_by", "popularity.desc".into()));
-        base.push(("timezone", timezone_of(&self.region()).into()));
+        base.push(("timezone", timezone_of(region).into()));
         base.push(("without_genres", "10763,10767,10766".into()));
-        let in_france = |base: &Vec<(&'static str, String)>| {
+        let in_country = |base: &Vec<(&'static str, String)>| {
             let mut p = base.clone();
-            p.push(("watch_region", self.region()));
+            p.push(("watch_region", region.to_string()));
             p.push(("with_watch_monetization_types", "flatrate".into()));
             p.push(("with_watch_providers", pf.id.to_string()));
             p
@@ -321,7 +348,7 @@ impl Tmdb {
         let join = |ids: Vec<i64>| ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join("|");
         let mut queries: Vec<(bool, Vec<(&str, String)>)> = Vec::new();
         if new {
-            let mut p = in_france(&base);
+            let mut p = in_country(&base);
             let mut all = vec![pf.net];
             all.extend(pf.partners);
             p.push(("with_networks", join(all)));
@@ -331,7 +358,7 @@ impl Tmdb {
             p.push(("with_networks", pf.net.to_string()));
             queries.push((false, p));
             if !pf.partners.is_empty() {
-                let mut p = in_france(&base);
+                let mut p = in_country(&base);
                 p.push(("with_networks", join(pf.partners.to_vec())));
                 queries.push((true, p));
             }
@@ -373,7 +400,7 @@ impl Tmdb {
         let out = join_all(list.into_iter().map(|(r, scoped)| {
             let (langs, min_new, min_soon, max_soon) = (&langs, &min_new, &min_soon, &max_soon);
             async move {
-                let d = self.get(key, &format!("/tv/{}", js_str(&r["id"])), &[]).await.ok()?;
+                let d = self.sheet(key, &format!("/tv/{}", js_str(&r["id"])), &["last_episode_to_air", "next_episode_to_air", "original_language", "first_air_date"]).await.ok()?;
                 let e = if new { d.get("last_episode_to_air") } else { d.get("next_episode_to_air") }.filter(|v| v.is_object())?;
                 let air = s(e, "air_date")?;
                 let season = as_i64(&e["season_number"]).filter(|n| *n != 0)?;
@@ -413,12 +440,15 @@ impl Tmdb {
     }
 
     /// Sorties d'une plateforme : when = 'new' (récentes, les plus populaires d'abord)
-    /// ou 'soon' (annoncées, par date). kind = 'all' | 'movie' | 'tv'.
-    pub async fn streaming(&self, key: &str, platform: &str, when: &str, kind: &str) -> Res<Vec<Value>> {
+    /// ou 'soon' (annoncées, par date). kind = 'all' | 'movie' | 'tv'. region = le pays dont on veut les sorties.
+    /// « dates » : la date de sortie du film dans ce pays, si TMDB la donne.
+    pub async fn streaming(&self, key: &str, platform: &str, when: &str, kind: &str, region: &str) -> Res<Vec<Value>> {
         let pf = platform_of(platform).ok_or_else(|| AppError::new(t("Plateforme inconnue")))?;
         Self::key_ok(key)?;
+        if platform == "canal" && !CANAL.contains(&region) {
+            return Ok(vec![]);
+        }
         let new = when == "new";
-        let region = self.region();
         let mut all: Vec<Value> = Vec::new();
         let movies = async {
             if kind == "tv" {
@@ -432,14 +462,14 @@ impl Tmdb {
             let (lo, hi) = if new { (iso_day(-60), iso_day(0)) } else { (iso_day(0), iso_day(240)) };
             let sort = if new { "popularity.desc" } else { "primary_release_date.asc" };
             let common: Vec<(&str, String)> = vec![
-                ("watch_region", region.clone()),
+                ("watch_region", region.to_string()),
                 ("with_watch_monetization_types", "flatrate".into()),
                 ("include_adult", "false".into()),
                 ("with_watch_providers", pf.id.to_string()),
                 ("sort_by", sort.into()),
             ];
             let mut by_country = common.clone();
-            by_country.push(("region", region.clone()));
+            by_country.push(("region", region.to_string()));
             by_country.push(("with_release_type", "2|3|4".into()));
             by_country.push(("release_date.gte", lo.clone()));
             by_country.push(("release_date.lte", hi.clone()));
@@ -463,24 +493,26 @@ impl Tmdb {
             }
             rows.truncate(40);
             // La date de sortie dans le pays vient de la fiche « release_dates » ; sans elle, on garde la date mondiale.
-            let region_ref = &region;
             let (lo_ref, hi_ref) = (&lo, &hi);
             Ok(join_all(rows.into_iter().map(|mut x| async move {
                 // Ces demandes partent toutes ensemble : un refus passager de TMDB mérite un second essai.
                 let path = format!("/movie/{}/release_dates", js_str(&x["id"]));
-                let mut answer = self.get(key, &path, &[]).await;
+                let mut answer = self.sheet(key, &path, &["results"]).await;
                 if answer.is_err() {
                     tokio::time::sleep(std::time::Duration::from_millis(700)).await;
-                    answer = self.get(key, &path, &[]).await;
+                    answer = self.sheet(key, &path, &["results"]).await;
                 }
                 let local = match answer {
-                    Ok(d) => release_date_in(&d, region_ref, lo_ref, hi_ref),
+                    Ok(d) => release_date_in(&d, region, lo_ref, hi_ref),
                     Err(_) => Local::Unknown,
                 };
                 let o = x.as_object_mut()?;
                 o.insert("media_type".into(), json!("movie"));
                 let d = match local {
-                    Local::On(d) => json!(d),
+                    Local::On(d) => {
+                        o.insert("dates".into(), json!({ region: d }));
+                        json!(d)
+                    }
                     // Sorti dans le monde dans la période, mais chez nous avant ou après : pas une sortie d'ici.
                     Local::Outside => return None,
                     // Date locale inconnue : on ne garde la date du film que si elle est dans la période. Sinon une
@@ -503,7 +535,7 @@ impl Tmdb {
             if kind == "movie" {
                 return Ok(vec![]);
             }
-            self.series_episodes(key, &pf, when).await
+            self.series_episodes(key, &pf, when, region).await
         };
         let (m, sr) = futures::try_join!(movies, series)?;
         all.extend(m);
@@ -521,7 +553,8 @@ impl Tmdb {
                 let mut o = json!({
                     "id": r["id"], "type": r["media_type"], "title": first_str(r, &["title", "name"]),
                     "originalTitle": first_str(r, &["original_title", "original_name", "title", "name"]),
-                    "year": year_of(&first_str(r, &["release_date", "first_air_date"])), "date": s(r, "date").unwrap_or("")
+                    "year": year_of(&first_str(r, &["release_date", "first_air_date"])), "date": s(r, "date").unwrap_or(""),
+                    "dates": r.get("dates").cloned().unwrap_or_else(|| json!({})), "popularity": js_num(&r["popularity"])
                 });
                 let m = o.as_object_mut().unwrap();
                 if let Some(v) = r.get("season").filter(|v| !v.is_null()) {
@@ -573,7 +606,10 @@ pub struct TvDetails {
 
 // -------------------------------------------------------------------- plateformes
 
-/// Plateformes (France) : identifiant « où regarder » TMDB, identifiant de la chaîne (réseau) de la plateforme elle-même,
+/// Où Canal+ existe (elle n'annonce rien ailleurs, alors que ses séries seraient trouvées par leur chaîne).
+const CANAL: [&str; 5] = ["FR", "BE", "CH", "LU", "MC"];
+
+/// Plateformes : identifiant « où regarder » TMDB, identifiant de la chaîne (réseau) de la plateforme elle-même,
 /// et chaînes partenaires dont les épisodes y arrivent le jour même ou le lendemain (Hulu, ABC… sur Disney+).
 /// TMDB sait qu'une série est au catalogue d'une plateforme, mais pas si le dernier épisode y est : sans ce filtre par chaîne,
 /// New York Unité Spéciale (NBC) ressortirait « nouveauté » de Netflix, Prime et Disney+ à la fois parce que leurs anciennes saisons y sont.
@@ -658,12 +694,13 @@ pub fn timezone_of(region: &str) -> &'static str {
 pub fn platform_of(name: &str) -> Option<Platform> {
     Some(match name {
         "netflix" => Platform { id: "8", net: 213, partners: &[] },
-        "prime" => Platform { id: "119", net: 1024, partners: &[] },
+        // Le numéro change avec le pays : 119 en France, 9 aux États-Unis, au Royaume-Uni ou en Allemagne.
+        "prime" => Platform { id: "119|9", net: 1024, partners: &[] },
         "disney" => Platform { id: "337", net: 2739, partners: &[453, 2, 88, 19, 1267, 43] }, // Hulu, ABC, FX, FOX, Freeform, National Geographic
         "apple" => Platform { id: "350", net: 2552, partners: &[] },
         "canal" => Platform { id: "381", net: 285, partners: &[49, 3186] }, // HBO, HBO Max
-        // Paramount+ existe sous plusieurs offres en France (directe, Premium, via Amazon) : « | » = l'une ou l'autre.
-        "paramount" => Platform { id: "531|2303|582", net: 4330, partners: &[16, 67, 47, 13, 33] }, // CBS, Showtime, Comedy Central, Nickelodeon, MTV
+        // Paramount+ existe sous plusieurs offres (directe, Premium, Essential aux États-Unis, via Amazon) : « | » = l'une ou l'autre.
+        "paramount" => Platform { id: "531|2303|2616|582", net: 4330, partners: &[16, 67, 47, 13, 33] }, // CBS, Showtime, Comedy Central, Nickelodeon, MTV
         _ => return None,
     })
 }

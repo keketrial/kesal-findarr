@@ -7,6 +7,7 @@ pub mod http;
 pub mod i18n;
 pub mod jellyfin;
 pub mod matching;
+pub mod countries;
 pub mod mylist;
 pub mod net;
 pub mod plex;

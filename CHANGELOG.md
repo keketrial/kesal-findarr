@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.20
+
+- **Calendrier : chacun choisit ses pays.** En haut du calendrier (et dans ⚙️ Réglages pour le propriétaire), choisissez un ou plusieurs pays : par exemple la France seule, ou la France et les États-Unis. Le choix est gardé avec le compte, sur tous vos appareils, et ne change rien pour les autres. Avec plusieurs pays, la carte d'un film montre la date de chacun.
+- **Pays du calendrier dans les Réglages** : il sert désormais à ceux qui n'ont rien choisi.
+- **Plateformes par pays** : Prime Video et Paramount+ sont maintenant reconnus aussi là où ils portent un autre numéro (États-Unis, Royaume-Uni, Allemagne…), et Canal+ n'apparaît que dans les pays où elle existe.
+
 ## 2.3.19
 
 - **Que des vidéos dans les résultats** : quand un film n'est pas encore disponible, l'appli le cherche par son titre, et certains indexeurs renvoient alors la bande originale ou le livre du même nom. Musique, livres, jeux et logiciels ne sont plus jamais proposés : seulement les films, séries, documentaires, dessins animés, émissions et spectacles.

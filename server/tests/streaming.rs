@@ -45,7 +45,7 @@ impl FakeTmdb {
         self.calls.lock().unwrap().iter().filter(|c| c.0 == "/discover/tv").map(|c| c.1.clone()).collect()
     }
     async fn series(&self, platform: &str, when: &str) -> Vec<Value> {
-        self.tmdb.series_episodes("cle", &platform_of(platform).unwrap(), when).await.unwrap()
+        self.tmdb.series_episodes("cle", &platform_of(platform).unwrap(), when, &self.tmdb.region()).await.unwrap()
     }
 }
 
@@ -191,7 +191,7 @@ async fn films_filtres_et_dates_sur_le_pays_pas_sur_la_sortie_mondiale() {
     .await;
     let tmdb = Tmdb::new();
     tmdb.set_base(&srv.base);
-    let out = tmdb.streaming("cle", "netflix", "soon", "movie").await.unwrap();
+    let out = tmdb.streaming("cle", "netflix", "soon", "movie", "FR").await.unwrap();
     let all: Vec<_> = calls.lock().unwrap().iter().filter(|c| c.0 == "/discover/movie").map(|c| c.1.clone()).collect();
     assert_eq!(all.len(), 4, "deux recherches (pays, monde) sur deux pages");
     assert!(all.iter().any(|q| q.contains_key("primary_release_date.gte")), "les films sans date pour le pays restent trouvés par leur sortie mondiale");
@@ -243,4 +243,75 @@ async fn toutes_les_plateformes_survit_a_une_panne() {
     *down.lock().unwrap() = true;
     let r = s.get("/api/tmdb/streaming?platform=all&when=new&type=movie").await;
     assert_eq!(r.status, 500, "tout est en panne : on le dit");
+}
+
+// Chacun choisit ses pays : la recherche les suit, sans toucher à ceux des autres.
+#[tokio::test]
+async fn chacun_choisit_les_pays_de_son_calendrier() {
+    let calls: Arc<Mutex<Vec<(String, HashMap<String, String>)>>> = Arc::default();
+    let c2 = calls.clone();
+    let srv = fake_fn(move |req| {
+        let calls = c2.clone();
+        async move {
+            let (path, q) = (req.uri().path().to_string(), query_of(&req));
+            calls.lock().unwrap().push((path.clone(), q.clone()));
+            let film = |id: i64| json!({ "id": id, "title": format!("F{id}"), "poster_path": "/p.jpg", "release_date": day(15), "popularity": id });
+            let on = |c: &str, n: i64| json!({ "iso_3166_1": c, "release_dates": [{ "type": 4, "release_date": format!("{}T00:00:00.000Z", day(n)) }] });
+            match path.as_str() {
+                "/discover/movie" if q["page"] == "1" && q["with_watch_providers"] == "8" => jres(json!({ "results": if q["watch_region"] == "US" { vec![film(1), film(2)] } else { vec![film(1)] } })),
+                "/discover/movie" => jres(json!({ "results": [] })),
+                "/movie/1/release_dates" => jres(json!({ "results": [on("FR", 20), on("US", 5)] })),
+                "/movie/2/release_dates" => jres(json!({ "results": [on("US", 7)] })),
+                _ => status(404),
+            }
+        }
+    })
+    .await;
+    let s = start(Opts { config: Some(json!({ "tmdb": { "key": "cle-test" } })), ..Default::default() }).await;
+    s.state.tmdb.set_base(&srv.base);
+    let owner = s.owner().await;
+    let id = s.post_as("/api/auth/guests", json!({ "name": "Sophie", "password": "motdepasse2" }), &owner).await;
+    assert_eq!(id.status, 200, "{}", id.json);
+    let guest = s.login("Sophie", "motdepasse2").await.cookie;
+    let url = "/api/tmdb/streaming?platform=all&when=soon&type=movie";
+    let films = |r: R| r.json["items"].as_array().unwrap().iter().map(|i| (i["id"].as_i64().unwrap(), i["date"].as_str().unwrap().to_string())).collect::<Vec<_>>();
+
+    // rien de choisi : le pays des réglages
+    let state = s.get_as("/api/countries", &guest).await.json;
+    assert_eq!((state["countries"].clone(), state["chosen"].clone()), (json!(["FR"]), json!(false)));
+    assert_eq!(films(s.get_as(url, &guest).await), [(1, day(20))]);
+
+    assert_eq!(s.post_as("/api/countries", json!({ "countries": ["FR", "US"] }), &guest).await.json["countries"], json!(["FR", "US"]));
+    let r = s.get_as(url, &guest).await;
+    assert_eq!((r.json["countries"].clone(), r.json["items"][0]["dates"].clone()), (json!(["FR", "US"]), json!({ "FR": day(20), "US": day(5) })));
+    assert_eq!(films(r), [(1, day(5)), (2, day(7))], "la première des deux dates, et ce qui ne sort qu'aux États-Unis en plus");
+    let sheets = calls.lock().unwrap().iter().filter(|c| c.0 == "/movie/1/release_dates").count();
+    assert_eq!(sheets, 1, "la fiche d'un film n'est lue qu'une fois pour tous les pays");
+    assert_eq!(films(s.get_as(url, &owner).await), [(1, day(20))], "le propriétaire garde les siens");
+
+    // refusé : pays inconnu, trop de pays, personne non connectée
+    for bad in [json!(["ZZ"]), json!(["FR", "US", "GB", "BE", "CH", "CA"]), json!("FR")] {
+        assert_eq!(s.post_as("/api/countries", json!({ "countries": bad }), &guest).await.status, 400);
+    }
+    assert_eq!(s.get("/api/countries").await.status, 401);
+    // conservé au redémarrage, effacé avec l'invité ; une liste vide revient au pays des réglages
+    let file = s.dir.join("countries.json");
+    assert!(std::fs::read_to_string(&file).unwrap().contains("US"));
+    let gid = s.get_as("/api/auth/guests", &owner).await.json["guests"][0]["id"].as_str().unwrap().to_string();
+    s.post_as("/api/countries", json!({ "countries": ["US"] }), &owner).await;
+    assert_eq!(s.call("DELETE", &format!("/api/auth/guests/{gid}"), None, &owner).await.status, 200);
+    assert!(!std::fs::read_to_string(&file).unwrap().contains(&gid));
+    assert_eq!(films(s.get_as(url, &owner).await), [(1, day(5)), (2, day(7))]);
+    assert_eq!(s.post_as("/api/countries", json!({ "countries": [] }), &owner).await.json["countries"], json!(["FR"]));
+}
+
+// Canal+ n'existe pas aux États-Unis ; Prime Video y porte un autre numéro qu'en France.
+#[tokio::test]
+async fn les_plateformes_suivent_le_pays() {
+    i18n_fr();
+    let f = fake_tmdb(lists(|_| vec![]), vec![]).await;
+    assert!(f.tmdb.streaming("cle", "canal", "soon", "all", "US").await.unwrap().is_empty());
+    assert!(f.calls.lock().unwrap().is_empty(), "rien à demander");
+    let prime = platform_of("prime").unwrap();
+    assert!(["119", "9"].iter().all(|n| prime.id.split('|').any(|x| x == *n)));
 }

@@ -941,7 +941,7 @@ dependencies = [
 
 [[package]]
 name = "kesal-findarr"
-version = "2.3.19"
+version = "2.3.20"
 dependencies = [
  "aes-gcm",
  "anyhow",

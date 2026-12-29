@@ -189,6 +189,7 @@ pub fn router(st: Arc<AppState>) -> Router {
         .route("/api/notify/subscribe", post(notify_subscribe))
         .route("/api/notify/unsubscribe", post(notify_unsubscribe))
         .route("/api/notify/test", post(notify_test))
+        .route("/api/countries", get(countries_get).post(countries_set))
         .route("/api/mylist", get(mylist_list).post(mylist_add))
         .route("/api/mylist/:type/:id", delete(mylist_remove))
         .route("/api", axum::routing::any(not_found))
@@ -272,6 +273,7 @@ async fn guests_delete(State(st): S, Path(id): Path<String>) -> Response {
     .await;
     if let Some(id) = removed {
         st.mylist.forget(&id);
+        st.countries.forget(&id);
         st.plexlinks.forget(&id);
         st.pushes.forget(&id);
     }
@@ -517,64 +519,69 @@ async fn tmdb_suggest(State(st): S, q: Q) -> Response {
     }
 }
 
-async fn tmdb_streaming(State(st): S, q: Q) -> Response {
+/// Les pays dont la personne connectée voit les sorties : les siens, sinon celui des réglages.
+fn countries_of(st: &AppState, me: &Me) -> Vec<String> {
+    let own = st.countries.get(&device_owner(&me.0));
+    if own.is_empty() { vec![st.tmdb.region()] } else { own }
+}
+
+fn countries_state(st: &AppState, me: &Me) -> Value {
+    json!({ "countries": countries_of(st, me), "chosen": !st.countries.get(&device_owner(&me.0)).is_empty(), "known": crate::countries::KNOWN, "max": crate::countries::MAX })
+}
+
+async fn countries_get(State(st): S, me: Me) -> Response {
+    json_res(countries_state(&st, &me))
+}
+
+async fn countries_set(State(st): S, me: Me, Body(b): Body) -> Response {
+    let Some(list) = crate::countries::clean(&b["countries"]) else {
+        return err(StatusCode::BAD_REQUEST, tf("Choix de pays invalide ({n} au maximum).", &[("n", &crate::countries::MAX)]));
+    };
+    st.countries.set(&device_owner(&me.0), list);
+    json_res(countries_state(&st, &me))
+}
+
+async fn tmdb_streaming(State(st): S, me: Me, q: Q) -> Response {
     let platform = q.s("platform");
     let w = if q.get("when") == Some("soon") { "soon" } else { "new" };
     let kind = match q.get("type") { Some("movie") => "movie", Some("tv") => "tv", _ => "all" };
     let lang = i18n::get_lang();
-    let one = |pf: String| {
-        let (st, lang) = (st.clone(), lang.clone());
+    let countries = countries_of(&st, &me);
+    let tmdb_key = st.tmdb_key();
+    let platforms: Vec<&str> = if platform == "all" { PLATFORM_KEYS.to_vec() } else { vec![platform.as_str()] };
+    // Les plateformes ensemble ; pour chacune, un pays après l'autre : les fiches lues pour le premier servent aux suivants.
+    let all = join_all(platforms.iter().map(|pf| {
+        let (st, lang, countries, tmdb_key) = (&st, &lang, &countries, &tmdb_key);
         async move {
-            let key = format!("st:{pf}:{w}:{kind}:{lang}");
-            let st2 = st.clone();
-            let pf2 = pf.clone();
-            st.cached(&key, 30 * 60 * 1000, async move { st2.tmdb.streaming(&st2.tmdb_key(), &pf2, w, kind).await.map(Value::from) }).await
+            let mut lists = Vec::new();
+            for c in countries {
+                let get = st.tmdb.streaming(tmdb_key, pf, w, kind, c);
+                lists.push(st.cached(&format!("st:{pf}:{c}:{w}:{kind}:{lang}"), 30 * 60 * 1000, async move { get.await.map(Value::from) }).await);
+            }
+            lists
         }
-    };
-    if platform != "all" {
-        return match one(platform.clone()).await {
-            Ok(items) => {
-                let name = platform_name(&platform);
-                let items: Vec<Value> = items.as_array().cloned().unwrap_or_default().into_iter().map(|mut i| { i["platforms"] = if name.is_empty() { json!([null]) } else { json!([name]) }; i }).collect();
-                json_res(json!({ "items": items }))
-            }
-            Err(e) => e500(e),
-        };
-    }
-    // Toutes les plateformes : fusion sans doublon, triée par date (à venir) ou ordre d'arrivée (récent).
-    let all = join_all(PLATFORM_KEYS.iter().map(|pf| one(pf.to_string()))).await;
-    let mut merged: indexmap::IndexMap<String, Value> = indexmap::IndexMap::new();
-    let (mut failed, mut error) = (Vec::new(), None);
-    for (pf, r) in PLATFORM_KEYS.iter().zip(all) {
-        // Une plateforme en panne n'emporte pas les autres : ses titres manquent, et l'écran le dit.
-        let items = match r {
-            Ok(v) => v,
-            Err(e) => {
-                failed.push(json!(platform_name(pf)));
-                error = Some(e);
-                continue;
-            }
-        };
-        for i in items.as_array().cloned().unwrap_or_default() {
-            let k = format!("{}{}", js_str(&i["type"]), js_str(&i["id"]));
-            match merged.get_mut(&k) {
-                Some(m) => m["platforms"].as_array_mut().unwrap().push(json!(platform_name(pf))),
-                None => {
-                    let mut i = i;
-                    i["platforms"] = json!([platform_name(pf)]);
-                    merged.insert(k, i);
+    }))
+    .await;
+    // Une plateforme en panne n'emporte pas les autres : ses titres manquent, et l'écran le dit.
+    let (mut lists, mut failed, mut error) = (Vec::new(), Vec::new(), None);
+    for (pf, by_country) in platforms.iter().zip(all) {
+        let name = platform_name(pf);
+        for r in by_country {
+            match r {
+                Ok(v) => lists.push((Some(name).filter(|n| !n.is_empty()), v.as_array().cloned().unwrap_or_default())),
+                Err(e) => {
+                    if !failed.contains(&name) {
+                        failed.push(name);
+                    }
+                    error = Some(e);
                 }
             }
         }
     }
-    if let Some(e) = error.filter(|_| failed.len() == PLATFORM_KEYS.len()) {
+    if let Some(e) = error.filter(|_| lists.is_empty()) {
         return e500(e);
     }
-    let mut items: Vec<Value> = merged.into_values().collect();
-    if w == "soon" {
-        items.sort_by(|a, b| js_str(&a["date"]).cmp(&js_str(&b["date"])));
-    }
-    json_res(json!({ "items": items, "failed": failed }))
+    json_res(json!({ "items": crate::countries::merge(lists, w == "soon"), "failed": failed, "countries": countries }))
 }
 
 async fn tmdb_credits(State(st): S, q: Q) -> Response {

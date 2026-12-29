@@ -127,6 +127,12 @@ div.poster { cursor: pointer; border-radius: 10px; }
 .tab { background: var(--card); border: 1px solid var(--line); color: var(--mute); font-weight: 600; padding: 8px 16px; }
 .tab.on { color: var(--text); border-color: var(--accent); background: var(--tab-on); }
 .caldate { margin: 18px 0 8px; font-weight: 700; text-transform: capitalize; color: var(--accent); }
+.countries { margin-bottom: 10px; }
+/* sur téléphone aussi : tous les pays visibles, sans faire défiler la ligne */
+.countries .row.filters { flex-wrap: wrap; overflow: visible; }
+.countries .row.filters select { width: auto; flex: 0 0 auto; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--select); color: inherit; font-size: 14px; }
+.countries .chipbtn:disabled { opacity: 1; cursor: default; }
+.cdates { display: flex; flex-wrap: wrap; gap: 2px 8px; }
 .calcard button.follow { background: transparent; border: 1px dashed var(--accent); color: var(--accent); padding: 5px 8px; font-size: 13px; }
 .poster button.listbtn { margin-top: 6px; width: 100%; background: transparent; border: 1px dashed var(--accent); color: var(--accent); padding: 5px 8px; font-size: 13px; }
 .poster button.listbtn.on { background: var(--ok-soft); border: 1px solid var(--ok); color: var(--ok); }

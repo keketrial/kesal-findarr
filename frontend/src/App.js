@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef, useContext } from 'react';
 import axios from 'axios';
 import Calendar from './Calendar';
+import Countries from './Countries';
 import Seasons from './Seasons';
 import History from './History';
 import Requests, { seasonList } from './Requests';
@@ -1257,8 +1258,13 @@ function App() {
           <Group title={t('TMDB (recherche)')} hint={t('Pour chercher les films et séries. La clé est gratuite.')} h={health?.tmdb}>
             <Field label={t('Clé API TMDB') + (status?.tmdbKeySet ? t(' (déjà enregistrée)') : '')} type="password" value={form.tmdbKey} onChange={set('tmdbKey')} placeholder={status?.tmdbKeySet ? t('•••••• (laisser vide pour garder)') : t('themoviedb.org → Réglages → API')} />
             <Field label={t('Langue des titres (TMDB)')} value={form.tmdbLanguage} onChange={set('tmdbLanguage')} placeholder={t('automatique (suit la langue de l\'interface)')} />
-            <Field label={t('Pays des plateformes de streaming')} value={form.tmdbRegion} onChange={set('tmdbRegion')} placeholder={t('automatique (suit la langue de l\'interface)')} />
+            <Field label={t('Pays du calendrier, pour ceux qui n\'ont rien choisi')} value={form.tmdbRegion} onChange={set('tmdbRegion')} placeholder={t('automatique (suit la langue de l\'interface)')} />
           </Group>
+          <section className="group">
+            <div className="ghead"><h3>{t('📅 Votre calendrier')}</h3></div>
+            <div className="small">{t('Les pays dont vous voulez voir les sorties. Chaque invité choisit les siens en haut de son calendrier.')}</div>
+            <Countries />
+          </section>
           <Group title={t('Indexeur (Torznab)')} h={health?.indexer}>
             <Field label={t('Nom de l\'indexeur (affiché dans l\'interface)')} value={form.indexerName} onChange={set('indexerName')} placeholder={t('Indexeur')} />
             <Field label={t('URL de l\'indexeur (Torznab)')} value={form.indexerUrl} onChange={set('indexerUrl')} placeholder="http://prowlarr:9696/1/" />

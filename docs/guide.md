@@ -25,7 +25,7 @@ Les pastilles en haut de page passent au vert quand chaque service est renseign�
 
 ## 3. Suivre les sorties (téléchargement automatique)
 
-1. Onglet **📅 Calendrier** : choisissez À venir ou Récentes, une plateforme, films ou séries.
+1. Onglet **📅 Calendrier** : choisissez vos pays (la France seule, la France et les États-Unis… chacun a les siens), À venir ou Récentes, une plateforme, films ou séries.
 2. **＋ Suivre** sous une affiche. Une série est suivie à partir de la saison affichée.
 3. Choisissez la **version exigée** (langue, codec) : rien ne part tant qu'elle n'existe pas.
 4. Sur la page d'accueil (onglet Recherche), un bandeau **🔔 Nouveautés** annonce un nouvel épisode, une nouvelle saison ou un film sorti parmi vos titres suivis. Il reste 14 jours ; ✕ le masque. Un clic ouvre la fiche du titre.

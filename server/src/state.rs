@@ -7,6 +7,7 @@ use crate::http::Res;
 use crate::i18n::{self, t, tf};
 use crate::jellyfin::Jellyfin;
 use crate::matching::{Owned, Query};
+use crate::countries::Countries;
 use crate::mylist::MyList;
 use crate::plexlink::PlexLinks;
 use crate::plex::{Plex, SeasonsOnServer};
@@ -39,6 +40,7 @@ pub struct AppState {
     pub history: Arc<History>,
     pub requests: Requests,
     pub mylist: MyList,
+    pub countries: Countries,
     pub plexlinks: PlexLinks,
     pub pushes: Arc<Pushes>,
     pub auth: Auth,
@@ -143,6 +145,7 @@ impl AppState {
             history: Arc::new(History::new(dir("history.json", "HISTORY_FILE"))),
             requests: Requests::new(dir("requests.json", "REQUESTS_FILE")),
             mylist: MyList::new(dir("mylist.json", "MYLIST_FILE")),
+            countries: Countries::new(dir("countries.json", "COUNTRIES_FILE")),
             plexlinks: PlexLinks::new(dir("plexlinks.json", "PLEXLINKS_FILE")),
             pushes: Arc::new(Pushes::new(dir("notify.json", "NOTIFY_FILE"))),
             auth,
@@ -155,6 +158,7 @@ impl AppState {
             static_dir,
         });
         state.mylist.prune(&state.auth.guest_ids());
+        state.countries.prune(&[state.auth.guest_ids(), vec![crate::pushes::OWNER.into()]].concat());
         state.plexlinks.prune(&state.auth.guest_ids());
         state.pushes.prune(&state.auth.guest_ids());
         if let Some(l) = state.cfg("lang").filter(|l| !l.is_empty()) {

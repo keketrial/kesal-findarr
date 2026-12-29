@@ -55,6 +55,8 @@ static GUEST_ALWAYS: LazyLock<Allow> = LazyLock::new(|| {
         ("POST", r"^/api/requests$"),       // « faire une demande » (validée côté serveur)
         ("GET", r"^/api/requests/mine$"),   // leurs propres demandes
         ("POST", r"^/api/requests/mine/seen$"), // « vu » sur leurs propres demandes
+        ("GET", r"^/api/countries$"), // les pays de LEUR calendrier
+        ("POST", r"^/api/countries$"),
         ("GET", r"^/api/mylist$"),
         ("POST", r"^/api/mylist$"),
         ("DELETE", r"^/api/mylist/(movie|tv)/[0-9]{1,10}$"), // leur liste « à voir »
