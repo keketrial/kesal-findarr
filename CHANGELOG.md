@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.4.1
+
+Plus facile à régler la première fois.
+
+- **Guide « Première configuration »** en français, anglais et espagnol : obtenir la clé TMDB, activer l'interface web de qBittorrent, Transmission ou Deluge, brancher Prowlarr ou Jackett, quelle adresse mettre, que faire quand une connexion reste rouge. Chaque bloc des Réglages a un lien « Comment faire ? » qui ouvre la bonne partie.
+- **Collez les adresses telles quelles** : celle copiée de Prowlarr (`…/1/api`), celle de Plex ou Jellyfin copiée du navigateur, ou une adresse sans `http://` sont remises au propre toutes seules.
+- **Les deux clés TMDB marchent** : la courte et le long « jeton d'accès en lecture ».
+- **Messages plus clairs** : avec Docker, « localhost » est expliqué au lieu d'un simple « injoignable » ; une adresse Prowlarr sans le numéro de l'indexeur est signalée.
+- **L'indexeur est vraiment facultatif** : sans lui, l'appli n'ouvre plus les Réglages à chaque visite, et la fiche d'un titre s'affiche normalement (avec les saisons d'une série) au lieu d'une erreur. Seule la clé TMDB est nécessaire pour commencer.
+- **Modèle `.env.example` corrigé** : copié tel quel, il donnait à qBittorrent un dossier de téléchargement qui n'existe pas, et des adresses que vous n'utilisez pas. Si vous l'avez copié, videz la ligne `QBIT_SAVEPATH`.
+- **Documentation relue** en entier, dans les trois langues, face à ce que fait vraiment l'appli.
+
 ## 2.4.0
 
 Plus simple à installer, pour tout le monde.

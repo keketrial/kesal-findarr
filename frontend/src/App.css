@@ -209,6 +209,7 @@ button.ghost.on { border-color: var(--accent); }
 .ghead { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
 .ghead h3 { margin: 0; font-size: 15px; }
 .conn { font-size: 12px; }
+.howto { font-size: 12px; white-space: nowrap; color: var(--accent); }
 .conn.ok { color: var(--ok); } .conn.bad { color: var(--bad); }
 .savebar { position: sticky; bottom: 0; z-index: 5; flex-wrap: wrap; margin-top: 18px; padding: 12px 0; background: var(--bg); border-top: 1px solid var(--line); }
 

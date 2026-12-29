@@ -59,10 +59,16 @@ function Backups({ list, searchEmpty, health, onList, onSearchEmpty }) {
 }
 
 // Un bloc de réglages avec le résultat du dernier test de connexion.
-function Group({ title, hint, h, children }) {
+// Le pas à pas de « Première configuration », dans la langue de l'interface.
+const howTo = anchor => `https://github.com/keketrial/kesal-findarr/blob/main/docs/setup${getLang() === 'fr' ? '' : '.' + getLang()}.md#${anchor}`;
+function Help({ to }) {
+  return <a className="howto" href={howTo(to)} target="_blank" rel="noreferrer">{t('Comment faire ?')}</a>;
+}
+
+function Group({ title, hint, h, help, children }) {
   return (
     <section className="group">
-      <div className="ghead"><h3>{title}</h3>{h && h.ok !== null && <span className={'conn ' + (h.ok ? 'ok' : 'bad')}>{h.ok ? '✅' : '❌'} {h.msg}</span>}</div>
+      <div className="ghead"><h3>{title}</h3>{help && <Help to={help} />}{h && h.ok !== null && <span className={'conn ' + (h.ok ? 'ok' : 'bad')}>{h.ok ? '✅' : '❌'} {h.msg}</span>}</div>
       {hint && <div className="small">{hint}</div>}
       <div className="grid">{children}</div>
     </section>
@@ -424,7 +430,9 @@ function App() {
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState(null); // {type, text}
   const [sent, setSent] = useState({}); // id de release → 'busy' | 'added' | 'duplicate' | texte d'erreur
-  const site = status?.indexerName || t('Indexeur');
+  const site = status?.indexerName || t('l\'indexeur');
+  // Aucun indexeur réglé : la recherche et le calendrier marchent, mais il n'y a pas de version à proposer.
+  const noIndexer = !isGuest && !!status && !(status.indexerUrl && status.indexerKeySet) && !(status.indexerBackups || []).length;
   const [sugs, setSugs] = useState([]);          // suggestions pendant la frappe
   const [sugOpen, setSugOpen] = useState(false);
   const [sugIdx, setSugIdx] = useState(-1);
@@ -624,7 +632,8 @@ function App() {
   }, []);
   // Au tout premier lancement (rien de renseigné), on arrive directement sur les réglages.
   useEffect(() => {
-    loadConfig().then(d => { if (!isGuest && d && (!d.indexerKeySet || !d.tmdbKeySet)) go('settings', true); });
+    // Seule la clé TMDB est indispensable : sans indexeur, on cherche et on range quand même.
+    loadConfig().then(d => { if (!isGuest && d && !d.tmdbKeySet) go('settings', true); });
     if (!isGuest) loadHealth();
   }, [loadConfig, loadHealth, go, isGuest]);
   const loadMedia = useCallback(() => axios.get('/api/media/info').then(r => setPlexInfo(r.data)).catch(() => {}), []);
@@ -943,7 +952,7 @@ function App() {
       setPlex(p.data);
       // Déjà là : le propriétaire voit quand même les autres versions, pour remplacer s'il veut.
       const owned = !isGuest && (all || (p.data.available && (item.type === 'movie' || !!seasonObj)));
-      if (canGet && (!p.data.available || owned)) {
+      if (canGet && !noIndexer && (!p.data.available || owned)) {
         const r = await axios.get('/api/search', { params: owned ? { ...params, owned: 1 } : params });
         if (!ok()) return;
         setReleases(r.data.releases || []);
@@ -1232,7 +1241,7 @@ function App() {
           {isGuest && <span className="chip who" title={t('Vous êtes connecté en tant qu\'invité.')}>{user ? t('👥 {name}', { name: user }) : t('👥 Invité')}</span>}
           {status && !isGuest && <div className="hstat row">
             <span className="small">TMDB {dot(status.tmdbKeySet, health?.tmdb)}</span>
-            <span className="small">{site} {dot(status.indexerKeySet, health?.indexer)}</span>
+            <span className="small">{status.indexerName || t('Indexeur')} {dot(status.indexerKeySet, health?.indexer)}</span>
             <span className="small">{SERVER_NAMES[status.server || status.mediaServer] || 'Plex'} {dot(!!status.server, health?.media)}</span>
             <span className="small">{CLIENT_NAMES[status.downloader] || 'qBit'} {dot(status.downloader === 'folder' ? !!status.downloadFolder : !!status.qbitUrl, health?.qbit)}</span>
           </div>}
@@ -1254,11 +1263,11 @@ function App() {
           {smsg && <div className={'banner ' + smsg.type} style={{ marginTop: 0 }}>{smsg.text}</div>}
           {status && !status.indexerKeySet && (
             <div className="banner warn" style={{ marginTop: 0 }}>
-              {t('Pour commencer, renseignez ci-dessous : la clé TMDB, l\'adresse et la clé API de votre indexeur Torznab (Prowlarr, Jackett ou un tracker compatible), puis votre client de téléchargement (qBittorrent, Transmission, Deluge…). Plex ou Jellyfin est facultatif. Cliquez sur Enregistrer : chaque connexion est testée.')}
+              {t('Pour commencer, il suffit de la clé TMDB (gratuite). Pour télécharger, ajoutez un indexeur et votre client de téléchargement ; Plex ou Jellyfin est facultatif. Cliquez sur Enregistrer : chaque connexion est testée.')} <Help to="debut" />
             </div>
           )}
           <h2 className="sstep"><span>1</span>{t('Chercher')}</h2>
-          <Group title={t('TMDB (recherche)')} hint={t('Pour chercher les films et séries. La clé est gratuite.')} h={health?.tmdb}>
+          <Group title={t('TMDB (recherche)')} hint={t('Pour chercher les films et séries. La clé est gratuite.')} h={health?.tmdb} help="tmdb">
             <Field label={t('Clé API TMDB') + (status?.tmdbKeySet ? t(' (déjà enregistrée)') : '')} type="password" value={form.tmdbKey} onChange={set('tmdbKey')} placeholder={status?.tmdbKeySet ? t('•••••• (laisser vide pour garder)') : t('themoviedb.org → Réglages → API')} />
             <Field label={t('Langue des titres (TMDB)')} value={form.tmdbLanguage} onChange={set('tmdbLanguage')} placeholder={t('automatique (suit la langue de l\'interface)')} />
             <Field label={t('Pays du calendrier, pour ceux qui n\'ont rien choisi')} value={form.tmdbRegion} onChange={set('tmdbRegion')} placeholder={t('automatique (suit la langue de l\'interface)')} />
@@ -1268,14 +1277,14 @@ function App() {
             <div className="small">{t('Les pays dont vous voulez voir les sorties. Chaque invité choisit les siens en haut de son calendrier.')}</div>
             <Countries />
           </section>
-          <Group title={t('Indexeur (Torznab)')} h={health?.indexer}>
+          <Group title={t('Indexeur (Torznab)')} hint={t('Le moteur qui trouve les versions à télécharger (Prowlarr, Jackett ou un tracker compatible). Sans lui, la recherche, le calendrier, les demandes et le Rangement marchent, mais rien ne peut être téléchargé.')} h={health?.indexer} help="indexer">
             <Field label={t('Nom de l\'indexeur (affiché dans l\'interface)')} value={form.indexerName} onChange={set('indexerName')} placeholder={t('Indexeur')} />
             <Field label={t('URL de l\'indexeur (Torznab)')} value={form.indexerUrl} onChange={set('indexerUrl')} placeholder="http://prowlarr:9696/1/" />
             <Field label={t('Clé API de l\'indexeur') + (status?.indexerKeySet ? t(' (déjà enregistrée)') : '')} type="password" value={form.indexerKey} onChange={set('indexerKey')} placeholder={status?.indexerKeySet ? t('•••••• (laisser vide pour garder)') : t('Collez la clé ici')} />
             {form.backups && <Backups list={form.backups} searchEmpty={form.searchEmpty} health={health?.indexerBackups} onList={set('backups')} onSearchEmpty={set('searchEmpty')} />}
           </Group>
           <h2 className="sstep"><span>2</span>{t('Télécharger')}</h2>
-          <Group title={t('Client de téléchargement')} hint={t('Là où partent les téléchargements. Choisissez celui que vous utilisez ; avec « Dossier surveillé », le fichier .torrent est simplement déposé dans un dossier (rTorrent, aria2, Synology Download Station… le prennent de là).')} h={health?.qbit}>
+          <Group title={t('Client de téléchargement')} hint={t('Là où partent les téléchargements. Choisissez celui que vous utilisez ; avec « Dossier surveillé », le fichier .torrent est simplement déposé dans un dossier (rTorrent, aria2, Synology Download Station… le prennent de là).')} h={health?.qbit} help={form.downloader}>
             <div>
               <label htmlFor="dl-client">{t('Client de téléchargement')}</label>
               <select id="dl-client" value={form.downloader} onChange={e => set('downloader')(e.target.value)}>
@@ -1300,7 +1309,7 @@ function App() {
             </>}
           </Group>
           <h2 className="sstep"><span>3</span>{t('Votre bibliothèque')} <em>{t('facultatif')}</em></h2>
-          <Group title={t('Serveur de médias')} hint={t('Facultatif : sert à savoir ce que vous avez déjà.')} h={health?.media}>
+          <Group title={t('Serveur de médias')} hint={t('Facultatif : sert à savoir ce que vous avez déjà.')} h={health?.media} help={form.mediaServer}>
             <div>
               <label htmlFor="media-server">{t('Serveur de médias')}</label>
               <select id="media-server" value={form.mediaServer} onChange={e => set('mediaServer')(e.target.value)}>
@@ -1610,10 +1619,11 @@ function App() {
         </div>
       )}
 
-      {selected?.type === 'tv' && overview === 'loading' && <Loader rows={3} text={canGet ? t('Analyse des saisons sur {site} et {srv}…', { site }) : t('Analyse des saisons sur {srv}…')} />}
+      {selected && noIndexer && <div className="banner warn">{t('Pour voir les versions à télécharger, ajoutez un indexeur dans ⚙️ Réglages. Le reste marche sans.')} <Help to="indexer" /></div>}
+      {selected?.type === 'tv' && overview === 'loading' && <Loader rows={3} text={canGet && !noIndexer ? t('Analyse des saisons sur {site} et {srv}…', { site }) : t('Analyse des saisons sur {srv}…')} />}
 
       {selected?.type === 'tv' && overview && overview !== 'loading' && !season && (
-        <Seasons key={'saisons' + selected.id} seasons={overview.seasons} sent={sent} busy={bulk !== null} grabAll={grabAll} onOpen={openSeason} readOnly={!canGet} />
+        <Seasons key={'saisons' + selected.id} seasons={overview.seasons} sent={sent} busy={bulk !== null} grabAll={grabAll} onOpen={openSeason} readOnly={!canGet || noIndexer} />
       )}
 
       {selected?.type === 'tv' && season && (

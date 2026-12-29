@@ -23,7 +23,7 @@ FROM alpine:3.20
 RUN apk add --no-cache tini su-exec
 COPY entrypoint.sh /entrypoint.sh
 COPY --from=build /src/target/release/kesal-findarr /usr/local/bin/kesal-findarr
-ENV PORT=3085
+ENV PORT=3085 IN_DOCKER=1
 EXPOSE 3085
 VOLUME /data
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD wget -qO- http://127.0.0.1:$PORT/api/auth/status >/dev/null || exit 1

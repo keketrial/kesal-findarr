@@ -127,7 +127,7 @@
  "Télécharger automatiquement dès que c'est sur {site}": "Descargar automáticamente en cuanto esté en {site}",
  "＋ Suivre": "＋ Seguir",
  "🤖 Téléchargement automatique": "🤖 Descarga automática",
- "Lire les nouveautés de {site}": "Leer las novedades de {site}",
+ "Lire les nouveautés de {site}": "Leer las novedades en {site}",
  "Toutes les {n} minutes": "Cada {n} minutos",
  "● Activé": "● Activado",
  "○ En pause": "○ En pausa",
@@ -330,7 +330,6 @@
  "Français d'abord (VF, MULTI), puis VOSTFR": "Francés primero (VF, MULTI), luego VOSTFR",
  "VOSTFR d'abord (sous-titres), puis français": "VOSTFR primero (subtítulos), luego francés",
  "Peu importe : le codec et les sources décident": "Da igual: deciden el códec y las fuentes",
- "Pour commencer, renseignez ci-dessous : la clé TMDB, l'adresse et la clé API de votre indexeur Torznab (Prowlarr, Jackett ou un tracker compatible), puis votre client de téléchargement (qBittorrent, Transmission, Deluge…). Plex ou Jellyfin est facultatif. Cliquez sur Enregistrer : chaque connexion est testée.": "Para empezar, rellena abajo: la clave TMDB, la dirección y la clave API de tu indexador Torznab (Prowlarr, Jackett o un tracker compatible), y luego su cliente de descargas (qBittorrent, Transmission, Deluge…). Plex o Jellyfin es opcional. Pulsa Guardar: se prueba cada conexión.",
  "Décoché : il voit seulement ce qui est déjà sur {srv}. Coché : il peut aussi chercher une version et l'envoyer à {client} ; ses envois sont marqués à son nom dans l'historique.": "Sin marcar: solo ve lo que ya está en {srv}. Marcado: también puede buscar una versión y enviarla a {client}; sus envíos aparecen con su nombre en el historial.",
  "✅ Déjà dans {client}": "✅ Ya está en {client}",
  " · déjà dans {client}": " · ya está en {client}",
@@ -583,5 +582,10 @@
  "Changer": "Cambiar",
  "L'original est supprimé de ce dossier une fois la copie vérifiée : le partage du torrent s'arrête.": "El original se elimina de esta carpeta tras verificar la copia: el torrent deja de compartirse.",
  "L'original reste dans ce dossier : le partage du torrent continue.": "El original se queda en esta carpeta: el torrent se sigue compartiendo.",
- "Le code d'installation est affiché dans le journal de l'appli :": "El código de instalación aparece en el registro de la aplicación:"
+ "Le code d'installation est affiché dans le journal de l'appli :": "El código de instalación aparece en el registro de la aplicación:",
+ "Comment faire ?": "¿Cómo se hace?",
+ "Le moteur qui trouve les versions à télécharger (Prowlarr, Jackett ou un tracker compatible). Sans lui, la recherche, le calendrier, les demandes et le Rangement marchent, mais rien ne peut être téléchargé.": "El motor que encuentra las versiones para descargar (Prowlarr, Jackett o un tracker compatible). Sin él, la búsqueda, el calendario, las solicitudes y Organizar biblioteca funcionan, pero no se puede descargar nada.",
+ "Pour commencer, il suffit de la clé TMDB (gratuite). Pour télécharger, ajoutez un indexeur et votre client de téléchargement ; Plex ou Jellyfin est facultatif. Cliquez sur Enregistrer : chaque connexion est testée.": "Para empezar basta con la clave de TMDB (gratuita). Para descargar, añada un indexador y su cliente de descargas; Plex o Jellyfin es opcional. Haga clic en Guardar: cada conexión se prueba.",
+ "l'indexeur": "el indexador",
+ "Pour voir les versions à télécharger, ajoutez un indexeur dans ⚙️ Réglages. Le reste marche sans.": "Para ver las versiones que se pueden descargar, añade un indexador en ⚙️ Ajustes. Lo demás funciona sin él."
 }

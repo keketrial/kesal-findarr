@@ -362,7 +362,48 @@ fn clean_url(v: &str) -> Option<String> {
     Some(format!("{}{}", u.origin().ascii_serialization(), u.path()).trim_end_matches('/').to_string())
 }
 
+/// Adresse d'un service telle qu'on la colle : « 192.168.1.20:8080 » reçoit son http://, l'adresse copiée du navigateur perd sa page
+/// (« /web/index.html#!/ » de Plex et Jellyfin), et celle copiée de Prowlarr ou Jackett son « /api » (ajouté à chaque demande).
+/// Renvoie aussi la clé si l'adresse la contenait (« ?apikey=… »).
+pub fn tidy_url(svc: &str, v: &str) -> (String, Option<String>) {
+    let v = v.trim();
+    if v.is_empty() {
+        return (String::new(), None);
+    }
+    let full = if v.contains("://") { v.to_string() } else { format!("http://{v}") };
+    let Ok(u) = url::Url::parse(&full) else { return (v.to_string(), None) };
+    let key = u.query_pairs().find(|(k, _)| k == "apikey").map(|(_, k)| k.to_string()).filter(|k| !k.is_empty());
+    let mut base = full.split(['?', '#']).next().unwrap_or(&full).to_string();
+    let cut = match svc {
+        "indexer" => base.trim_end_matches('/').strip_suffix("/api").map(|b| format!("{b}/")),
+        "plex" | "jellyfin" => base.find("/web/").or_else(|| base.ends_with("/web").then(|| base.len() - 4)).map(|i| base[..i].to_string()),
+        _ => None,
+    };
+    if let Some(b) = cut {
+        base = b;
+    }
+    (base, key)
+}
+
 async fn post_config(State(st): S, Body(mut body): Body) -> Response {
+    for (svc, secret) in [("indexer", "key"), ("qbittorrent", ""), ("plex", ""), ("jellyfin", "")] {
+        if let Some(u) = body[svc]["url"].as_str().map(String::from) {
+            let (url, key) = tidy_url(svc, &u);
+            body[svc]["url"] = json!(url);
+            if let Some(k) = key.filter(|_| !secret.is_empty() && body[svc][secret].as_str().unwrap_or("").trim().is_empty()) {
+                body[svc][secret] = json!(k);
+            }
+        }
+    }
+    for b in body.get_mut("indexerBackups").and_then(Value::as_array_mut).into_iter().flatten() {
+        if let Some(u) = b["url"].as_str().map(String::from) {
+            let (url, key) = tidy_url("indexer", &u);
+            b["url"] = json!(url);
+            if let Some(k) = key.filter(|_| b["key"].as_str().unwrap_or("").trim().is_empty()) {
+                b["key"] = json!(k);
+            }
+        }
+    }
     if let Some(p) = body["publicUrl"].as_str().map(|p| p.trim().to_string()).filter(|p| !p.is_empty()) {
         match clean_url(&p) {
             Some(u) => body["publicUrl"] = json!(u),
@@ -480,7 +521,7 @@ async fn get_config(State(st): S, Extension(me): Me) -> Response {
         "jellyfinUrl": st.c("jellyfin.url"), "jellyfinKeySet": set("jellyfin.key"), "mediaServer": st.c("mediaServer"), "server": st.active_server(),
         "releaseLang": release_lang,
         "rangement": st.rangement.get().is_some(),
-        "docker": !cfg!(windows) && !st.port.lock().unwrap().editable, "port": Some(st.port.lock().unwrap()).filter(|p| p.editable).map(|p| p.current),
+        "docker": crate::port::in_docker(), "port": Some(st.port.lock().unwrap()).filter(|p| p.editable).map(|p| p.current),
         "tmdbKeySet": set("tmdb.key"), "lang": i18n::get_lang(),
         "speed": speed, "processingTime": processing
     }))
@@ -488,28 +529,44 @@ async fn get_config(State(st): S, Extension(me): Me) -> Response {
 
 // --- Test des connexions (⚙️ Réglages et pastilles de l'en-tête) ---
 // Pour chaque service : ok = true (répond), false (erreur, avec la raison) ou null (pas renseigné).
-async fn one(configured: bool, f: impl std::future::Future<Output = Res<String>>) -> Value {
+async fn one(url: &str, configured: bool, f: impl std::future::Future<Output = Res<String>>) -> Value {
     if !configured {
         return json!({ "ok": null, "msg": t("Non renseigné") });
     }
     match f.await {
         Ok(msg) => json!({ "ok": true, "msg": msg }),
-        Err(e) => json!({ "ok": false, "msg": e.msg }),
+        Err(e) => json!({ "ok": false, "msg": localhost_hint(crate::port::in_docker(), url).await.unwrap_or(e.msg) }),
     }
+}
+
+/// Sous Docker, « localhost » est le conteneur lui-même : l'erreur la plus courante à l'installation. On le dit, sauf si quelque chose y
+/// répond vraiment (réseau « host »).
+pub async fn localhost_hint(docker: bool, url: &str) -> Option<String> {
+    let u = url::Url::parse(url).ok()?;
+    let host = u.host_str()?.to_string();
+    if !docker || !matches!(host.as_str(), "localhost" | "127.0.0.1" | "[::1]") {
+        return None;
+    }
+    let addr = (host.trim_matches(['[', ']']).to_string(), u.port_or_known_default()?);
+    if matches!(tokio::time::timeout(std::time::Duration::from_secs(2), tokio::net::TcpStream::connect(addr)).await, Ok(Ok(_))) {
+        return None;
+    }
+    Some(tf("Avec Docker, « {host} » désigne le conteneur de l'appli, pas votre machine : mettez host.docker.internal à la place, ou l'adresse IP de la machine.", &[("host", &host)]))
 }
 
 async fn check_connections(st: &AppState) -> Value {
     let srv = st.active_server();
     let (idx_url, idx_key) = st.indexer();
-    let tm = one(!st.tmdb_key().is_empty(), async { st.tmdb.ping(&st.tmdb_key()).await.map(|_| t("Clé TMDB valide")) });
-    let ix = one(!idx_url.is_empty() && !idx_key.is_empty(), async {
+    let tm = one("", !st.tmdb_key().is_empty(), async { st.tmdb.ping(&st.tmdb_key()).await.map(|_| t("Clé TMDB valide")) });
+    let ix = one(&idx_url, !idx_url.is_empty() && !idx_key.is_empty(), async {
         st.torznab.ping(&idx_url, &idx_key).await?;
         let n = st.c("indexer.name");
         Ok(tf("{site} répond.", &[("site", &if n.is_empty() { t("Indexeur") } else { n })]))
     });
     let dlc = st.dl_conf();
-    let qb = one(dlc.configured(), async { st.dl.ping(&dlc).await });
-    let md = one(srv.is_some(), async {
+    let qb = one(&dlc.url, dlc.configured(), async { st.dl.ping(&dlc).await });
+    let md_url = srv.map(|s| st.c(&format!("{s}.url"))).unwrap_or_default();
+    let md = one(&md_url, srv.is_some(), async {
         let detail = if srv == Some("plex") { st.plex.ping(&st.c("plex.url"), &st.c("plex.token")).await? } else { st.jellyfin.ping(&st.c("jellyfin.url"), &st.c("jellyfin.key")).await? };
         Ok(tf("{srv} connecté : {detail}", &[("detail", &detail)]))
     });
@@ -519,7 +576,10 @@ async fn check_connections(st: &AppState) -> Value {
         let r = st.torznab.ping(&url, &key).await;
         match r {
             Ok(()) => json!({ "name": label, "url": url, "ok": true, "msg": tf("{site} répond.", &[("site", &label)]) }),
-            Err(e) => json!({ "name": label, "url": url, "ok": false, "msg": e.msg.replace(&st.torznab.name(), &label) }),
+            Err(e) => {
+                let msg = localhost_hint(crate::port::in_docker(), &url).await.unwrap_or_else(|| e.msg.replace(&st.torznab.name(), &label));
+                json!({ "name": label, "url": url, "ok": false, "msg": msg })
+            }
         }
     }))
     .await;
@@ -910,7 +970,9 @@ fn season_re(season: &str, episode: Option<&str>) -> Regex {
 
 async fn series_overview(State(st): S, Extension(me): Me, q: Q) -> Response {
     let Some(tmdb_id) = q.get("tmdbId").map(String::from) else { return err(StatusCode::BAD_REQUEST, t("tmdbId requis")) };
-    let lite = me.as_ref().and_then(|w| w.guest.as_ref()).map(|g| !g.download).unwrap_or(false);
+    let (url, key) = st.indexer();
+    let no_indexer = (url.is_empty() || key.is_empty()) && st.backup_indexers().is_empty();
+    let lite = no_indexer || me.as_ref().and_then(|w| w.guest.as_ref()).map(|g| !g.download).unwrap_or(false);
     let titles = uniq([q.get("title").map(String::from), q.get("originalTitle").map(String::from)]);
     let key = format!("tv:{}{}:{}", if lite { "lite:" } else { "" }, i18n::get_lang(), tmdb_id);
     let st2 = st.clone();
@@ -929,7 +991,7 @@ fn plan_for(st: &AppState, releases: &[Release], s: &crate::tmdb::Season, plex_c
 }
 
 /// Vue d'ensemble d'une série : pour chaque saison, l'indexeur (pack complet / épisodes / rien) et Plex.
-/// lite = sans interroger l'indexeur (invité qui ne peut pas télécharger : seule la présence sur le serveur de médias compte).
+/// lite = sans interroger l'indexeur (aucun n'est réglé, ou invité qui ne peut pas télécharger : seule la présence sur le serveur de médias compte).
 async fn overview(st: &AppState, tmdb_id: &str, titles: &[String], lite: bool) -> Res<Value> {
     let tmdb_key = st.tmdb_key();
     let (details, releases, on_plex) = futures::join!(

@@ -89,7 +89,6 @@
  "qBittorrent {version} connecté": "qBittorrent {version} conectado",
  "{srv} connecté : {detail}": "{srv} conectado: {detail}",
  "🔐 Premier lancement : ouvrez l'interface pour choisir votre mot de passe. Depuis un autre réseau que le vôtre (Internet, proxy), saisissez ce code d'installation : {code}": "🔐 Primer inicio: abre la interfaz para elegir tu contraseña. Desde fuera de tu red (Internet, proxy), introduce este código de instalación: {code}",
- "{site} : adresse incorrecte (page introuvable). Elle doit se terminer comme celle de Prowlarr : http://prowlarr:9696/1/": "{site}: dirección incorrecta (página no encontrada). Debe parecerse a la de Prowlarr: http://prowlarr:9696/1/",
  "qBittorrent injoignable ({url}) : vérifiez l'adresse et que son interface web est activée.": "qBittorrent no responde ({url}): comprueba la dirección y que su interfaz web esté activada.",
  "La watchlist Plex n'est pas accessible avec ce token (il faut celui de votre compte Plex).": "La watchlist de Plex no es accesible con este token (hace falta el de tu cuenta Plex).",
  "Erreur watchlist Plex : {msg}": "Error de la watchlist de Plex: {msg}",
@@ -159,12 +158,15 @@
  "Version remplacée": "Versión reemplazada",
  "{title} : {n} épisodes": "{title}: {n} episodios",
  "Remplacement à finir vous-même": "Reemplazo pendiente de usted",
- "Remplacement impossible : le Rangement est désactivé.": "No se puede reemplazar: la Organización está desactivada.",
- "Remplacement impossible : le Rangement est en Simulation, sans dossier d'arrivée, ou renomme les fichiers.": "No se puede reemplazar: la Organización está en Simulación, sin carpeta de llegada o renombra los archivos.",
+ "Remplacement impossible : le Rangement est désactivé.": "No se puede reemplazar: Organizar biblioteca está desactivado.",
+ "Remplacement impossible : le Rangement est en Simulation, sans dossier d'arrivée, ou renomme les fichiers.": "No se puede reemplazar: Organizar biblioteca está en Simulación, no tiene carpeta de llegada o renombra los archivos.",
  "Le nom est fixé par APP_USER.": "El nombre está fijado por APP_USER.",
  "Le port doit être un nombre entre 1 et 65535.": "El puerto debe ser un número entre 1 y 65535.",
  "Le port {port} n'est pas disponible : {msg}": "El puerto {port} no está disponible: {msg}",
  "Le port est fixé par l'installation (Docker ou variable PORT).": "El puerto está fijado por la instalación (Docker o variable PORT).",
  "Ouvrir Findarr": "Abrir Findarr",
- "Quitter Findarr": "Salir de Findarr"
+ "Quitter Findarr": "Salir de Findarr",
+ "Avec Docker, « {host} » désigne le conteneur de l'appli, pas votre machine : mettez host.docker.internal à la place, ou l'adresse IP de la machine.": "Con Docker, «{host}» es el contenedor de la aplicación, no su máquina: ponga host.docker.internal en su lugar, o la dirección IP de la máquina.",
+ "la réponse n'est pas celle d'un indexeur Torznab (adresse incorrecte ?)": "la respuesta no es la de un indexador Torznab (¿dirección incorrecta?)",
+ "{site} : adresse incorrecte. Avec Prowlarr, elle se termine par le numéro de l'indexeur : http://prowlarr:9696/1/": "{site}: dirección incorrecta. Con Prowlarr, termina con el número del indexador: http://prowlarr:9696/1/"
 }

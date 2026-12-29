@@ -165,9 +165,14 @@ impl Torznab {
     }
 
     fn parse(&self, xml: &str) -> Res<Vec<Item>> {
+        // Une page web au lieu d'un flux : l'adresse est celle du site, pas celle de l'indexeur (Prowlarr sans son numéro, par exemple).
+        let not_a_feed = || AppError { msg: t("la réponse n'est pas celle d'un indexeur Torznab (adresse incorrecte ?)"), code: Some("NOTTORZNAB"), ..Default::default() };
         let doc = roxmltree::Document::parse_with_options(xml, roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() })
-            .map_err(|e| AppError::new(format!("réponse XML illisible : {e}")))?;
+            .map_err(|_| not_a_feed())?;
         let root = doc.root_element();
+        if root.tag_name().name().eq_ignore_ascii_case("html") {
+            return Err(not_a_feed());
+        }
         if root.tag_name().name() == "error" {
             let code = root.attribute("code").and_then(|c| c.parse::<i64>().ok()).unwrap_or(0);
             let desc = root.attribute("description").filter(|d| !d.is_empty()).map(|d| d.to_string()).unwrap_or_else(|| tf("Erreur Torznab {code}", &[("code", &code)]));
@@ -426,8 +431,8 @@ impl Torznab {
                 if let Some(u) = self.unreachable_err(base, &e) {
                     return Err(u);
                 }
-                if e.status == Some(404) {
-                    return Err(AppError::new(tf("{site} : adresse incorrecte (page introuvable). Elle doit se terminer comme celle de Prowlarr : http://prowlarr:9696/1/", &[("site", &self.name())])));
+                if e.status == Some(404) || e.code == Some("NOTTORZNAB") {
+                    return Err(AppError::new(tf("{site} : adresse incorrecte. Avec Prowlarr, elle se termine par le numéro de l'indexeur : http://prowlarr:9696/1/", &[("site", &self.name())])));
                 }
                 Err(AppError::new(tf("Erreur {site} : {msg}", &[("site", &self.name()), ("msg", &e.msg)])))
             }

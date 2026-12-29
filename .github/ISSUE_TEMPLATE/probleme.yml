@@ -1,0 +1,41 @@
+name: Un problème / Something is wrong
+description: Findarr ne marche pas comme prévu / Findarr does not work as expected
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Ne mettez jamais vos clés, jetons ou mots de passe**, même dans une capture d'écran.
+        Une connexion reste rouge ? La réponse est peut-être [dans le guide](https://github.com/keketrial/kesal-findarr/blob/main/docs/setup.md#rouge).
+
+        **Never include keys, tokens or passwords**, not even in a screenshot.
+        A connection stays red? The answer may be [in the guide](https://github.com/keketrial/kesal-findarr/blob/main/docs/setup.en.md#rouge).
+  - type: textarea
+    id: probleme
+    attributes:
+      label: Que se passe-t-il ? / What happens?
+      description: Ce que vous avez fait, ce que vous attendiez, et le message affiché. / What you did, what you expected, and the message shown.
+    validations:
+      required: true
+  - type: dropdown
+    id: installation
+    attributes:
+      label: Installation
+      options:
+        - Docker
+        - Windows
+        - À partir du code / From source
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Affichée en bas de page. / Shown at the bottom of the page.
+      placeholder: v2.4.1
+    validations:
+      required: true
+  - type: input
+    id: logiciel
+    attributes:
+      label: Logiciel concerné / Program involved
+      placeholder: qBittorrent, Prowlarr, Plex…

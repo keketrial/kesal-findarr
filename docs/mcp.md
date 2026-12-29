@@ -3,7 +3,8 @@
 `kesal-findarr mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server that lets an AI assistant
 (Claude Code, Claude Desktop, any MCP client) use kesal-findarr for you: look a title up, check what is already on
 Plex/Jellyfin, pick a release and send it to the download client (qBittorrent, Transmission, Deluge…), manage the automatic follow-up, the alerts and the guests'
-requests, and run the **Rangement** tab (identify, simulate, file, undo).
+requests, and run the **Library organizer** tab (identify, simulate, file, undo). That tab is called *Rangement* in French, hence
+the `rangement_*` tool names and the word used below.
 
 It speaks MCP over **stdio** (newline-delimited JSON-RPC 2.0) and relays to the HTTP API of a kesal-findarr instance
 that is **already running**. Nothing but JSON-RPC is ever written to stdout (logs go to stderr). It is the same program
@@ -17,7 +18,7 @@ The MCP server has no password prompt: it uses an access token that you create a
 openssl rand -hex 24        # 48 characters; 32 are the minimum
 ```
 
-Put it in the app's environment (`.env` next to `docker-compose.yml`, or the `environment:` block) and restart:
+Put it in the app's environment (`.env` next to `docker-compose.yml`, or the `environment:` block), then run `docker compose up -d` to apply it:
 
 ```
 MCP_TOKEN=...the 48 characters...
@@ -25,8 +26,8 @@ MCP_TOKEN=...the 48 characters...
 
 On Windows, write that line in `%LOCALAPPDATA%\Findarr\findarr.env`, then quit Findarr (icon near the clock) and start it again.
 
-Without `MCP_TOKEN` (or with fewer than 32 characters) the MCP door stays closed. Removing the line and restarting
-revokes the access.
+Without `MCP_TOKEN` (or with fewer than 32 characters) the MCP door stays closed. Removing the line and applying
+again revokes the access.
 
 **What the token opens.** It acts as the owner, but only on a fixed list of routes: search, library check, releases,
 download, follow-up, alerts, guest requests, download history, connection status and the Rangement API. It does **not**
@@ -38,12 +39,12 @@ phrase) real file operations: keep it as private as a password, and never put it
 
 ```sh
 # Docker (the MCP process runs inside the container, which already knows PORT and MCP_TOKEN)
-claude mcp add kesal-findarr -- docker exec -i <container-name> kesal-findarr mcp
+claude mcp add kesal-findarr -- docker exec -i findarr-app-1 kesal-findarr mcp
 
 # kesal-findarr binary on the same machine as the app
 claude mcp add kesal-findarr -e MCP_TOKEN=... -- kesal-findarr mcp
 
-# Windows (the token is read from findarr.env)
+# Windows, in a Command Prompt (the token is read from findarr.env)
 claude mcp add kesal-findarr -- "%LOCALAPPDATA%\Programs\Findarr\kesal-findarr.exe" mcp
 
 # app running elsewhere
@@ -53,8 +54,10 @@ claude mcp add kesal-findarr -e FINDARR_URL=https://dl.example.org -e MCP_TOKEN=
 For Claude Desktop, add the same command to `claude_desktop_config.json`:
 
 ```json
-{ "mcpServers": { "kesal-findarr": { "command": "docker", "args": ["exec", "-i", "<container-name>", "kesal-findarr", "mcp"] } } }
+{ "mcpServers": { "kesal-findarr": { "command": "docker", "args": ["exec", "-i", "findarr-app-1", "kesal-findarr", "mcp"] } } }
 ```
+
+`findarr-app-1` is the container's name when you follow the README; `docker ps` shows yours.
 
 `FINDARR_URL` defaults to `http://127.0.0.1:<PORT>` (3085). If the app is not reachable, or the token is wrong, every tool
 answers with an error that explains what to fix.

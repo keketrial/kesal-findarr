@@ -27,6 +27,11 @@ async fn listen(port: u16) -> std::io::Result<TcpListener> {
     TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], port))).await
 }
 
+/// Dans un conteneur, où « localhost » n'est pas la machine (l'image Docker pose IN_DOCKER ; sinon, les marques de Docker et de Podman).
+pub fn in_docker() -> bool {
+    std::env::var_os("IN_DOCKER").is_some() || ["/.dockerenv", "/run/.containerenv"].iter().any(|f| std::path::Path::new(f).exists())
+}
+
 impl AppState {
     /// Ouvre le port de démarrage : PORT, sinon celui des réglages, sinon 3085 (ou un des suivants s'il est pris et que personne ne l'a choisi).
     pub async fn open_port(&self) -> Result<TcpListener, String> {

@@ -60,12 +60,20 @@ impl Tmdb {
     /// GET sur l'API : renvoie le corps JSON.
     async fn get(&self, key: &str, path: &str, params: &[(&str, String)]) -> Res<Value> {
         Self::key_ok(key)?;
-        let mut q: Vec<(String, String)> = vec![("api_key".into(), key.into()), ("language".into(), self.lang())];
+        // TMDB donne deux clés : la courte (« Clé API ») et la longue (« Jeton d'accès en lecture »). Les deux marchent.
+        let long = key.starts_with("eyJ");
+        let mut q: Vec<(String, String)> = vec![("language".into(), self.lang())];
+        if !long {
+            q.push(("api_key".into(), key.into()));
+        }
         for (k, v) in params {
             q.retain(|(n, _)| n != k);
             q.push((k.to_string(), v.clone()));
         }
-        let rb = client().get(format!("{}{}", self.base.read().unwrap(), path)).query(&q);
+        let mut rb = client().get(format!("{}{}", self.base.read().unwrap(), path)).query(&q);
+        if long {
+            rb = rb.bearer_auth(key);
+        }
         match send(rb, 10_000).await {
             Ok(r) => r.json(),
             Err(e) if e.status == Some(401) => Err(AppError::new(t("Clé TMDB invalide"))),

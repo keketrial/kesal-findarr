@@ -89,7 +89,6 @@
  "qBittorrent {version} connecté": "qBittorrent {version} connected",
  "{srv} connecté : {detail}": "{srv} connected: {detail}",
  "🔐 Premier lancement : ouvrez l'interface pour choisir votre mot de passe. Depuis un autre réseau que le vôtre (Internet, proxy), saisissez ce code d'installation : {code}": "🔐 First launch: open the interface to choose your password. From outside your own network (Internet, proxy), enter this setup code: {code}",
- "{site} : adresse incorrecte (page introuvable). Elle doit se terminer comme celle de Prowlarr : http://prowlarr:9696/1/": "{site}: wrong address (page not found). It should look like Prowlarr's: http://prowlarr:9696/1/",
  "qBittorrent injoignable ({url}) : vérifiez l'adresse et que son interface web est activée.": "qBittorrent unreachable ({url}): check the address and that its web interface is enabled.",
  "La watchlist Plex n'est pas accessible avec ce token (il faut celui de votre compte Plex).": "The Plex watchlist is not accessible with this token (you need your Plex account token).",
  "Erreur watchlist Plex : {msg}": "Plex watchlist error: {msg}",
@@ -159,12 +158,15 @@
  "Version remplacée": "Version replaced",
  "{title} : {n} épisodes": "{title}: {n} episodes",
  "Remplacement à finir vous-même": "Replacement needs you",
- "Remplacement impossible : le Rangement est désactivé.": "Cannot replace: Filing is turned off.",
- "Remplacement impossible : le Rangement est en Simulation, sans dossier d'arrivée, ou renomme les fichiers.": "Cannot replace: Filing is in Simulation, has no arrival folder, or renames files.",
+ "Remplacement impossible : le Rangement est désactivé.": "Cannot replace: the Library organizer is turned off.",
+ "Remplacement impossible : le Rangement est en Simulation, sans dossier d'arrivée, ou renomme les fichiers.": "Cannot replace: the Library organizer is in Simulation, has no arrival folder, or renames files.",
  "Le nom est fixé par APP_USER.": "The name is set by APP_USER.",
  "Le port doit être un nombre entre 1 et 65535.": "The port must be a number between 1 and 65535.",
  "Le port {port} n'est pas disponible : {msg}": "Port {port} is not available: {msg}",
  "Le port est fixé par l'installation (Docker ou variable PORT).": "The port is set by the installation (Docker or PORT variable).",
  "Ouvrir Findarr": "Open Findarr",
- "Quitter Findarr": "Quit Findarr"
+ "Quitter Findarr": "Quit Findarr",
+ "Avec Docker, « {host} » désigne le conteneur de l'appli, pas votre machine : mettez host.docker.internal à la place, ou l'adresse IP de la machine.": "With Docker, “{host}” means the app's container, not your machine: use host.docker.internal instead, or the machine's IP address.",
+ "la réponse n'est pas celle d'un indexeur Torznab (adresse incorrecte ?)": "the answer does not come from a Torznab indexer (wrong address?)",
+ "{site} : adresse incorrecte. Avec Prowlarr, elle se termine par le numéro de l'indexeur : http://prowlarr:9696/1/": "{site}: wrong address. With Prowlarr, it ends with the indexer's number: http://prowlarr:9696/1/"
 }
