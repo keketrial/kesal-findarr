@@ -90,6 +90,8 @@ pub enum ExecError {
     /// Panne durable (nom trop long, disque plein, lecture seule…) : inutile de réessayer.
     Fatal(String),
     Verification(String),
+    /// Annuler effacerait la seule copie : l'original n'est plus dans le dossier d'arrivée.
+    SansOriginal(PathBuf),
 }
 
 impl std::fmt::Display for ExecError {
@@ -100,6 +102,7 @@ impl std::fmt::Display for ExecError {
             ExecError::PasPret(s) => write!(f, "pas prêt : {s}"),
             ExecError::Io(s) | ExecError::Fatal(s) => write!(f, "{s}"),
             ExecError::Verification(s) => write!(f, "vérification échouée : {s}"),
+            ExecError::SansOriginal(p) => write!(f, "l'original n'est plus dans le dossier d'arrivée ({}) : la copie rangée est la seule qui reste, annuler l'effacerait", p.display()),
         }
     }
 }
@@ -699,7 +702,18 @@ pub fn purge_trash(roots: &[PathBuf], max_age_secs: u64) -> usize {
 
 /// Annule un rangement : retire ce qui a été créé (et remet l'original pour un déplacement).
 /// Ne supprime que les fichiers listés dans l'historique, et seulement s'ils n'ont pas été modifiés depuis.
+/// Si l'original d'une copie n'existe plus (torrent supprimé depuis), refuse : voir `undo_keeping`.
 pub fn undo(e: &Entry) -> Result<(), ExecError> {
+    undo_with(e, None).map(|_| ())
+}
+
+/// Comme `undo`, mais ce qui n'existe plus que dans la bibliothèque part dans sa corbeille (à la racine `racine`) au lieu d'être effacé.
+/// Renvoie le dossier de corbeille s'il a servi.
+pub fn undo_keeping(e: &Entry, racine: &Path) -> Result<Option<PathBuf>, ExecError> {
+    undo_with(e, Some(racine))
+}
+
+fn undo_with(e: &Entry, racine: Option<&Path>) -> Result<Option<PathBuf>, ExecError> {
     if e.statut != "fait" {
         return Err(ExecError::Io("ce rangement n'est pas actif".into()));
     }
@@ -724,8 +738,28 @@ pub fn undo(e: &Entry) -> Result<(), ExecError> {
             _ => {}
         }
     }
+    let seule = |f: &Fichier| e.action == Action::Copy && f.dst.exists() && fs::metadata(&f.src).map(|m| m.len()).ok() != Some(f.taille);
+    let seules: Vec<&Path> = e.fichiers.iter().filter(|f| seule(f)).map(|f| f.dst.as_path()).collect();
+    let corbeille = match (seules.first(), racine) {
+        (None, _) => None,
+        (Some(p), None) => return Err(ExecError::SansOriginal(e.fichiers.iter().find(|f| f.dst == *p).map(|f| f.src.clone()).unwrap_or_default())),
+        (Some(_), Some(r)) => {
+            if let Some(p) = seules.iter().find(|p| !p.starts_with(r)) {
+                return Err(ExecError::Fatal(format!("{} n'est pas dans la bibliothèque {}", p.display(), r.display())));
+            }
+            Some((r, r.join(CORBEILLE).join(format!("{}-{}", now(), unique_id()))))
+        }
+    };
     for f in &e.fichiers {
         if !f.dst.exists() {
+            continue;
+        }
+        if let (Some((r, dossier)), true) = (&corbeille, seules.contains(&f.dst.as_path())) {
+            let to = dossier.join(f.dst.strip_prefix(r).unwrap_or(&f.dst));
+            if let Some(p) = to.parent() {
+                fs::create_dir_all(p).map_err(|er| io_err("création de la corbeille", er))?;
+            }
+            fs::rename(&f.dst, &to).map_err(|er| io_err(&format!("mise à la corbeille de {}", f.dst.display()), er))?;
             continue;
         }
         if e.action == Action::Move {
@@ -753,7 +787,8 @@ pub fn undo(e: &Entry) -> Result<(), ExecError> {
     for d in e.dossiers_crees.iter().rev() {
         let _ = fs::remove_dir(d);
     }
-    restore(&e.remplaces)
+    restore(&e.remplaces)?;
+    Ok(corbeille.map(|(_, d)| d))
 }
 
 /// Historique des rangements, enregistré dans `history.json`.
@@ -1039,6 +1074,30 @@ mod tests {
     }
 
     #[test]
+    fn annulation_n_efface_jamais_la_seule_copie() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("in/Show.S01");
+        mk(&dir.join("e1.mkv"), "un");
+        mk(&dir.join("e2.mkv"), "deux");
+        age_dir(&t.path().join("in"));
+        let lib = t.path().join("series");
+        fs::create_dir_all(&lib).unwrap();
+        let vers = lib.join("Show/Show.S01");
+        let e = execute(&req(&dir, &vers, &[], Action::Copy, Method::Copy)).unwrap();
+        fs::remove_file(dir.join("e1.mkv")).unwrap(); // le torrent est supprimé depuis (ici, un seul de ses fichiers)
+        assert!(matches!(undo(&e), Err(ExecError::SansOriginal(p)) if p == dir.join("e1.mkv")));
+        assert!(vers.join("e1.mkv").exists() && vers.join("e2.mkv").exists(), "refusé : rien n'a bougé");
+        assert!(undo_keeping(&e, &t.path().join("ailleurs")).is_err() && vers.join("e2.mkv").exists());
+
+        let corbeille = undo_keeping(&e, &lib).unwrap().expect("gardé dans la corbeille");
+        assert!(!lib.join("Show").exists(), "retiré de la bibliothèque");
+        assert_eq!(fs::read_to_string(corbeille.join("Show/Show.S01/e1.mkv")).unwrap(), "un");
+        assert!(!corbeille.join("Show/Show.S01/e2.mkv").exists(), "celui-ci existe encore dans l'arrivée");
+        assert_eq!(purge_trash(&[lib.clone()], 3600), 0, "elle reste le temps prévu");
+        assert_eq!(purge_trash(&[lib], 0), 1);
+    }
+
+    #[test]
     fn annulation_refusee_si_fichier_modifie() {
         let t = tempfile::tempdir().unwrap();
         let src = t.path().join("in/a.mkv");
@@ -1212,7 +1271,12 @@ mod tests {
         let f = fs::File::open(&vieux).unwrap();
         f.set_modified(SystemTime::now() - Duration::from_secs(7200)).unwrap();
         let n = sweep_staging(&[t.path().join("series")], 1800);
+        let saison = t.path().join("series/Show/Season 1/.kesal-en-cours-ep");
+        mk(&saison.join("0"), "reste");
+        fs::File::open(&saison).unwrap().set_modified(SystemTime::now() - Duration::from_secs(7200)).unwrap();
         assert_eq!(n, 1);
+        assert_eq!(sweep_staging(&[t.path().join("series")], 1800), 1, "aussi dans un dossier de saison");
+        assert!(!saison.exists() && saison.parent().unwrap().exists());
         assert!(!vieux.exists() && neuf.exists() && autre.exists(), "seul le vieux dossier provisoire est retiré");
     }
 
@@ -1299,11 +1363,12 @@ fn en_cours(p: &Path) -> bool {
 }
 
 /// Supprime les dossiers provisoires `.kesal-en-cours-*` abandonnés (arrêt brutal pendant une copie).
-/// Ne touche qu'à des dossiers portant ce nom, plus vieux que `min_age_secs`, jusqu'à 2 niveaux sous chaque racine.
+/// Ne touche qu'à des dossiers portant ce nom, plus vieux que `min_age_secs`, jusqu'à 3 niveaux sous chaque racine
+/// (`Série/Saison/` : c'est là qu'est préparé un épisode ajouté à une saison existante).
 pub fn sweep_staging(roots: &[PathBuf], min_age_secs: u64) -> usize {
     let mut removed = 0;
     for root in roots {
-        for e in WalkDir::new(root).min_depth(1).max_depth(2).into_iter().filter_map(|e| e.ok()) {
+        for e in WalkDir::new(root).min_depth(1).max_depth(3).into_iter().filter_map(|e| e.ok()) {
             if !e.file_type().is_dir() || !e.file_name().to_string_lossy().starts_with(".kesal-en-cours-") || en_cours(e.path()) {
                 continue;
             }

@@ -234,7 +234,10 @@ impl Deps for Mock {
         let p = self.w().present;
         Ok(items.iter().map(|_| json!({ "present": p })).collect())
     }
-    async fn media_check(&self, _q: &Query) -> Res<Map<String, Value>> {
+    async fn media_check(&self, q: &Query) -> Res<Map<String, Value>> {
+        if self.w().fail.contains(&format!("plex-S{}", q.season.as_deref().unwrap_or(""))) {
+            return Err(AppError::new("Plex injoignable".to_string()));
+        }
         let have = self.w().on_plex.clone();
         let mut m = Map::new();
         m.insert("haveEpisodes".into(), json!(have));

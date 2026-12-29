@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.3.19
+
+- **Que des vidéos dans les résultats** : quand un film n'est pas encore disponible, l'appli le cherche par son titre, et certains indexeurs renvoient alors la bande originale ou le livre du même nom. Musique, livres, jeux et logiciels ne sont plus jamais proposés : seulement les films, séries, documentaires, dessins animés, émissions et spectacles.
+- **Annuler un rangement ne peut plus effacer la seule copie** : si le téléchargement d'origine a été supprimé depuis, l'appli vous prévient avant. Si vous confirmez, la copie est gardée 7 jours dans la corbeille au lieu d'être effacée.
+- **Remplacer une saison incomplète** : les épisodes présents sont échangés et ceux qui manquaient sont ajoutés, en une seule fois. Avant, le remplacement s'arrêtait et les anciens épisodes ne pouvaient plus être échangés.
+- **Annuler un remplacement** est respecté même s'il attendait derrière une autre copie. Si l'échange a déjà commencé, l'appli le dit.
+- **Suivi des séries** : si Plex ou l'indexeur ne répond plus au milieu d'une vérification, un épisode déjà envoyé n'est plus renvoyé au passage suivant.
+- **Copie interrompue** (coupure de courant) : le dossier provisoire laissé dans un dossier de saison est maintenant nettoyé lui aussi.
+
 ## 2.3.18
 
 - **Remplacer ma version, en un clic** : sur la fiche d'un film ou d'une saison déjà dans votre bibliothèque, le bouton « 🔁 Remplacer ma version » télécharge la version choisie, puis l'échange toute seule à son arrivée, même avec le Rangement en Manuel (jamais en Simulation). La fiche montre le remplacement en cours et permet de l'annuler ; une notification prévient quand c'est fait.

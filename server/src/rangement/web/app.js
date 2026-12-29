@@ -9,7 +9,7 @@ async function api(path, opts) {
   const o = Object.assign({ headers: { "Content-Type": "application/json" } }, opts || {});
   if (o.body && typeof o.body !== "string") o.body = JSON.stringify(o.body);
   const r = await fetch(path, o);
-  if (!r.ok) throw new Error((await r.text()) || r.statusText);
+  if (!r.ok) throw Object.assign(new Error((await r.text()) || r.statusText), { status: r.status });
   return r.json();
 }
 let toastT;
@@ -483,8 +483,18 @@ async function vHistory(v) {
       ${e.statut === "erreur" && real && !resolved(e) ? `<button class="btn small" data-run="${esc(e.nom)}">Réessayer</button>` : ""}</div></div>`).join("")}`;
   v.querySelectorAll("[data-undo]").forEach((b) => b.addEventListener("click", async () => {
     const entry = h.find((e) => e.id === b.dataset.undo) || {};
-    if (!confirm((entry.remplaces || []).length ? "Annuler ce remplacement ? La nouvelle version est retirée de la bibliothèque et l'ancienne revient à sa place. En mode Auto, l'appli ne refera pas ce remplacement toute seule." : "Annuler ce rangement ? Les fichiers rangés par l'appli seront retirés de la bibliothèque. L'original dans le dossier d'arrivée n'est pas touché.")) return;
-    try { await api("/api/rangement/undo", { method: "POST", body: { id: b.dataset.undo } }); toast("Rangement annulé"); invalidate("accueil", "plan"); vHistory(v); } catch (e) { toast("Annulation refusée : " + e.message); }
+    if (!confirm((entry.remplaces || []).length ? "Annuler ce remplacement ? La nouvelle version est retirée de la bibliothèque et l'ancienne revient à sa place. En mode Auto, l'appli ne refera pas ce remplacement toute seule." : "Annuler ce rangement ? Les fichiers rangés par l'appli seront retirés de la bibliothèque. L'original dans le dossier d'arrivée n'est pas touché (s'il n'y est plus, l'appli vous préviendra avant de retirer quoi que ce soit).")) return;
+    const undo = async (corbeille) => {
+      await api("/api/rangement/undo", { method: "POST", body: { id: b.dataset.undo, corbeille } });
+      toast(corbeille ? "Rangement annulé, copie gardée 7 jours dans la corbeille" : "Rangement annulé"); invalidate("accueil", "plan"); vHistory(v);
+    };
+    try {
+      try { await undo(false); } catch (e) {
+        // 409 : l'original a été supprimé depuis, la bibliothèque a la seule copie
+        if (e.status !== 409) throw e;
+        if (confirm("Attention : l'original n'est plus dans le dossier d'arrivée (téléchargement supprimé ?). La copie de la bibliothèque est la seule qui reste.\n\nLa retirer quand même ? Elle sera gardée 7 jours dans la corbeille de la bibliothèque (dossier .kesal-corbeille), puis effacée pour de bon.")) await undo(true);
+      }
+    } catch (e) { toast("Annulation refusée : " + e.message); }
   }));
   bindRun(v);
 }

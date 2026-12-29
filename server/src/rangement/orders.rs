@@ -39,13 +39,24 @@ impl Order {
 pub struct Orders {
     path: PathBuf,
     liste: Mutex<Vec<Order>>,
+    /// Celles dont l'échange est en train de se faire : trop tard pour les annuler. (Toujours verrouillé après `liste`.)
+    en_cours: Mutex<Vec<String>>,
+}
+
+/// L'échange d'une demande est en cours, jusqu'à la destruction de cette valeur.
+pub struct Started<'a>(&'a Orders, String);
+
+impl Drop for Started<'_> {
+    fn drop(&mut self) {
+        self.0.en_cours.lock().unwrap().retain(|x| x != &self.1);
+    }
 }
 
 impl Orders {
     pub fn load(data_dir: &Path) -> Orders {
         let path = data_dir.join("remplacements.json");
         let liste = read_json(&path).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
-        Orders { path, liste: Mutex::new(liste) }
+        Orders { path, liste: Mutex::new(liste), en_cours: Mutex::new(Vec::new()) }
     }
 
     fn save(&self, v: &[Order]) {
@@ -87,6 +98,27 @@ impl Orders {
             self.save(&v);
         }
         trouve
+    }
+
+    /// L'échange commence, si la demande existe encore et n'est pas abandonnée. À appeler juste avant de toucher aux fichiers :
+    /// elle a pu être annulée pendant qu'elle attendait derrière une autre copie.
+    pub fn start(&self, id: &str) -> Option<Started<'_>> {
+        let v = self.liste.lock().unwrap();
+        v.iter().any(|o| o.id == id && o.motif.is_empty()).then(|| {
+            self.en_cours.lock().unwrap().push(id.to_string());
+            Started(self, id.to_string())
+        })
+    }
+
+    /// Annulée par le propriétaire. Faux si l'échange a déjà commencé (la demande est alors gardée).
+    pub fn cancel(&self, id: &str) -> bool {
+        let mut v = self.liste.lock().unwrap();
+        if self.en_cours.lock().unwrap().iter().any(|x| x == id) {
+            return false;
+        }
+        v.retain(|o| o.id != id);
+        self.save(&v);
+        true
     }
 
     /// Abandonne le remplacement automatique : l'élément reste dans le Rangement, au propriétaire de décider.
@@ -136,6 +168,19 @@ mod tests {
         assert!(!o.failed("s2") && !o.failed("s2") && o.failed("s2"), "trois échecs et on arrête");
         o.add(Order { t: 0, ..order("vieux", false, 5) });
         assert!(!ids(&o).contains(&"vieux".to_string()), "jamais arrivé : oublié");
+    }
+
+    #[test]
+    fn annuler_marche_jusqu_au_debut_de_l_echange() {
+        let t = tempfile::tempdir().unwrap();
+        let o = Orders::load(t.path());
+        o.add(order("a", false, 1));
+        o.add(order("b", false, 2));
+        assert!(o.cancel("a") && o.start("a").is_none(), "annulée : l'échange ne démarre pas");
+        let encours = o.start("b").unwrap();
+        assert!(!o.cancel("b") && o.waiting().len() == 1, "trop tard, et on ne prétend pas le contraire");
+        drop(encours); // copie ratée : la demande attend de nouveau
+        assert!(o.cancel("b") && o.all().is_empty());
     }
 
     #[test]

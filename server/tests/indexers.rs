@@ -88,3 +88,34 @@ async fn les_indexeurs_de_secours_prennent_le_relais_sans_jamais_recevoir_la_cle
     let h: Value = s.get_as("/api/health?fresh=1", &owner).await.json;
     assert_eq!((h["indexerBackups"][0]["name"].clone(), h["indexerBackups"][0]["ok"].clone()), (json!("Deux"), json!(false)));
 }
+
+/// Un film pas encore disponible : la recherche par titre de l'indexeur renvoie sa musique et son livre. Ce n'est pas le film.
+#[tokio::test]
+async fn la_musique_et_les_livres_du_meme_nom_ne_sont_jamais_proposes() {
+    let asked = Arc::new(Mutex::new(Vec::<String>::new()));
+    let a2 = asked.clone();
+    let site = fake_fn(move |req| {
+        let asked = a2.clone();
+        async move {
+            let q = query_of(&req);
+            let get = |k: &str| q.get(k).cloned().unwrap_or_default();
+            asked.lock().unwrap().push(format!("{}|{}|{}", get("tmdbid"), get("q"), get("cat")));
+            let item = |n: &str, cat: &str| format!(r#"<item><title>{n}</title><enclosure url="http://x/{n}" length="1000"/><torznab:attr name="category" value="{cat}"/></item>"#);
+            let items = match (get("q").as_str(), get("t").as_str()) {
+                // cet indexeur ne tient pas compte des catégories demandées
+                ("Le Film 2026", _) => item("Le.Film.2026.Soundtrack.FLAC", "3010") + &item("Le.Film.2026.FR.EPUB", "7020"),
+                ("Autre 2026", _) => item("Autre.2026.Soundtrack.FLAC", "3010") + &item("Autre.2026.MULTi.1080p.WEB.H265", "2030"),
+                _ => String::new(),
+            };
+            axum::response::IntoResponse::into_response(format!(r#"<?xml version="1.0"?><rss xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel>{items}</channel></rss>"#))
+        }
+    })
+    .await;
+    let s = start(Opts { disabled: true, config: Some(json!({ "indexer": { "url": site.base, "key": "cle" } })), ..Default::default() }).await;
+    let found = |r: R| r.json["releases"].as_array().unwrap().iter().map(|x| x["title"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let r = s.get("/api/search?type=movie&title=Le%20Film&tmdbId=1&year=2026").await;
+    assert_eq!(r.status, 200);
+    assert!(found(r).is_empty());
+    assert_eq!(*asked.lock().unwrap(), ["1||", "|Le Film 2026|2000,5000"], "la recherche par titre ne demande que des vidéos");
+    assert_eq!(found(s.get("/api/search?type=movie&title=Autre&tmdbId=2&year=2026").await), ["Autre.2026.MULTi.1080p.WEB.H265"]);
+}

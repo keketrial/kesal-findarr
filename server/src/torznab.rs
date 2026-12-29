@@ -5,12 +5,26 @@ use crate::http::{client, is_unreachable, send, AppError, Res};
 use crate::i18n::{t, tf};
 use crate::util::*;
 use indexmap::IndexMap;
+use regex::Regex;
 use sha1::{Digest, Sha1};
 use std::collections::HashMap;
-use std::sync::{Mutex, RwLock};
+use std::sync::{LazyLock, Mutex, RwLock};
 use std::time::Duration;
 
 const MAX_LINKS: usize = 3000;
+/// Films (2xxx) et séries (5xxx) : le reste d'un indexeur (musique, livres, jeux, logiciels…) n'a rien à faire ici.
+const VIDEO: &str = "2000,5000";
+static RE_NOT_VIDEO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(flac|mp3|m4a|m4b|ogg|wma|soundtrack|discographie|audiobook|epub|mobi|azw3|pdf|cbr|cbz)\b").unwrap());
+static RE_VIDEO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b([0-9]{3,4}[pi]|4k|uhd|[xh]\.?26[45]|hevc|avc|av1|xvid|divx|blu-?ray|b[dr]rip|dvd\w*|web-?(dl|rip)|hdtv|hdrip|mkv|mp4|avi|s[0-9]{1,2}(e[0-9]{1,3})?)\b").unwrap());
+
+/// Est-ce une vidéo ? La catégorie tranche ; si l'indexeur n'en donne pas (ou « autre »), on lit le nom.
+fn is_video(categories: &[String], name: &str) -> bool {
+    let has = |a: u32, z: u32| categories.iter().filter_map(|c| c.trim().parse::<u32>().ok()).any(|c| (a..=z).contains(&c));
+    if has(2000, 2999) || has(5000, 5999) {
+        return true;
+    }
+    !has(1000, 7999) && (RE_VIDEO.is_match(name) || !RE_NOT_VIDEO.is_match(name))
+}
 
 #[derive(Debug, Clone)]
 pub struct Release {
@@ -39,7 +53,8 @@ struct Item {
     enclosure_length: Option<String>,
     size: Option<String>,
     pub_date: Option<String>,
-    category: Option<String>,
+    /// Un indexeur peut en donner plusieurs (la générale, la précise, la sienne).
+    categories: Vec<String>,
     attrs: HashMap<String, String>,
 }
 
@@ -168,10 +183,17 @@ impl Torznab {
             .filter(|n| n.is_element() && n.tag_name().name() == "item")
             .map(|n| {
                 let mut attrs = HashMap::new();
+                let mut categories = Vec::new();
                 for a in n.children().filter(|c| c.is_element() && c.tag_name().name() == "attr") {
                     if let (Some(k), Some(v)) = (a.attribute("name"), a.attribute("value")) {
+                        if k == "category" {
+                            categories.push(v.to_string());
+                        }
                         attrs.insert(k.to_string(), v.to_string());
                     }
+                }
+                if categories.is_empty() {
+                    categories.extend(text_of(n, "category"));
                 }
                 let enc = n.children().find(|c| c.is_element() && c.tag_name().name() == "enclosure");
                 Item {
@@ -181,7 +203,7 @@ impl Torznab {
                     enclosure_length: enc.and_then(|e| e.attribute("length")).map(|u| u.to_string()),
                     size: text_of(n, "size").filter(|l| !l.is_empty()),
                     pub_date: text_of(n, "pubDate"),
-                    category: text_of(n, "category"),
+                    categories,
                     attrs,
                 }
             })
@@ -189,6 +211,9 @@ impl Torznab {
     }
 
     fn to_release(&self, item: &Item, base: &str, token: &str) -> Option<Release> {
+        if !is_video(&item.categories, &item.title) {
+            return None;
+        }
         // <enclosure> = le fichier .torrent (API « t=get ») ; <link> n'est que la page web du torrent.
         let link = item.enclosure_url.clone().or_else(|| item.link.clone())?;
         let link = {
@@ -240,11 +265,12 @@ impl Torznab {
         self.need_config(base, token)?;
         let r: Res<Vec<Item>> = async {
             let tv = opts.kind_tv;
-            let id: (&str, String) = match &opts.tmdb_id {
-                Some(i) if !i.is_empty() => ("tmdbid", i.clone()),
-                _ => ("q", q.to_string()),
-            };
-            let mut params: Vec<(&str, String)> = vec![("t", if tv { "tvsearch" } else { "movie" }.into()), id];
+            let mut params: Vec<(&str, String)> = vec![("t", if tv { "tvsearch" } else { "movie" }.into())];
+            match &opts.tmdb_id {
+                Some(i) if !i.is_empty() => params.push(("tmdbid", i.clone())),
+                // Par titre, certains indexeurs renvoient aussi la bande originale ou le livre du même nom.
+                _ => params.extend([("q", q.to_string()), ("cat", VIDEO.into())]),
+            }
             if tv {
                 if let Some(s) = opts.season.as_ref().filter(|s| !s.is_empty()) {
                     params.push(("season", s.clone()));
@@ -276,7 +302,7 @@ impl Torznab {
                     } else {
                         String::new()
                     };
-                    self.query_page(base, token, &[("t", "search".into()), ("q", format!("{q}{suffix}"))], 0).await
+                    self.query_page(base, token, &[("t", "search".into()), ("q", format!("{q}{suffix}")), ("cat", VIDEO.into())], 0).await
                 }
                 Err(e) => Err(e),
             }
@@ -319,17 +345,17 @@ impl Torznab {
         let r: Res<Feed> = async {
             let mut out = Vec::new();
             for page in 0..5 {
-                let items = self.query_page(base, token, &[("t", "search".into()), ("cat", "2000,5000".into())], page * 100).await?;
+                let items = self.query_page(base, token, &[("t", "search".into()), ("cat", VIDEO.into())], page * 100).await?;
                 // Certains ajouts gardent une vieille date au milieu des récents : on ne s'arrête que si la fin de la page est déjà connue.
                 let known = items.iter().rev().take(10).filter(|i| i.pub_date.as_deref().map(parse_date_ms).unwrap_or(0) <= since).count();
                 let reached = items.len() < 100 || known > 5;
                 for i in &items {
                     let date = i.pub_date.as_deref().map(parse_date_ms).unwrap_or(0);
-                    if date <= since {
+                    if date <= since || !is_video(&i.categories, &i.title) {
                         continue;
                     }
-                    let cat = i.attrs.get("category").cloned().or_else(|| i.category.clone()).unwrap_or_default();
-                    out.push(FeedItem { date, tmdbid: i.attrs.get("tmdbid").filter(|s| !s.is_empty()).cloned().unwrap_or_default(), kind: if cat.starts_with('5') { "tv" } else { "movie" } });
+                    let tv = i.categories.iter().any(|c| c.len() == 4 && c.starts_with('5'));
+                    out.push(FeedItem { date, tmdbid: i.attrs.get("tmdbid").filter(|s| !s.is_empty()).cloned().unwrap_or_default(), kind: if tv { "tv" } else { "movie" } });
                 }
                 if reached {
                     return Ok(Feed { items: out, complete: true });
@@ -413,4 +439,28 @@ impl Torznab {
 fn num_of(v: Option<&str>) -> f64 {
     let n = v.map(js_number).unwrap_or(0.0);
     if n.is_nan() { 0.0 } else { n }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_video;
+
+    #[test]
+    fn seules_les_videos_sont_gardees() {
+        let v = |cats: &[&str], n: &str| is_video(&cats.iter().map(|c| c.to_string()).collect::<Vec<_>>(), n);
+        // la catégorie tranche, même quand le nom parle d'autre chose
+        assert!(!v(&["3010"], "Artiste.Le.Film.Original.Motion.Picture.Soundtrack.2026.FLAC"));
+        assert!(!v(&["7020"], "Un.Livre.2018") && !v(&["4050"], "Un.Jeu.1080p") && !v(&["6010"], "X.1080p"));
+        for c in ["2000", "2030", "2070", "5000", "5070", "5080"] {
+            assert!(v(&[c], "Titre.FLAC"), "film, documentaire, série, animé, émission : {c}");
+        }
+        assert!(v(&["100123", "2040"], "Titre") && !v(&["100123", "3010"], "Titre"), "catégorie propre au site : la générale compte");
+        // sans catégorie utile : le nom
+        for n in ["Film.2020.1080p.BluRay.FLAC.x264", "Film.2020", "Film.FRENCH.DVDRip.XviD.MP3", "Serie.S01E02.FLAC"] {
+            assert!(v(&[], n) && v(&["8000"], n), "{n}");
+        }
+        for n in ["Artiste.Album.WEB.2021.FLAC.[16bit]", "Roman.2018.FR.[EPUB]", "Roman.2022.[M4B.128.kbps]", "BD.T01.CBZ"] {
+            assert!(!v(&[], n) && !v(&["100123"], n), "{n}");
+        }
+    }
 }

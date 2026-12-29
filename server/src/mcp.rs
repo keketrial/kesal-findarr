@@ -417,7 +417,7 @@ fn rangement_tools() -> Vec<Value> {
             ]}
         }), &["naming"], true),
         tool("rangement_history", "Recent real filings (most recent first): id, time, name, title, category, status (fait/annule/erreur), destination, file count, size, reason on errors. Empty in dry-run.", json!({"limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Default 10."}}), &[], true),
-        tool("rangement_undo", "Undo one filing from the history: removes what the app created in the library (and folders it created, if empty). The original in the arrival folder is untouched. Refused if a filed file was modified since.", json!({"id": {"type": "string", "description": "History entry id from `rangement_history`."}}), &["id"], false),
+        tool("rangement_undo", "Undo one filing from the history: removes what the app created in the library (and folders it created, if empty). The original in the arrival folder is untouched. Refused if a filed file was modified since, or if the original no longer exists (the library copy is then the only one: the user can still undo from the web UI, which keeps it 7 days in a trash folder).", json!({"id": {"type": "string", "description": "History entry id from `rangement_history`."}}), &["id"], false),
         tool(
             "rangement_run",
             "Actually file the items planned as 'ranger' (all of them, or only the one named). This performs REAL copies/moves into the library; the app refuses (HTTP 403) while dry-run is on. Only use after the user has reviewed the plan and agreed. Waits up to ~45 s then reports recent history.",

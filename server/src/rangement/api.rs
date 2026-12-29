@@ -263,7 +263,8 @@ async fn api_scan(State(st): State<S>) -> R<Value> {
 async fn run_scan(st: S) {
     st.log("info", "Analyse des dossiers d'arrivée…");
     let cfg = Arc::new(st.cfg.read().await.clone());
-    let orders = st.orders.waiting();
+    let demandes = st.orders.all();
+    let orders: Vec<Order> = demandes.iter().filter(|o| o.motif.is_empty()).cloned().collect();
     let result: Result<(Arc<Planner>, Vec<Item>), String> = async {
         let tmdb = st.tmdb.read().await.clone().ok_or("clé TMDB manquante ou invalide : voir Réglages")?;
         if cfg.inputs.is_empty() {
@@ -286,8 +287,8 @@ async fn run_scan(st: S) {
     match result {
         Ok((planner, items)) => {
             let cfg_now = st.cfg.read().await.clone();
-            // un remplacement demandé passe avant « déjà rangé » et « mis de côté »
-            let (mut wanted, items): (Vec<Item>, Vec<Item>) = items.into_iter().partition(|i| orders.iter().any(|o| o.concerne(&i.nom)));
+            // un remplacement demandé passe avant « déjà rangé » et « mis de côté » ; laissé au propriétaire, il reste affiché tant qu'il est possible
+            let (mut wanted, items): (Vec<Item>, Vec<Item>) = items.into_iter().partition(|i| demandes.iter().any(|o| o.concerne(&i.nom) && (o.motif.is_empty() || i.remplacement.is_some())));
             let items = hide_ranged(&cfg_now, &st.history.all(), items);
             let mut items = hide_ignored(&st.ignores, items);
             items.append(&mut wanted);
@@ -946,8 +947,8 @@ struct CancelReq {
 
 /// Oublie un « Remplacer ma version » : le téléchargement continue, l'ancienne version reste en place.
 async fn api_replace_cancel(State(st): State<S>, Json(req): Json<CancelReq>) -> R<Value> {
-    st.orders.remove(&req.id);
-    Ok(Json(json!({ "remplacements": st.orders.all() })))
+    let annule = st.orders.cancel(&req.id);
+    Ok(Json(json!({ "remplacements": st.orders.all(), "trop_tard": !annule })))
 }
 
 /// « Remplacer ma version » : le téléchargement est arrivé, l'ancienne version est échangée. Le propriétaire a choisi la version, la
@@ -962,8 +963,8 @@ async fn run_orders(st: S, orders: Vec<Order>) {
             Decision::ATrier { raison, .. } if raison.starts_with("TMDB") => continue, // panne passagère
             Decision::ATrier { raison, .. } => raison.clone(),
             _ if !it.reconnu.as_ref().is_some_and(|r| r.tmdb_id == o.tmdb_id && (r.media == Media::Tv) == o.tv) => "le téléchargement est reconnu comme un autre titre".into(),
-            Decision::Ranger { .. } => "l'ancienne version n'est pas dans les dossiers du Rangement, ou n'a pas tous ces épisodes".into(),
-            Decision::Doublon { .. } => match &it.remplacement {
+            Decision::Ranger { .. } | Decision::Doublon { .. } => match &it.remplacement {
+                None if matches!(it.decision, Decision::Ranger { .. }) => "l'ancienne version n'est pas dans les dossiers du Rangement, ou n'a aucun de ces épisodes".into(),
                 None => "l'ancienne version est déjà la même, ou ne peut pas être isolée sans risque".into(),
                 Some(rep) if !rep.paires.iter().any(|p| p.sur) => rep.paires.first().map(|p| p.motif.clone()).unwrap_or_default(),
                 Some(_) => String::new(),
@@ -973,7 +974,7 @@ async fn run_orders(st: S, orders: Vec<Order>) {
             if st.history.last_error_age(&it.nom).map_or(false, |age| age < 3600) || !st.orders.waiting().iter().any(|x| x.id == o.id) {
                 continue; // une heure de pause après un échec ; annulé entre-temps
             }
-            match replace_one(&st, &it.nom, By::Order).await {
+            match replace_one(&st, &it.nom, By::Order(&o.id)).await {
                 None => continue,
                 Some(Ok(n)) => {
                     st.orders.remove(&o.id);
@@ -1001,16 +1002,16 @@ async fn run_orders(st: S, orders: Vec<Order>) {
 }
 
 /// Qui demande le remplacement : le propriétaire devant la comparaison (tout), le mode Auto (seulement mieux), ou « Remplacer ma
-/// version » depuis la fiche (seulement ce qui est sûrement le même titre).
+/// version » depuis la fiche (le numéro de la demande : seulement ce qui est sûrement le même titre).
 #[derive(Clone, Copy, PartialEq)]
-enum By {
+enum By<'a> {
     Owner,
     Auto,
-    Order,
+    Order(&'a str),
 }
 
 /// Rien tenté : `None`. Sinon le nombre de versions remplacées, ou la raison de l'échec.
-async fn replace_one(st: &S, nom: &str, by: By) -> Option<Result<usize, String>> {
+async fn replace_one(st: &S, nom: &str, by: By<'_>) -> Option<Result<usize, String>> {
     if !st.busy.lock().unwrap().insert(nom.to_string()) {
         return None;
     }
@@ -1022,7 +1023,7 @@ async fn replace_one(st: &S, nom: &str, by: By) -> Option<Result<usize, String>>
     r
 }
 
-async fn replace_locked(st: &S, nom: &str, by: By) -> Option<Result<usize, String>> {
+async fn replace_locked(st: &S, nom: &str, by: By<'_>) -> Option<Result<usize, String>> {
     let cfg = st.cfg.read().await.clone();
     if cfg.essai || (by == By::Auto && !cfg.auto_range) {
         return None;
@@ -1030,7 +1031,7 @@ async fn replace_locked(st: &S, nom: &str, by: By) -> Option<Result<usize, Strin
     let it = st.items.read().await.iter().find(|i| i.nom == nom).cloned()?;
     let rep = it.remplacement.as_ref()?;
     let input = cfg.inputs.iter().find(|i| i.path == it.entree).cloned()?;
-    let pairs: Vec<_> = rep.paires.iter().filter(|p| match by { By::Owner => true, By::Auto => p.auto, By::Order => p.sur }).cloned().collect();
+    let pairs: Vec<_> = rep.paires.iter().filter(|p| match by { By::Owner => true, By::Auto => p.auto, By::Order(_) => p.sur }).cloned().collect();
     if pairs.is_empty() {
         return None;
     }
@@ -1039,9 +1040,25 @@ async fn replace_locked(st: &S, nom: &str, by: By) -> Option<Result<usize, Strin
         st.log("info", format!("« {nom} » : la version à remplacer a changé, on réanalysera"));
         return None;
     }
-    let placements: Vec<_> = pairs.iter().flat_map(|p| p.placements.clone()).collect();
+    // Annulée pendant qu'elle attendait derrière une autre copie : on n'y touche plus. À partir d'ici, il est trop tard pour l'annuler.
+    let _started = match by {
+        By::Order(id) => Some(st.orders.start(id)?),
+        _ => None,
+    };
+    let mut placements: Vec<_> = pairs.iter().flat_map(|p| p.placements.clone()).collect();
+    // Saison incomplète : les épisodes qui manquaient arrivent en même temps que les autres sont échangés.
+    let ajoutes = match &it.decision {
+        Decision::Ranger { fichiers, .. } => {
+            placements.extend(fichiers.iter().cloned());
+            fichiers.iter().filter(|p| p.dst.extension().and_then(|x| x.to_str()).is_some_and(parser::is_video_ext)).count()
+        }
+        _ => 0,
+    };
     let retraits: Vec<_> = pairs.iter().flat_map(|p| p.retraits.clone()).collect();
-    let detail = pairs.iter().map(|p| format!("{} ({})", p.libelle, p.motif)).collect::<Vec<_>>().join(", ");
+    let mut detail = pairs.iter().map(|p| format!("{} ({})", p.libelle, p.motif)).collect::<Vec<_>>().join(", ");
+    if ajoutes > 0 {
+        detail += &format!(", et {ajoutes} épisode(s) manquant(s) ajouté(s)");
+    }
     let titre = it.reconnu.as_ref().map(|r| r.titre.clone()).unwrap_or_else(|| it.release.title.clone());
     let cat = rep.categorie;
     let action = Action::from_str(&input.action);
@@ -1063,9 +1080,9 @@ async fn replace_locked(st: &S, nom: &str, by: By) -> Option<Result<usize, Strin
                 slot.decision = Decision::Fait { vers: rep.vers.clone() };
                 slot.remplacement = None;
             }
-            if by != By::Order {
-                // remplacé d'une autre façon : la demande faite depuis la fiche n'a plus d'objet
-                st.orders.waiting().iter().filter(|o| o.concerne(nom)).for_each(|o| { st.orders.remove(&o.id); });
+            if !matches!(by, By::Order(_)) {
+                // remplacé d'une autre façon : la demande faite depuis la fiche (même laissée au propriétaire) n'a plus d'objet
+                st.orders.all().iter().filter(|o| o.concerne(nom)).for_each(|o| { st.orders.remove(&o.id); });
             }
             let sec = Secrets::load(&cfg.data_dir);
             // le dossier d'arrivée de la nouvelle version, et ceux où l'ancienne a disparu
@@ -1431,24 +1448,35 @@ async fn api_unignore(State(st): State<S>, Json(req): Json<UnignoreReq>) -> R<Va
 #[derive(Deserialize)]
 struct UndoReq {
     id: String,
+    /// L'original n'existe plus : mettre la copie à la corbeille de la bibliothèque (sans ce champ, l'annulation est refusée).
+    #[serde(default)]
+    corbeille: bool,
 }
 
 async fn api_undo(State(st): State<S>, Json(req): Json<UndoReq>) -> R<Value> {
     let e = st.history.get(&req.id).ok_or_else(|| bad("rangement introuvable"))?;
     let e2 = e.clone();
     let cfg = st.cfg.read().await.clone();
-    tokio::task::spawn_blocking(move || {
-        exec::undo(&e2)?;
-        if let Some((_, root)) = destination_of(&cfg, &e2.vers) {
+    let garde = tokio::task::spawn_blocking(move || {
+        let root = destination_of(&cfg, &e2.vers).map(|(_, r)| r);
+        let garde = match &root {
+            Some(r) if req.corbeille => exec::undo_keeping(&e2, r)?,
+            _ => exec::undo(&e2).map(|_| None)?,
+        };
+        if let Some(root) = root {
             library_emptied(&cfg.data_dir, &root);
         }
-        Ok::<_, exec::ExecError>(())
+        Ok::<_, exec::ExecError>(garde)
     })
     .await
     .map_err(err500)?
-    .map_err(|er| bad(er))?;
-    st.history.set_status(&req.id, "annule", "annulé à la demande");
-    st.log("info", format!("Annulé : « {} »", e.nom));
+    .map_err(|er| if matches!(er, exec::ExecError::SansOriginal(_)) { (StatusCode::CONFLICT, er.to_string()) } else { bad(er) })?;
+    let motif = match garde {
+        Some(d) => format!("annulé à la demande ; l'original n'existait plus, la copie est gardée {} jours dans {}", exec::CORBEILLE_JOURS, d.display()),
+        None => "annulé à la demande".into(),
+    };
+    st.history.set_status(&req.id, "annule", &motif);
+    st.log("info", format!("« {} » : {motif}", e.nom));
     Ok(Json(json!({"ok": true})))
 }
 
@@ -1672,7 +1700,7 @@ mod tests {
 
         // annulé par le propriétaire : l'analyse suivante le propose encore, mais rien ne le recopie tout seul
         let id = st.history.all().last().unwrap().id.clone();
-        assert!(api_undo(State(st.clone()), Json(UndoReq { id })).await.is_ok());
+        assert!(api_undo(State(st.clone()), Json(UndoReq { id, corbeille: false })).await.is_ok());
         *st.items.write().await = vec![film("Suivi.2020.mkv", 1)];
         run_followed(st.clone()).await;
         run_ready(st.clone(), None, false, true).await;
@@ -1708,7 +1736,7 @@ mod tests {
             put(&format!("series/Show (2020)/Season 1/Show.S01E0{e}.MULTi.1080p.WEB.x264.mkv"), "ancien episode");
         }
         std::fs::create_dir_all(p("in")).unwrap();
-        let fiche = |titre: &str, vo: &str, date: &str, genre: u32| json!([now(), { "title": titre, "original_title": vo, "name": titre, "original_name": vo, "release_date": date, "first_air_date": date, "genres": [{ "id": genre }], "seasons": [{ "season_number": 1 }] }]);
+        let fiche = |titre: &str, vo: &str, date: &str, genre: u32| json!([now(), { "title": titre, "original_title": vo, "name": titre, "original_name": vo, "release_date": date, "first_air_date": date, "genres": [{ "id": genre }], "seasons": [{ "season_number": 1 }, { "season_number": 2 }] }]);
         let cache = json!({ "entries": {
             "/movie/1&language=fr-FR": fiche("Le Film", "The Movie", "2020-05-01", 18),
             "/movie/2&language=fr-FR": fiche("Le Dessin", "The Cartoon", "2015-05-01", 16),
@@ -1751,7 +1779,7 @@ mod tests {
         assert!(e.remplaces.len() == 1 && e.remplaces[0].corbeille.exists(), "l'ancien est à la corbeille");
 
         // annulé : l'ancien revient, et ce n'est pas refait tout seul
-        assert!(api_undo(State(st.clone()), Json(UndoReq { id: e.id })).await.is_ok());
+        assert!(api_undo(State(st.clone()), Json(UndoReq { id: e.id, corbeille: false })).await.is_ok());
         scan().await;
         assert!(p("all/Le.Film.2020.MULTi.1080p.BluRay.x264.mkv").exists() && !p("recent/The.Movie.2020.MULTi.1080p.WEB.AV1-X.mkv").exists());
 
@@ -1779,6 +1807,39 @@ mod tests {
         assert!(p("all/Autre.Titre.2019.MULTi.1080p.mkv").exists() && p("all/Le.Film.2020.MULTi.1080p.BluRay.x264.mkv").exists());
         assert!(st.orders.waiting().is_empty() && st.orders.all().len() == 2);
         assert_eq!(*told.lock().unwrap(), ["T1 1", "T2 1", "T3 3", "T4 non", "T1 non"]);
+
+        // saison incomplète : les épisodes présents sont échangés et ceux qui manquaient ajoutés, d'un seul coup
+        put("series/Show (2020)/Season 2/Show.S02E01.MULTi.1080p.WEB.x264.mkv", "ancien episode");
+        order(3, true, "Show.S02.MULTi.1080p.WEB.AV1-X");
+        for e in 1..=3 {
+            put(&format!("in/Show.S02.MULTi.1080p.WEB.AV1-X/Show.S02E0{e}.MULTi.1080p.WEB.AV1-X.mkv"), "neuf");
+        }
+        scan().await;
+        let s2 = |n: &str| p(&format!("series/Show (2020)/Season 2/{n}")).exists();
+        assert!((1..=3).all(|e| s2(&format!("Show.S02E0{e}.MULTi.1080p.WEB.AV1-X.mkv"))) && !s2("Show.S02E01.MULTi.1080p.WEB.x264.mkv"));
+        assert!(st.orders.waiting().is_empty());
+        assert_eq!(told.lock().unwrap().last().unwrap(), "T3 1", "un échangé (les deux autres sont ajoutés)");
+        let e = st.history.all().last().unwrap().clone();
+        assert!(e.motif.contains("2 épisode(s) manquant(s)"), "{}", e.motif);
+        assert!(api_undo(State(st.clone()), Json(UndoReq { id: e.id, corbeille: false })).await.is_ok());
+        assert!(s2("Show.S02E01.MULTi.1080p.WEB.x264.mkv") && (1..=3).all(|e| !s2(&format!("Show.S02E0{e}.MULTi.1080p.WEB.AV1-X.mkv"))), "tout s'annule ensemble");
+
+        // annulée pendant qu'elle attend derrière une autre copie : rien n'est échangé
+        order(3, true, "Show.S02.MULTi.1080p.WEB.AV1-X");
+        let copie = st.gate.acquire().await.unwrap();
+        let en_file = tokio::spawn(run_scan(st.clone()));
+        for _ in 0..200 {
+            if st.busy.lock().unwrap().contains("Show.S02.MULTi.1080p.WEB.AV1-X") {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        assert!(st.busy.lock().unwrap().contains("Show.S02.MULTi.1080p.WEB.AV1-X"), "elle attend son tour");
+        let r = api_replace_cancel(State(st.clone()), Json(CancelReq { id: "h3".into() })).await.unwrap().0;
+        assert_eq!(r["trop_tard"], false);
+        drop(copie);
+        en_file.await.unwrap();
+        assert!(s2("Show.S02E01.MULTi.1080p.WEB.x264.mkv") && !s2("Show.S02E02.MULTi.1080p.WEB.AV1-X.mkv"));
 
         // simulation : même une demande déjà faite n'écrit rien
         st.cfg.write().await.essai = true;

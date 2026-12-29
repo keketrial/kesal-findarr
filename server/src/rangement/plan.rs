@@ -679,6 +679,11 @@ impl Planner {
                 }
             }
         }
+        // « Remplacer ma version » d'une saison incomplète : des épisodes à ajouter ET d'autres à remplacer (voir `api::replace_locked`).
+        let a_completer = matches!(&item.decision, Decision::Ranger { fichiers, .. } if !fichiers.is_empty()) && self.cfg.naming.formats().is_none();
+        if a_completer && item.reconnu.as_ref().is_some_and(|r| r.media == Media::Tv) && self.known.lock().unwrap().contains_key(&item.nom) {
+            item.remplacement = self.replacement(&item).await;
+        }
         item
     }
 

@@ -659,10 +659,7 @@ impl Watcher {
                     queued = true;
                     continue;
                 }
-                if let Err(e) = self.grab(&key_of(it), &best, &format!("{} S{} (pack)", st(it, "title"), pad2(&s.number.to_string()))).await {
-                    it.insert("grabbed".into(), json!(grabbed)); // ce qui est déjà parti ne doit pas repartir au prochain passage
-                    return Err(e);
-                }
+                self.grab(&key_of(it), &best, &format!("{} S{} (pack)", st(it, "title"), pad2(&s.number.to_string()))).await?;
                 // une intégrale couvre aussi les saisons suivantes : sans les noter, elle serait renvoyée pour chacune
                 let (a, z) = RE_SPAN.captures(&best.name).map(|c| (c[1].parse().unwrap_or(s.number), c[2].parse().unwrap_or(s.number))).unwrap_or((s.number, s.number));
                 for k in details.seasons.iter().filter(|k| k.number == s.number || (k.number >= a && k.number <= z && !k.upcoming)) {
@@ -671,6 +668,7 @@ impl Watcher {
                         grabbed.push(format!("S{}E{}", k.number, e));
                     }
                 }
+                it.insert("grabbed".into(), json!(grabbed)); // noté tout de suite : si la suite échoue (Plex, indexeur…), rien ne repart au prochain passage
                 notes.push(tf("S{n} : pack téléchargé", &[("n", &pad2(&s.number.to_string()))]));
                 done += 1;
                 continue;
@@ -729,11 +727,9 @@ impl Watcher {
                     offer.push(format!("S{}E{}", s.number, e));
                     continue;
                 }
-                if let Err(e) = self.grab(&key_of(it), &best, &format!("{} S{}E{}", st(it, "title"), pad2(&s.number.to_string()), pad2(&e.to_string()))).await {
-                    it.insert("grabbed".into(), json!(grabbed));
-                    return Err(e);
-                }
+                self.grab(&key_of(it), &best, &format!("{} S{}E{}", st(it, "title"), pad2(&s.number.to_string()), pad2(&e.to_string()))).await?;
                 grabbed.push(format!("S{}E{}", s.number, e));
+                it.insert("grabbed".into(), json!(grabbed)); // même raison
                 got.push(*e);
                 done += 1;
             }

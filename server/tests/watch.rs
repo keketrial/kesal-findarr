@@ -89,6 +89,20 @@ async fn serie_un_episode_diffuse_et_disponible_est_pris_pas_deux_fois() {
 }
 
 #[tokio::test]
+async fn serie_plex_en_panne_apres_un_envoi_l_episode_n_est_pas_renvoye() {
+    let s = setup(1, false);
+    let season = |n: i64| Season { number: n, name: json!(format!("Saison {n}")), episodes: 8, year: String::new(), air_date: String::new(), upcoming: false, aired: 1 };
+    s.mock.w().tv.insert("2".into(), TvDetails { id: json!("2"), last: None, seasons: vec![season(1), season(2)] });
+    s.w.add(&json!({ "id": 2, "type": "tv", "title": "Serie", "season": 1 })).await.unwrap();
+    s.mock.w().series = vec![rel("S.S01E01.MULTi.VFF.1080p.H265"), rel("S.S02E01.MULTi.VFF.1080p.H265")];
+    s.mock.w().fail.insert("plex-S2".into());
+    assert_eq!(s.pass(true).await.1, vec!["S.S01E01.MULTi.VFF.1080p.H265"]);
+    assert!(s.pass(true).await.1.is_empty(), "déjà parti, même si la vérification s'est arrêtée en route");
+    s.mock.w().fail.clear();
+    assert_eq!(s.pass(true).await.1, vec!["S.S02E01.MULTi.VFF.1080p.H265"], "la suite est prise dès que Plex répond");
+}
+
+#[tokio::test]
 async fn serie_les_episodes_deja_sur_plex_ne_sont_pas_repris() {
     let s = setup(2, false);
     s.mock.w().on_plex = vec![1];

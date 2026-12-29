@@ -1108,7 +1108,7 @@ function App() {
       ...plex.versions.map(v => t('Actuelle : {v}', { v: describe(v) + (v.episodes ? ' — ' + t('{n} épisode(s)', { n: v.episodes }) : '') })),
       t('Nouvelle : {v}', { v: describe(r) }),
       ...compare(r, plex.versions, summary?.aired), '',
-      ...(selected.type === 'tv' ? [t('Seuls les épisodes contenus dans cette version sont remplacés.')] : []),
+      ...(selected.type === 'tv' ? [t('Seuls les épisodes contenus dans cette version sont remplacés. Ceux qui vous manquent sont ajoutés.')] : []),
       t('L\'ancienne reste en place jusqu\'à ce que la nouvelle soit arrivée et copiée, puis elle est gardée 7 jours dans la corbeille.')
     ];
     if (window.confirm(lines.join('\n'))) handleDownload(r, true);
@@ -1116,7 +1116,7 @@ function App() {
   const mySwaps = selected && !isGuest ? swaps.list.filter(o => o.tv === (selected.type === 'tv') && String(o.tmdb_id) === String(selected.id)) : [];
   const dropSwap = async o => {
     if (!o.motif && !window.confirm(t('Ne plus remplacer ? Le téléchargement continue, et votre version actuelle reste en place.'))) return;
-    try { const { data } = await axios.post('/api/rangement/replace/cancel', { id: o.id }); setSwaps(s => ({ ...s, list: data.remplacements || [] })); }
+    try { const { data } = await axios.post('/api/rangement/replace/cancel', { id: o.id }); setSwaps(s => ({ ...s, list: data.remplacements || [] })); if (data.trop_tard) setMsg({ type: 'err', text: t('Trop tard : l\'échange est déjà en cours. Vous pourrez l\'annuler depuis l\'historique du Rangement.') }); }
     catch (e) { setMsg({ type: 'err', text: e.response?.data?.error || e.message }); }
   };
 
