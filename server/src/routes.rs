@@ -141,6 +141,8 @@ pub fn router(st: Arc<AppState>) -> Router {
         .route("/api/auth/login", post(auth_login))
         .route("/api/auth/logout", post(auth_logout))
         .route("/api/password", post(auth_password))
+        .route("/api/owner", post(auth_owner))
+        .route("/api/port", post(set_port))
         .route("/api/auth/guests", get(guests_list).post(guests_add))
         .route("/api/auth/guests/:id", axum::routing::patch(guests_patch).delete(guests_delete))
         // réglages
@@ -220,7 +222,13 @@ async fn auth_status(State(st): S, Extension(who): Me, Extension(ctx): Extension
     // La route est ouverte : le garde n'a pas lu la session, on la lit ici.
     let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok()).unwrap_or("");
     let w = who.or_else(|| st.auth.who(cookie));
-    json_res(st.auth.status(&w, &ctx))
+    let mut v = st.auth.status(&w, &ctx);
+    // Port modifiable dans l'interface : installation sans Docker et sans variable PORT. Dit seulement au premier lancement et au propriétaire.
+    if v["setup"] == json!(true) || v["role"] == json!("admin") {
+        let p = st.port.lock().unwrap();
+        v["port"] = json!(p.editable.then_some(p.current));
+    }
+    json_res(v)
 }
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
@@ -228,7 +236,47 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
 }
 
 async fn auth_setup(State(st): S, Extension(ctx): Extension<crate::auth::Ctx>, Body(b): Body) -> Response {
-    reply(blocking(move || st.auth.setup(&b, &ctx_of(&ctx))).await)
+    let lang = js_str(&b["lang"]);
+    let known = i18n::SUPPORTED.contains(&lang.as_str());
+    if known && !st.auth.is_set_up() {
+        i18n::set_lang(&lang); // les messages d'erreur de cet écran aussi
+    }
+    let r = blocking({
+        let st = st.clone();
+        move || st.auth.setup(&b, &ctx_of(&ctx))
+    })
+    .await;
+    if r.status == 200 && known {
+        {
+            let mut cfg = st.config.write().unwrap();
+            cfg["lang"] = json!(lang);
+            // Ailleurs qu'en français, pas de préférence pour les versions françaises (modifiable dans les réglages).
+            if lang != "fr" && cfg.get("releaseLang").is_none() {
+                cfg["releaseLang"] = json!("any");
+            }
+        }
+        if lang != "fr" {
+            st.watcher().set_prefs(&json!({ "lang": "any" })); // ni exigée par le suivi automatique
+        }
+        st.apply_settings();
+        let _ = st.save_config(); // non bloquant
+    }
+    reply(r)
+}
+
+async fn auth_owner(State(st): S, Extension(ctx): Extension<crate::auth::Ctx>, Body(b): Body) -> Response {
+    reply(blocking(move || st.auth.change_owner(&b, &ctx)).await)
+}
+
+/// Change le port de l'appli (hors Docker) : elle répond tout de suite sur le nouveau, et encore sur l'ancien jusqu'au redémarrage.
+async fn set_port(State(st): S, Body(b): Body) -> Response {
+    let Some(port) = b["port"].as_u64().or_else(|| b["port"].as_str().and_then(|p| p.trim().parse().ok())).filter(|p| (1..=65535).contains(p)) else {
+        return err(StatusCode::BAD_REQUEST, t("Le port doit être un nombre entre 1 et 65535."));
+    };
+    match st.change_port(port as u16).await {
+        Ok(()) => json_res(json!({ "port": port })),
+        Err(e) => err(StatusCode::BAD_REQUEST, e),
+    }
 }
 
 async fn auth_login(State(st): S, Extension(ctx): Extension<crate::auth::Ctx>, Body(b): Body) -> Response {
@@ -432,6 +480,7 @@ async fn get_config(State(st): S, Extension(me): Me) -> Response {
         "jellyfinUrl": st.c("jellyfin.url"), "jellyfinKeySet": set("jellyfin.key"), "mediaServer": st.c("mediaServer"), "server": st.active_server(),
         "releaseLang": release_lang,
         "rangement": st.rangement.get().is_some(),
+        "docker": !cfg!(windows) && !st.port.lock().unwrap().editable, "port": Some(st.port.lock().unwrap()).filter(|p| p.editable).map(|p| p.current),
         "tmdbKeySet": set("tmdb.key"), "lang": i18n::get_lang(),
         "speed": speed, "processingTime": processing
     }))

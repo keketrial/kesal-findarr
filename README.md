@@ -8,15 +8,19 @@ Une seule petite application web (un conteneur, un port), qui parle à **TMDB**,
 
 Un **gestionnaire de demandes et de téléchargements** léger et auto-hébergé pour **Plex** et **Jellyfin**, écrit en **Rust** (image Docker d'environ 24 Mo, ~2 Mo de mémoire au repos). Une petite alternative à Sonarr/Radarr et Overseerr pour une famille : téléchargement automatique des nouveaux épisodes, calendrier des sorties des plateformes, comptes invités qui peuvent faire des demandes.
 
-> Elle ne renomme ni ne range rien : les fichiers arrivent dans le dossier de téléchargement de votre client. Pour le rangement, voir [kesal-rangeur](https://github.com/keketrial/kesal-rangeur).
+**Et elle range.** Une fois le téléchargement fini, le fichier est reconnu, nommé et mis au bon endroit de votre bibliothèque : copié (l'original reste, pour continuer à partager) ou déplacé, comme vous voulez. Rien n'est écrit tant que vous ne sortez pas du mode simulation.
 
 <p align="center">
-  <img src="docs/saisons.jpg" alt="Saisons" width="49%">
-  <img src="docs/mobile-saisons.jpg" alt="Mobile" width="22%">
+  <img src="docs/fr/recherche.jpg" alt="Recherche" width="49%">
+  <img src="docs/fr/rangement.jpg" alt="Rangement" width="49%">
 </p>
 <p align="center">
-  <img src="docs/calendrier.jpg" alt="Calendrier" width="49%">
-  <img src="docs/historique.jpg" alt="Historique" width="49%">
+  <img src="docs/fr/calendrier.jpg" alt="Calendrier" width="49%">
+  <img src="docs/fr/versions.jpg" alt="Versions" width="49%">
+</p>
+<p align="center">
+  <img src="docs/fr/premier-lancement.jpg" alt="Premier lancement" width="40%">
+  <img src="docs/fr/mobile-saisons.jpg" alt="Saisons sur téléphone" width="22%">
 </p>
 
 ## Ce que ça fait
@@ -44,18 +48,43 @@ Guide d'utilisation : [docs/guide.md](docs/guide.md)
 
 ## Installation
 
-Il faut Docker, une clé API **TMDB** gratuite ([themoviedb.org → Réglages → API](https://www.themoviedb.org/settings/api)), un client de téléchargement (**qBittorrent**, **Transmission** ou **Deluge** avec leur interface web ; tout autre client via un *dossier surveillé*), et un indexeur Torznab.
+Il faut une clé API **TMDB** gratuite ([themoviedb.org → Réglages → API](https://www.themoviedb.org/settings/api)), un client de téléchargement (**qBittorrent**, **Transmission** ou **Deluge** avec leur interface web ; tout autre client via un *dossier surveillé*), et un indexeur Torznab.
+
+### Docker (NAS, Linux, Mac)
+
+L'image est toute prête, pour PC et pour ARM : rien à compiler.
 
 ```bash
-git clone https://github.com/keketrial/kesal-findarr.git
-cd kesal-findarr
-cp .env.example .env        # facultatif : tout se règle aussi dans l'interface
-docker compose up -d --build
+mkdir findarr && cd findarr
+curl -O https://raw.githubusercontent.com/keketrial/kesal-findarr/main/docker-compose.yml
+docker compose up -d
 ```
 
-Ouvrez **http://localhost:3085**, choisissez votre mot de passe, puis renseignez ⚙️ Réglages (TMDB, indexeur, client de téléchargement, Plex ou Jellyfin) : chaque connexion est testée dès l'enregistrement. Depuis un autre réseau que le vôtre (Internet, proxy), un code d'installation affiché par `docker compose logs app` est demandé en plus.
+Ouvrez **http://localhost:3085**. Au premier lancement, choisissez la langue, votre nom d'utilisateur et votre mot de passe, puis renseignez ⚙️ Réglages (TMDB, indexeur, client de téléchargement, Plex ou Jellyfin) : chaque connexion est testée dès l'enregistrement. Depuis un autre réseau que le vôtre (Internet, proxy), un code d'installation affiché par `docker compose logs app` est demandé en plus.
 
-L'image est aussi publiée à chaque version : `ghcr.io/keketrial/kesal-findarr:latest` (remplacez `build: .` par `image:` dans `docker-compose.yml`).
+À régler dans `docker-compose.yml`, ou dans un fichier `.env` à côté :
+
+- **Le port** : `APP_PORT=8080` pour ouvrir l'appli sur le port 8080.
+- **Vos dossiers**, pour que l'appli range les fichiers : montez **un seul dossier** qui contient les téléchargements et la bibliothèque (`- /chemin/vers/medias:/media`). La copie est alors instantanée et ne prend pas de place en plus. Avec deux volumes séparés, chaque fichier est recopié en entier.
+- **Votre compte** : `PUID` et `PGID` (tapez `id` pour les connaître ; 1000 par défaut), pour que les fichiers rangés vous appartiennent. `0` = root.
+
+Mise à jour : `docker compose pull && docker compose up -d`.
+
+### Windows
+
+Téléchargez **[Findarr-Setup.exe](https://github.com/keketrial/kesal-findarr/releases/latest/download/Findarr-Setup.exe)** et lancez-le : pas besoin de Docker ni d'être administrateur. Findarr s'ouvre dans votre navigateur et reste près de l'horloge (clic droit → Quitter). Au premier lancement, vous choisissez la langue, votre nom d'utilisateur, votre mot de passe et le port.
+
+- Le programme n'est pas signé (un certificat est payant) : Windows peut afficher « Windows a protégé votre ordinateur ». Cliquez sur *Informations complémentaires*, puis *Exécuter quand même*.
+- Pour l'ouvrir depuis un autre appareil de la maison, acceptez la demande du pare-feu Windows.
+- Réglages et journal : `%LOCALAPPDATA%\Findarr`. Les variables ci-dessous peuvent s'écrire dans un fichier `findarr.env` de ce dossier.
+- Mise à jour : relancez le nouvel installateur, vos réglages sont gardés.
+
+### À partir du code
+
+```bash
+git clone https://github.com/keketrial/kesal-findarr.git && cd kesal-findarr
+docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+```
 
 ### Réglages
 
@@ -63,7 +92,9 @@ Tout est dans ⚙️ Réglages ; les variables d'environnement ne servent que de
 
 | Variable | Rôle |
 |---|---|
-| `APP_PASSWORD` | Mot de passe fixé (sinon : vous le choisissez à la première ouverture) |
+| `APP_PORT` | Docker : port de l'appli sur la machine (`3085`). Windows : il se choisit au premier lancement et dans ⚙️ Réglages |
+| `PUID`, `PGID`, `UMASK` | Docker : compte à qui appartiennent les fichiers rangés (`1000`), droits des fichiers créés (`022`) |
+| `APP_USER`, `APP_PASSWORD` | Nom et mot de passe fixés (sinon : vous les choisissez à la première ouverture) |
 | `INDEXER_NAME`, `INDEXER_URL`, `INDEXER_KEY` | Votre indexeur Torznab (ex. `http://prowlarr:9696/1/`) |
 | `TMDB_KEY`, `TMDB_LANGUAGE`, `TMDB_REGION` | Clé TMDB, langue des titres (`fr-FR`), pays des plateformes (`FR`) ; par défaut ils suivent la langue de l'interface |
 | `APP_LANG` | Langue des messages du serveur avant la première visite (`fr`, `en`, `es`) ; ensuite elle suit celle de l'interface |
@@ -86,10 +117,10 @@ Plex, Jellyfin ou votre client de téléchargement sur la machine hôte : utilis
 
 ### Rangement des téléchargements (facultatif)
 
-L'onglet **🗂️ Rangement** (propriétaire seulement) range ce que votre client a téléchargé dans votre bibliothèque : il reconnaît chaque titre avec TMDB, choisit le bon dossier (films, séries, dessins animés, téléréalité, documentaires, spectacles), nomme les fichiers proprement, copie (sans doubler l'espace quand le système de fichiers le permet), puis prévient Plex ou Jellyfin. Il repère les doublons, remplace une version par une meilleure, regroupe les saisons d'une série dans un seul dossier, et tout se défait depuis l'historique. C'est l'ancienne application kesal-rangeur, désormais intégrée.
+L'onglet **🗂️ Rangement** (propriétaire seulement) range ce que votre client a téléchargé dans votre bibliothèque : il reconnaît chaque titre avec TMDB, choisit le bon dossier (films, séries, dessins animés, téléréalité, documentaires, spectacles), nomme les fichiers proprement, copie ou déplace (au choix ; la copie ne double pas l'espace quand le système de fichiers le permet), puis prévient Plex ou Jellyfin. Il repère les doublons, remplace une version par une meilleure, regroupe les saisons d'une série dans un seul dossier, et tout se défait depuis l'historique. C'est l'ancienne application kesal-rangeur, désormais intégrée.
 
 - **Rien n'est écrit au départ** : il démarre en *simulation* (il propose, il ne touche à rien). Passez en *Manuel* (vous validez chaque élément) ou *Auto* quand le résultat vous convient.
-- **Tout se règle au même endroit : ⚙️ Réglages.** Les connexions (TMDB, Plex/Jellyfin, client de téléchargement) y sont saisies une seule fois, et le bloc « 🗂️ Rangement » de la même page (mêmes champs, même bouton Enregistrer) suit le trajet d'un fichier : le **dossier d'arrivée** est le dossier de téléchargement du client, détecté et proposé en un clic ; les **dossiers de destination** sont proposés d'après vos bibliothèques Plex ou Jellyfin ; les noms de fichiers et les options avancées ont des valeurs par défaut. Le mode (Simulation, Manuel, Auto) se choisit en haut de l'onglet Rangement. Il faut seulement lui donner accès aux dossiers : décommentez les volumes dans `docker-compose.yml` (dossier de téléchargement, dossiers de la bibliothèque). Les chemins sont ceux **vus depuis le conteneur**.
+- **Tout se règle au même endroit : ⚙️ Réglages.** Les connexions (TMDB, Plex/Jellyfin, client de téléchargement) y sont saisies une seule fois, et le bloc « 🗂️ Rangement » de la même page (mêmes champs, même bouton Enregistrer) suit le trajet d'un fichier : le **dossier d'arrivée** est le dossier de téléchargement du client, détecté et proposé en un clic ; les **dossiers de destination** sont proposés d'après vos bibliothèques Plex ou Jellyfin ; les noms de fichiers et les options avancées ont des valeurs par défaut. Le mode (Simulation, Manuel, Auto) se choisit en haut de l'onglet Rangement. Il faut seulement lui donner accès aux dossiers : décommentez le volume dans `docker-compose.yml` (un seul dossier qui contient téléchargements et bibliothèque ; sous Windows, rien à faire). Les chemins sont ceux **vus depuis le conteneur**.
 - **Supprimer** (sur « À ranger » et « À trier ») : l'élément quitte la liste et le dossier d'arrivée, mais il va d'abord dans une corbeille (`.kesal-corbeille`, dans ce dossier) et n'est effacé qu'après 7 jours. Il faut pour cela monter le dossier de téléchargement **en écriture** ; la bibliothèque n'est jamais touchée.
 - Réglages gardés dans `data/rangement/`. `RANGEMENT=off` désactive l'onglet.
 
@@ -103,7 +134,7 @@ claude mcp add kesal-findarr -- docker exec -i <nom-du-conteneur> kesal-findarr 
 
 ### Invités (famille, amis)
 
-Dans ⚙️ Réglages → **Invités**, créez **un compte par personne** : un nom d'utilisateur et un mot de passe. À la connexion, un champ « Nom d'utilisateur » apparaît (le propriétaire le laisse vide). Un invité peut chercher films, séries et acteurs, voir ce qui est déjà sur Plex ou Jellyfin et consulter le calendrier des sorties. Les réglages, l'historique, les titres suivis, la watchlist, les alertes et les téléchargements en cours lui sont fermés **côté serveur** (pas seulement masqués), et l'indexeur n'est pas interrogé pour lui.
+Dans ⚙️ Réglages → **Invités**, créez **un compte par personne** : un nom d'utilisateur et un mot de passe. Ils se connectent sur la même page que vous. Un invité peut chercher films, séries et acteurs, voir ce qui est déjà sur Plex ou Jellyfin et consulter le calendrier des sorties. Les réglages, l'historique, les titres suivis, la watchlist, les alertes et les téléchargements en cours lui sont fermés **côté serveur** (pas seulement masqués), et l'indexeur n'est pas interrogé pour lui.
 
 Par défaut, **un invité ne peut pas télécharger**. Cochez « Peut télécharger » sur son compte pour qu'il puisse chercher une version et l'envoyer au client de téléchargement ; ses envois sont marqués à son nom dans l'historique. Le droit s'applique tout de suite. Changer le mot de passe d'un invité ou le supprimer le déconnecte, sans toucher aux autres.
 

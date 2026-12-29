@@ -240,15 +240,15 @@ impl Downloader {
             Kind::Folder => String::new(),
         };
         let dir = dir.trim();
-        // seul un chemin absolu a un sens ici (Windows : « C:\… » n'est pas géré par le Rangement, on ne propose rien)
-        Ok(if dir.starts_with('/') { if dir.len() > 1 { dir.trim_end_matches('/').to_string() } else { dir.to_string() } } else { String::new() })
+        // seul un chemin absolu a un sens ici
+        Ok(if crate::paths::absolute(dir) { crate::paths::trim(dir).to_string() } else { String::new() })
     }
 
     /// État des torrents pour le Rangement : « terminé » quand le client le dit, au lieu de deviner avec un délai.
     /// Les états sont ramenés au vocabulaire de qBittorrent (`uploading`, `pausedUP`, `checking…`, `moving`, `error`…).
     pub async fn torrents(&self, c: &Conf) -> Result<Vec<crate::rangement::qbit::Torrent>, String> {
         use crate::rangement::qbit::Torrent;
-        let join = |dir: &str, name: &str| format!("{}/{}", dir.trim_end_matches('/'), name);
+        let join = |dir: &str, name: &str| format!("{}/{}", dir.trim_end_matches(['/', '\\']), name);
         match c.kind {
             Kind::Qbittorrent => crate::rangement::qbit::fetch(&c.url, &c.user, &c.pass).await,
             Kind::Transmission => {

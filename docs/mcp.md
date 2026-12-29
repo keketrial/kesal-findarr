@@ -23,6 +23,8 @@ Put it in the app's environment (`.env` next to `docker-compose.yml`, or the `en
 MCP_TOKEN=...the 48 characters...
 ```
 
+On Windows, write that line in `%LOCALAPPDATA%\Findarr\findarr.env`, then quit Findarr (icon near the clock) and start it again.
+
 Without `MCP_TOKEN` (or with fewer than 32 characters) the MCP door stays closed. Removing the line and restarting
 revokes the access.
 
@@ -40,6 +42,9 @@ claude mcp add kesal-findarr -- docker exec -i <container-name> kesal-findarr mc
 
 # kesal-findarr binary on the same machine as the app
 claude mcp add kesal-findarr -e MCP_TOKEN=... -- kesal-findarr mcp
+
+# Windows (the token is read from findarr.env)
+claude mcp add kesal-findarr -- "%LOCALAPPDATA%\Programs\Findarr\kesal-findarr.exe" mcp
 
 # app running elsewhere
 claude mcp add kesal-findarr -e FINDARR_URL=https://dl.example.org -e MCP_TOKEN=... -- kesal-findarr mcp

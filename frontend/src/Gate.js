@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
-import { t } from './i18n';
+import { t, getLang, setLang, LANGS } from './i18n';
+import { followPort } from './port';
 import { AccessContext } from './site';
 
 const MIN = 8;
@@ -12,11 +13,12 @@ export default function Gate({ children }) {
   const [user, setUser] = useState('');
   const [pw, setPw] = useState('');
   const [pw2, setPw2] = useState('');
+  const [port, setPort] = useState(''); // premier lancement sans Docker : le port se choisit ici
   const [remember, setRemember] = useState(true); // « Connexion automatique » cochée d'office
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const load = () => axios.get('/api/auth/status').then(r => setSt(r.data)).catch(() => setSt({ error: true }));
+  const load = () => axios.get('/api/auth/status').then(r => { setSt(r.data); setPort(p => p || String(r.data.port || '')); }).catch(() => setSt({ error: true }));
   useEffect(() => {
     load();
     // Session expirée en cours d'utilisation : retour à l'écran de connexion.
@@ -40,12 +42,18 @@ export default function Gate({ children }) {
     e.preventDefault();
     setErr('');
     if (st.setup) {
+      if (user.trim().length < 2) return setErr(t('Choisissez un nom d\'utilisateur (2 caractères minimum).'));
       if (pw.length < MIN) return setErr(t('Mot de passe trop court ({n} caractères minimum).', { n: MIN }));
       if (pw !== pw2) return setErr(t('Les deux mots de passe sont différents.'));
     }
     setBusy(true);
     try {
-      await axios.post(st.setup ? '/api/auth/setup' : '/api/auth/login', st.setup ? { code: st.needCode ? code : undefined, password: pw } : { user: st.guests ? user : undefined, password: pw, remember });
+      await axios.post(st.setup ? '/api/auth/setup' : '/api/auth/login', st.setup ? { code: st.needCode ? code : undefined, user, password: pw, lang: getLang() } : { user: st.guests ? user : undefined, password: pw, remember });
+      if (st.setup && st.port && String(st.port) !== port.trim()) {
+        // Le compte est créé : si le port est refusé, on le dit et on continue sur l'actuel (il se change aussi dans les réglages).
+        try { await axios.post('/api/port', { port: port.trim() }); if (followPort(st.port, port.trim())) return; }
+        catch (x) { window.alert(x.response?.data?.error || x.message); }
+      }
       await load();
     } catch (x) { setErr(x.response?.data?.error || x.message); }
     setBusy(false);
@@ -55,26 +63,38 @@ export default function Gate({ children }) {
     <div className="wrap" style={{ maxWidth: 420 }}>
       <h1 className="brand"><img src="/icon.svg" alt="" />Findarr</h1>
       <form className="card" onSubmit={submit}>
+        <div className="gatelang">
+          <select aria-label={t('Langue de l\'interface')} value={getLang()} onChange={e => { setLang(e.target.value); window.location.reload(); }}>
+            {LANGS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+          </select>
+        </div>
         {st.setup ? (
           <>
-            <b>{t('Premier lancement : créez votre mot de passe')}</b>
+            <b>{t('Premier lancement : créez votre compte')}</b>
             {st.needCode ? <>
-              <div className="small" style={{ margin: '6px 0 12px' }}>{t('Le code d\'installation est affiché dans les journaux du conteneur :')} <code>docker compose logs app</code></div>
+              <div className="small" style={{ margin: '6px 0 12px' }}>{st.port ? <>{t('Le code d\'installation est affiché dans le journal de l\'appli :')} <code>findarr.log</code></> : <>{t('Le code d\'installation est affiché dans les journaux du conteneur :')} <code>docker compose logs app</code></>}</div>
               <label htmlFor="code">{t('Code d\'installation')}</label>
               <input id="code" value={code} onChange={e => setCode(e.target.value)} autoComplete="off" autoFocus />
-            </> : <div className="small" style={{ margin: '6px 0 12px' }}>{t('Bienvenue ! Choisissez le mot de passe qui protégera l\'application.')}</div>}
+            </> : <div className="small" style={{ margin: '6px 0 12px' }}>{t('Bienvenue ! Ce compte est celui du propriétaire : il protège l\'application et ses réglages.')}</div>}
+            <label htmlFor="user">{t('Nom d\'utilisateur')}</label>
+            <input id="user" name="username" value={user} maxLength={30} onChange={e => setUser(e.target.value)} autoComplete="username" autoCapitalize="none" autoCorrect="off" autoFocus={!st.needCode} />
             <label htmlFor="pw">{t('Mot de passe ({n} caractères minimum)', { n: MIN })}</label>
-            <input id="pw" type="password" value={pw} onChange={e => setPw(e.target.value)} autoComplete="new-password" autoFocus={!st.needCode} />
+            <input id="pw" type="password" value={pw} onChange={e => setPw(e.target.value)} autoComplete="new-password" />
             <label htmlFor="pw2">{t('Confirmer le mot de passe')}</label>
             <input id="pw2" type="password" value={pw2} onChange={e => setPw2(e.target.value)} autoComplete="new-password" />
+            {st.port && <>
+              <label htmlFor="port">{t('Port de l\'appli')}</label>
+              <input id="port" type="number" min="1" max="65535" value={port} onChange={e => setPort(e.target.value)} autoComplete="off" />
+              <div className="small" style={{ marginTop: 4 }}>{t('Le numéro à la fin de l\'adresse. Gardez celui-ci si vous ne savez pas ; il se change aussi dans les réglages.')}</div>
+            </>}
           </>
         ) : (
           <>
             <b>{t('Connexion')}</b>
-            {/* Le champ n'apparaît que s'il existe des comptes invités ; le propriétaire le laisse vide. */}
+            {/* Le champ apparaît si le propriétaire a un nom ou s'il existe des comptes invités ; sans nom, le propriétaire le laisse vide. */}
             {st.guests && <>
               <label htmlFor="user">{t('Nom d\'utilisateur')}</label>
-              <input id="user" name="username" value={user} onChange={e => setUser(e.target.value)} autoComplete="username" autoCapitalize="none" autoCorrect="off" placeholder={t('Propriétaire : laissez vide')} autoFocus />
+              <input id="user" name="username" value={user} onChange={e => setUser(e.target.value)} autoComplete="username" autoCapitalize="none" autoCorrect="off" placeholder={st.named ? '' : t('Propriétaire : laissez vide')} autoFocus />
             </>}
             <label htmlFor="pw">{t('Mot de passe')}</label>
             <input id="pw" type="password" value={pw} onChange={e => setPw(e.target.value)} autoComplete="current-password" autoFocus={!st.guests} />
@@ -88,7 +108,7 @@ export default function Gate({ children }) {
           </>
         )}
         {err && <div className="banner err" style={{ marginTop: 12 }}>{err}</div>}
-        <button type="submit" disabled={busy} style={{ marginTop: 14, width: '100%' }}>{st.setup ? t('Créer le mot de passe') : t('Se connecter')}</button>
+        <button type="submit" disabled={busy} style={{ marginTop: 14, width: '100%' }}>{st.setup ? t('Créer mon compte') : t('Se connecter')}</button>
       </form>
     </div>
   );

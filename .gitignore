@@ -7,3 +7,4 @@ docker-compose.override.yml
 server/target/
 server/ui/*
 !server/ui/.gitkeep
+windows/output/

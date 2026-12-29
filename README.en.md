@@ -8,15 +8,19 @@ One small web app (one container, one port) that talks to **TMDB**, to your **To
 
 A lightweight, self-hosted **media request and download manager** for **Plex** and **Jellyfin**, written in **Rust** (a ~24 MB Docker image, ~2 MB of RAM at rest). Think of it as a small alternative to Sonarr/Radarr plus Overseerr for a household: automatic download of new episodes, a calendar of streaming releases, and guest accounts that can request titles.
 
-> It does not rename or sort anything: files land in your download client's folder. For sorting, see [kesal-rangeur](https://github.com/keketrial/kesal-rangeur).
+**And it organizes.** Once a download is finished, the file is recognized, named and put in the right place in your library: copied (the original stays, so you keep sharing) or moved, as you prefer. Nothing is written until you leave simulation mode.
 
 <p align="center">
-  <img src="docs/saisons.jpg" alt="Saisons" width="49%">
-  <img src="docs/mobile-saisons.jpg" alt="Mobile" width="22%">
+  <img src="docs/en/recherche.jpg" alt="Search" width="49%">
+  <img src="docs/en/rangement.jpg" alt="Library organizer" width="49%">
 </p>
 <p align="center">
-  <img src="docs/calendrier.jpg" alt="Calendrier" width="49%">
-  <img src="docs/historique.jpg" alt="Historique" width="49%">
+  <img src="docs/en/calendrier.jpg" alt="Calendar" width="49%">
+  <img src="docs/en/versions.jpg" alt="Versions" width="49%">
+</p>
+<p align="center">
+  <img src="docs/en/premier-lancement.jpg" alt="First launch" width="40%">
+  <img src="docs/en/mobile-saisons.jpg" alt="Seasons on a phone" width="22%">
 </p>
 
 ## Features
@@ -44,18 +48,43 @@ User guide: [docs/guide.en.md](docs/guide.en.md)
 
 ## Install
 
-You need Docker, a free **TMDB** API key ([themoviedb.org → Settings → API](https://www.themoviedb.org/settings/api)), a download client (**qBittorrent**, **Transmission** or **Deluge** with their web UI; any other client through a *watched folder*), and a Torznab indexer.
+You need a free **TMDB** API key ([themoviedb.org → Settings → API](https://www.themoviedb.org/settings/api)), a download client (**qBittorrent**, **Transmission** or **Deluge** with their web UI; any other client through a *watched folder*), and a Torznab indexer.
+
+### Docker (NAS, Linux, Mac)
+
+The image is ready to use, for PC and ARM: nothing to compile.
 
 ```bash
-git clone https://github.com/keketrial/kesal-findarr.git
-cd kesal-findarr
-cp .env.example .env        # optional: everything can be set in the UI too
-docker compose up -d --build
+mkdir findarr && cd findarr
+curl -O https://raw.githubusercontent.com/keketrial/kesal-findarr/main/docker-compose.yml
+docker compose up -d
 ```
 
-Open **http://localhost:3085**, choose your password, then fill in ⚙️ Settings: TMDB, indexer, download client, Plex or Jellyfin. Each connection is tested when you save. From outside your own network (Internet, proxy), a setup code shown by `docker compose logs app` is also required.
+Open **http://localhost:3085**. On first launch, choose the language, your username and your password, then fill in ⚙️ Settings: TMDB, indexer, download client, Plex or Jellyfin. Each connection is tested when you save. From outside your own network (Internet, proxy), a setup code shown by `docker compose logs app` is also required.
 
-The image is also published with each release: `ghcr.io/keketrial/kesal-findarr:latest` (replace `build: .` with `image:` in `docker-compose.yml`).
+To set in `docker-compose.yml`, or in a `.env` file next to it:
+
+- **The port**: `APP_PORT=8080` to open the app on port 8080.
+- **Your folders**, so the app can organize files: mount **a single folder** that contains both the downloads and the library (`- /path/to/media:/media`). Copies are then instant and take no extra space. With two separate volumes, every file is copied in full.
+- **Your account**: `PUID` and `PGID` (type `id` to find them; 1000 by default), so that organized files belong to you. `0` = root.
+
+Update: `docker compose pull && docker compose up -d`.
+
+### Windows
+
+Download **[Findarr-Setup.exe](https://github.com/keketrial/kesal-findarr/releases/latest/download/Findarr-Setup.exe)** and run it: no Docker, no administrator rights needed. Findarr opens in your browser and stays near the clock (right-click → Quit). On first launch you choose the language, your username, your password and the port.
+
+- The program is not signed (certificates are paid for): Windows may show “Windows protected your PC”. Click *More info*, then *Run anyway*.
+- To open it from another device at home, accept the Windows firewall prompt.
+- Settings and log: `%LOCALAPPDATA%\Findarr`. The variables below can be written in a `findarr.env` file in that folder.
+- Update: run the new installer, your settings are kept.
+
+### From source
+
+```bash
+git clone https://github.com/keketrial/kesal-findarr.git && cd kesal-findarr
+docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+```
 
 ### Settings
 
@@ -63,7 +92,9 @@ Everything is in ⚙️ Settings; environment variables are only starting values
 
 | Variable | Purpose |
 |---|---|
-| `APP_PASSWORD` | Fixed password (otherwise: you choose it the first time you open the app) |
+| `APP_PORT` | Docker: the app's port on the machine (`3085`). Windows: chosen on first launch and in ⚙️ Settings |
+| `PUID`, `PGID`, `UMASK` | Docker: account that owns the organized files (`1000`), permissions of created files (`022`) |
+| `APP_USER`, `APP_PASSWORD` | Fixed username and password (otherwise: you choose them the first time you open the app) |
 | `INDEXER_NAME`, `INDEXER_URL`, `INDEXER_KEY` | Your Torznab indexer (e.g. `http://prowlarr:9696/1/`) |
 | `TMDB_KEY`, `TMDB_LANGUAGE`, `TMDB_REGION` | TMDB key, title language (`fr-FR`, `en-US`…), streaming country (`FR`, `US`…); by default they follow the interface language |
 | `APP_LANG` | Language of server messages before the first visit (`fr`, `en`, `es`); afterwards it follows the interface language |
@@ -86,10 +117,10 @@ Plex, Jellyfin or your download client on the Docker host: use `http://host.dock
 
 ### Organizing downloads (optional)
 
-The **🗂️ Library organizer** tab (owner only) files what your download client downloaded into your library: it identifies each title with TMDB, picks the right folder (movies, shows, cartoons, reality TV, documentaries, stand-up), names the files cleanly, copies them (without doubling the disk usage when the file system allows it), then tells Plex or Jellyfin. It spots duplicates, replaces a version with a better one, groups a show's seasons into one folder, and everything can be undone from the history. This is the former kesal-rangeur application, now built in.
+The **🗂️ Library organizer** tab (owner only) files what your download client downloaded into your library: it identifies each title with TMDB, picks the right folder (movies, shows, cartoons, reality TV, documentaries, stand-up), names the files cleanly, copies or moves them (your choice; a copy does not double the disk usage when the file system allows it), then tells Plex or Jellyfin. It spots duplicates, replaces a version with a better one, groups a show's seasons into one folder, and everything can be undone from the history. This is the former kesal-rangeur application, now built in.
 
 - **Nothing is written at first**: it starts in *simulation* (it proposes, it touches nothing). Switch to *Manual* (you approve each item) or *Auto* once you like the result.
-- **Everything is set in one place: ⚙️ Settings.** The connections (TMDB, Plex/Jellyfin, download client) are entered once, and the “🗂️ Library organizer” block on the same page (same fields, same Save button) follows the path of a file: the **arrival folder** is the client's download folder, detected and offered in one click; the **destination folders** are offered from your Plex or Jellyfin libraries; file names and advanced options have defaults. The mode (Simulation, Manual, Auto) is chosen at the top of the Library organizer tab. You only need to give it access to the folders: uncomment the volumes in `docker-compose.yml` (download folder, library folders). Paths are the ones **seen from inside the container**.
+- **Everything is set in one place: ⚙️ Settings.** The connections (TMDB, Plex/Jellyfin, download client) are entered once, and the “🗂️ Library organizer” block on the same page (same fields, same Save button) follows the path of a file: the **arrival folder** is the client's download folder, detected and offered in one click; the **destination folders** are offered from your Plex or Jellyfin libraries; file names and advanced options have defaults. The mode (Simulation, Manual, Auto) is chosen at the top of the Library organizer tab. You only need to give it access to the folders: uncomment the volume in `docker-compose.yml` (a single folder that contains downloads and library; nothing to do on Windows). Paths are the ones **seen from inside the container**.
 - **Delete** (on "To file" and "To sort"): the item leaves the list and the arrival folder, but goes to a trash (`.kesal-corbeille`, inside that folder) first and is only erased after 7 days. The download folder must be mounted **writable** for this; the library is never touched.
 - Settings are kept in `data/rangement/`. `RANGEMENT=off` disables the tab.
 
@@ -103,7 +134,7 @@ claude mcp add kesal-findarr -- docker exec -i <container-name> kesal-findarr mc
 
 ### Guests (family, friends)
 
-In ⚙️ Settings → **Guests**, create **one account per person**: a username and a password. A “Username” field appears on the login page (the owner leaves it empty). A guest can search movies, shows and actors, see what is already on Plex or Jellyfin and browse the release calendar. Settings, history, followed titles, your watchlist, alerts and running downloads are closed to them **on the server** (not just hidden), and the indexer is not queried for them.
+In ⚙️ Settings → **Guests**, create **one account per person**: a username and a password. They sign in on the same page as you. A guest can search movies, shows and actors, see what is already on Plex or Jellyfin and browse the release calendar. Settings, history, followed titles, your watchlist, alerts and running downloads are closed to them **on the server** (not just hidden), and the indexer is not queried for them.
 
 By default, **a guest cannot download**. Tick “Can download” on their account to let them look for a version and send it to your download client; their sends are marked with their name in the history. The right applies immediately. Changing a guest's password or deleting the account signs that guest out, without touching the others.
 

@@ -1,0 +1,90 @@
+<h3 id="debut">Getting started</h3>
+<p>The app watches an <b>arrival folder</b>, recognizes each movie or show with <b>TMDB</b> and puts it in your library, with titles in your language.</p>
+<ol>
+  <li>Paste your <a href="#" data-help="tmdb">TMDB key</a> (Settings).</li>
+  <li>Choose the <a href="#" data-help="arrivee">arrival folder</a> and the <a href="#" data-help="destinations">destinations</a>.</li>
+  <li>Click <b>Scan now</b>, then open <b>Simulation</b>.</li>
+  <li>Happy with it? Choose the <a href="#" data-help="simulation">mode</a>.</li>
+</ol>
+<div class="note">Whenever it is unsure, the app does not organize: the item goes to <b>To sort out</b>.</div>
+
+<h3 id="simulation">Simulation and modes</h3><span id="essai"></span><span id="auto"></span><span id="fonctionnement"></span>
+<p>The selector at the top sets the mode:</p>
+<ul>
+  <li>🛡️ <b>Simulation</b> (default): nothing is written. The <b>Simulation</b> tab shows everything that would be done (files, size, folders, renames, duplicates). On each item, <b>Try on this item</b> copies just that one, and can be undone, so you can see the result without touching the rest.</li>
+  <li>✋ <b>Manual</b>: you approve each item (<b>Approve and organize</b>) and can change its destination first.</li>
+  <li>⚡ <b>Auto</b>: the app watches the arrival folder every N minutes and organizes by itself what is certain. A duplicate of clearly better quality replaces the old one (see <b>Duplicates</b>). Doubtful items are never handled automatically.</li>
+</ul>
+<p>Everything can be undone (History). Switching to Manual or Auto requires a finished scan and a confirmation.</p>
+
+<h3 id="tmdb">TMDB key</h3><span id="langue"></span>
+<ol>
+  <li>Free account on <a href="https://www.themoviedb.org/signup" target="_blank" rel="noopener">themoviedb.org</a>.</li>
+  <li><a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">Settings → API</a> → <b>Create</b> → Developer, non-commercial use.</li>
+  <li>Copy the <b>API key</b> or the <b>access token</b> (<code>eyJ…</code>) and paste it in Settings.</li>
+</ol>
+<p>The <b>language</b> of the titles is chosen in Settings. Never share your key.</p>
+
+<h3 id="arrivee">Folders</h3><span id="destinations"></span><span id="modes"></span><span id="action"></span><span id="calme"></span><span id="regles"></span><span id="doublons"></span>
+<ul>
+  <li><b>Arrival</b>: where your downloads land (with Docker, the path as seen <i>from the container</i>).</li>
+  <li><b>Destinations</b>: one folder per category. An existing show gets the new season; otherwise a “Title (year)” folder is created.</li>
+  <li><b>Copy</b>: the original stays (e.g. to keep sharing it). <b>Move</b>: the original is removed once the copy has been verified.</li>
+  <li><b>Wait before organizing</b>: an item is only organized if there is no temporary file (<code>.!qB</code>…) <i>and</i> nothing new has arrived for N minutes (useful for a season whose episodes arrive one by one).</li>
+  <li><b>Rules</b>: force a category (“Top Gear → TV”).</li>
+  <li><b>Duplicates</b>: what is already in the library is not copied again. If a whole season arrives while you already have some episodes, only the missing ones are organized.</li>
+  <li><b>Replace from a title's page</b>: in the search, on a movie or season you already have, <b>🔁 Replace my version</b> downloads the chosen version and swaps it by itself when it arrives, even in Manual mode (never in Simulation). If the app is not sure it found the old one, it touches nothing and tells you.</li>
+  <li><b>Replace with better quality</b>: on a duplicate, compare the two versions and click <b>Replace</b> (Manual or Auto mode). In <b>Auto</b>, this is done automatically only if the new one is <i>certainly</i> better: higher resolution (or better source), resolution known on both sides, no language lost, not filmed in a theatre, file not twice as small, title and year certain. Quality is read <b>from the names</b>: the app does not open the videos. The old version goes to the hidden folder <code>.kesal-corbeille</code>, emptied after <b>7 days</b>; until then, the History lets you undo. The space is only freed when the bin is emptied. Episodes are replaced one by one; movies stored together in one folder (a saga) are never touched. Not available with custom naming.</li>
+</ul>
+
+<h3 id="masquer">Keeping source files (sharing) without seeing them again</h3>
+<p>With the <b>Copy</b> action, the original stays in the arrival folder: that is what you need to <b>keep sharing the torrent</b>. <b>Move</b>, on the other hand, removes the original after verifying the copy. So that what is already organized does not come back at each scan (as a “Duplicate”), tick <b>“Hide what has already been organized”</b> on the arrival folder (ticked by default). The item stays in the History; it comes back if you undo it or if the copy disappears from the library. The app never deletes the original in Copy mode.</p>
+
+<h3 id="methode">Copy method</h3>
+<p><b>Automatic</b>: reflink (instant, no extra space, Btrfs/XFS), otherwise hard link (same volume), otherwise plain copy. With Docker, use <a href="#" data-help="docker">a single mount</a> for everything.</p>
+
+<h3 id="nommage">File names</h3>
+<p>By default, <b>original names are kept</b> (resolution, codec… stay visible). You can also <b>tick what you want in the name</b> (year, resolution, source, video codec, audio, HDR, language, group), or choose the <b>Plex</b> style (one folder per movie, season folders). A before → after preview is shown.</p>
+
+<h3 id="attente">The tabs</h3><span id="trier"></span><span id="historique"></span><span id="bibliotheque"></span>
+<ul>
+  <li><b>Details</b>: each item, and what will be done.</li>
+  <li><b>To sort out</b>: pick the right match, the app remembers it.</li>
+  <li><b>History</b>: undo.</li>
+  <li><b>Library</b>: what the app understood of your folders.</li>
+</ul>
+
+<h3 id="services">Plex, Jellyfin, Home Assistant</h3>
+<p>After organizing, the folder concerned is refreshed (optional). <b>Plex</b>: address <code>:32400</code> + token (<code>X-Plex-Token</code>). <b>Jellyfin</b>: <code>:8096</code> + key (Dashboard → API Keys). <b>Home Assistant</b>: <code>:8123</code> + long-lived token.</p>
+
+<h3 id="qbittorrent">Download client: knowing when a download is finished</h3>
+<p>Without this information, the app guesses that a download is finished when nothing has changed in the folder for the chosen delay. When the client is set up, <b>the app asks it</b> at each scan:</p>
+<ul>
+  <li><b>100% and sharing (or paused after sharing)</b>: finished. The item can be organized <b>right away</b>.</li>
+  <li><b>Not at 100%, paused, checking files or moving</b>: the item stays “Waiting” with the reason (“downloading (42%)”), even if its files are already on disk.</li>
+  <li><b>The client does not know the item</b> (file added by hand) <b>or does not answer</b>: the app goes back to the usual delay. Nothing gets stuck.</li>
+</ul>
+<p><b>How to set it up</b> (⚙️ app Settings: “Download client” step, then “Library organizer”):</p>
+<ol>
+  <li><b>qBittorrent web interface</b>: Tools → Options → Web UI must be enabled. Note its address and port (often <code>http://machine-address:8080</code>).</li>
+  <li><b>Address, user name, password</b>: those of this web interface.</li>
+  <li><b>Arrival folder</b>: in the organizer section, “Watch this folder” adds the client's download folder. If the client or the app runs in Docker, show where this same folder is in the app with “Browse…”; the path mapping follows from it.</li>
+  <li><b>Test the connections</b> (bottom of the settings): the client's badge must turn green.</li>
+</ol>
+<p>If the login is refused several times, qBittorrent blocks the address for a few minutes: wait before trying again.</p>
+
+<h3 id="regroupement">Regrouping shows</h3>
+<p>A season placed as is at the top level of the library (<code>Title.S01.MULTi.1080p-GROUP</code>) is not in a show folder. When a later season arrives, it goes into a real <code>Title (Year)/</code> folder created next to it. The <b>Regrouping</b> tab prepares, <b>as a dry run</b>, moving the older seasons into that same folder, with the exact tree. You approve show by show (Manual mode). Nothing is renamed or deleted, and each regrouping can be undone with one click. Plex or Jellyfin then rescan the show: the watch history of these episodes may be lost.</p>
+
+<h3 id="docker">Docker</h3><span id="securite"></span><span id="mcp"></span>
+<p>The app only sees the folders mounted in its container. Mount <b>a single parent folder</b> that contains the downloads <i>and</i> the library: copies are then instant and take no extra space. With two separate mounts, each file is fully copied, even on the same disk.</p>
+<pre><code>volumes:
+  - ./data:/data
+  - /path/to/media:/media   # contains downloads/, movies/, shows/</code></pre>
+
+<h3 id="faq">Troubleshooting</h3>
+<ul>
+  <li><b>No match found / wrong title</b>: “Fix the match…”.</li>
+  <li><b>Stays on “Transfer in progress”</b>: the transfer is not finished, or a file arrived less than N minutes ago; try again later.</li>
+  <li><b>Unexpected duplicate</b>: the line shows the existing path.</li>
+</ul>

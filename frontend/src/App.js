@@ -9,13 +9,16 @@ import Tutorial from './Tutorial';
 import Notifications, { leaveDevice } from './Notifications';
 import Invite, { genPassword } from './Invite';
 import RangementSettings from './RangementSettings';
+import { OwnerName, PortField } from './Account';
 import { SiteContext, AccessContext } from './site';
 import { t, LANGS, getLang, setLang, setVars, date } from './i18n';
 import './App.css';
 
 const SERVER_NAMES = { plex: 'Plex', jellyfin: 'Jellyfin' };
 const CLIENT_NAMES = { qbittorrent: 'qBittorrent', transmission: 'Transmission', deluge: 'Deluge', folder: 'Dossier surveillé' };
-const CLIENT_PLACEHOLDERS = { qbittorrent: 'http://host.docker.internal:8080', transmission: 'http://host.docker.internal:9091', deluge: 'http://host.docker.internal:8112' };
+// Adresse d'exemple d'un service sur la même machine : sous Docker, « localhost » désignerait le conteneur.
+const here = status => (status?.docker === false ? 'http://localhost' : 'http://host.docker.internal');
+const CLIENT_PORTS = { qbittorrent: ':8080', transmission: ':9091', deluge: ':8112' };
 const EMPTY = { tmdbKey: '', indexerName: '', indexerUrl: '', indexerKey: '', tmdbLanguage: '', tmdbRegion: '', qbitUrl: '', qbitUser: '', qbitPass: '', qbitSavepath: '', qbitCategory: '', downloader: 'qbittorrent', dlFolder: '', dlPaths: '', plexUrl: '', plexToken: '', jellyfinUrl: '', jellyfinKey: '', mediaServer: 'plex', speed: '', processingTime: '', releaseLang: 'fr', publicUrl: '', gName: '', gPw: '', gDl: false, backups: null, searchEmpty: false };
 
 function Field({ label, value, onChange, type = 'text', placeholder }) {
@@ -1282,7 +1285,7 @@ function App() {
             {form.downloader === 'folder' ? <>
               <Field label={t('Dossier où déposer les .torrent')} value={form.dlFolder} onChange={set('dlFolder')} placeholder="/watch" />
             </> : <>
-              <Field label={t('Adresse de {client}', { client: CLIENT_NAMES[form.downloader] })} value={form.qbitUrl} onChange={set('qbitUrl')} placeholder={CLIENT_PLACEHOLDERS[form.downloader]} />
+              <Field label={t('Adresse de {client}', { client: CLIENT_NAMES[form.downloader] })} value={form.qbitUrl} onChange={set('qbitUrl')} placeholder={(here(status) + (CLIENT_PORTS[form.downloader] || ''))} />
               {form.downloader !== 'deluge' && <Field label={form.downloader === 'transmission' ? t('Utilisateur (si demandé)') : t('Utilisateur')} value={form.qbitUser} onChange={set('qbitUser')} />}
               <Field label={(form.downloader === 'transmission' ? t('Mot de passe (si demandé)') : t('Mot de passe')) + (status?.qbitPassSet ? t(' (déjà enregistré)') : '')} type="password" value={form.qbitPass} onChange={set('qbitPass')} placeholder={status?.qbitPassSet ? t('•••••• (laisser vide pour garder)') : ''} />
               <div>
@@ -1306,10 +1309,10 @@ function App() {
               </select>
             </div>
             {form.mediaServer === 'jellyfin' ? <>
-              <Field label={t('URL Jellyfin')} value={form.jellyfinUrl} onChange={set('jellyfinUrl')} placeholder="http://host.docker.internal:8096" />
+              <Field label={t('URL Jellyfin')} value={form.jellyfinUrl} onChange={set('jellyfinUrl')} placeholder={here(status) + ':8096'} />
               <Field label={t('Clé API Jellyfin') + (status?.jellyfinKeySet ? t(' (déjà enregistrée)') : '')} type="password" value={form.jellyfinKey} onChange={set('jellyfinKey')} placeholder={status?.jellyfinKeySet ? t('•••••• (laisser vide pour garder)') : t('Tableau de bord → Clés API')} />
             </> : <>
-              <Field label={t('URL Plex')} value={form.plexUrl} onChange={set('plexUrl')} placeholder="http://host.docker.internal:32400" />
+              <Field label={t('URL Plex')} value={form.plexUrl} onChange={set('plexUrl')} placeholder={here(status) + ':32400'} />
               <Field label={t('Token Plex') + (status?.plexTokenSet ? t(' (déjà enregistré)') : '')} type="password" value={form.plexToken} onChange={set('plexToken')} placeholder={status?.plexTokenSet ? t('•••••• (laisser vide pour garder)') : ''} />
             </>}
           </Group>
@@ -1343,6 +1346,7 @@ function App() {
                 {LANGS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
               </select>
             </div>
+            {status?.port && <PortField current={status.port} />}
           </Group>
           <h2 className="sstep">{t('Comptes')}</h2>
           {!noAuth && status && (
@@ -1402,7 +1406,8 @@ function App() {
           <Notifications />
           <section className="group">
             <details>
-              <summary style={{ cursor: 'pointer' }}><b>{t('Changer le mot de passe')}</b></summary>
+              <summary style={{ cursor: 'pointer' }}><b>{t('Mon compte : nom et mot de passe')}</b></summary>
+              <OwnerName />
               <div className="grid" style={{ marginTop: 10 }}>
                 <Field label={t('Mot de passe actuel')} type="password" value={form.pwCurrent || ''} onChange={set('pwCurrent')} />
                 <Field label={t('Nouveau mot de passe (8 caractères minimum)')} type="password" value={form.pwNew || ''} onChange={set('pwNew')} />
@@ -1419,7 +1424,7 @@ function App() {
           <div className="savebar row">
             <button onClick={saveConfig}>{t('💾 Enregistrer')}</button>
             <button className="ghost" onClick={() => { loadHealth(true); rgRef.current?.test(); }} title={t('Vérifie les réglages déjà enregistrés')}>{t('🔌 Tester les connexions')}</button>
-            <span className="small">{t('Conservé après redémarrage (dossier ./data).')}</span>
+            <span className="small">{t('Conservé après redémarrage.')}</span>
           </div>
         </div>
       )}

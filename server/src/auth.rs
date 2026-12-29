@@ -6,7 +6,8 @@
 //!  - AUTH=off pour désactiver (si un proxy d'authentification est déjà devant l'application).
 //! Comptes « invités », facultatifs : le propriétaire crée un compte par personne (nom d'utilisateur + mot de passe) dans les
 //! réglages. Un invité peut chercher et voir ce qui est déjà sur le serveur de médias ; tout le reste est réservé au propriétaire,
-//! sauf le téléchargement, que le propriétaire accorde compte par compte. Le propriétaire n'a pas de nom : champ laissé vide.
+//! sauf le téléchargement, que le propriétaire accorde compte par compte. Le propriétaire choisit son nom au premier lancement (ou
+//! APP_USER) ; les installations d'avant la 2.4 n'en ont pas : il laisse alors le champ vide.
 //!
 //! Le format de /data/auth.json (scrypt, signature HMAC des sessions) est celui de l'ancienne version Node : les mots de passe
 //! et les sessions déjà ouverts restent valables.
@@ -33,7 +34,7 @@ pub const MCP_TOKEN_MIN: usize = 32;
 const NAME_MIN: usize = 2;
 const NAME_MAX: usize = 30;
 const MAX_GUESTS: usize = 50;
-const OWNER_NAME: &str = "admin"; // nom réservé : se connecte comme propriétaire, comme un champ laissé vide
+const OWNER_NAME: &str = "admin"; // nom réservé : quand le propriétaire n'a pas choisi de nom, « admin » vaut un champ laissé vide
 const OPEN: [&str; 4] = ["/api/auth/status", "/api/auth/setup", "/api/auth/login", "/api/auth/logout"];
 
 type Allow = Vec<(&'static str, Regex)>;
@@ -145,6 +146,9 @@ struct State {
     salt: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hash: Option<String>,
+    /// Nom du propriétaire. Absent : il se connecte sans nom.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    owner: Option<String>,
     #[serde(default)]
     secret: String,
     #[serde(default)]
@@ -189,6 +193,8 @@ pub enum Verdict {
 pub struct Auth {
     file: PathBuf,
     env_password: Option<String>,
+    /// APP_USER : nom du propriétaire imposé.
+    env_user: Option<String>,
     pub disabled: bool,
     /// Jeton d'accès de l'assistant IA (variable MCP_TOKEN), 32 caractères au moins. Sans lui, le MCP est fermé.
     mcp_token: Option<String>,
@@ -259,7 +265,7 @@ impl Auth {
             }
             t => t,
         };
-        Auth { file, env_password: env_password.filter(|p| !p.is_empty()), disabled, mcp_token, state: Mutex::new(state), setup_code: rand_hex(4).to_uppercase(), fails: Mutex::new(HashMap::new()) }
+        Auth { file, env_password: env_password.filter(|p| !p.is_empty()), env_user: std::env::var("APP_USER").ok().map(|u| norm(&u)).filter(|u| !u.is_empty()), disabled, mcp_token, state: Mutex::new(state), setup_code: rand_hex(4).to_uppercase(), fails: Mutex::new(HashMap::new()) }
     }
 
     /// Active (ou coupe) le jeton MCP : pour les tests ; en service, il vient de MCP_TOKEN.
@@ -270,6 +276,39 @@ impl Auth {
 
     pub fn mcp_enabled(&self) -> bool {
         self.mcp_token.is_some()
+    }
+
+    /// Nom imposé au propriétaire : pour les tests ; en service, il vient de APP_USER.
+    pub fn with_user(mut self, name: Option<&str>) -> Self {
+        self.env_user = name.map(norm).filter(|u| !u.is_empty());
+        self
+    }
+
+    /// Nom du propriétaire, s'il en a un.
+    pub fn owner(&self) -> Option<String> {
+        self.env_user.clone().or_else(|| self.state.lock().unwrap().owner.clone())
+    }
+
+    fn is_owner(&self, name: &str) -> bool {
+        match self.owner() {
+            Some(o) => name_key(&o) == name_key(name),
+            None => name.is_empty() || name_key(name) == OWNER_NAME,
+        }
+    }
+
+    /// Nom demandé par le propriétaire (premier lancement ou réglages) : vide = sans nom.
+    fn owner_name(&self, body: &Value) -> Result<Option<String>, Reply> {
+        let name = body["user"].as_str().map(norm).unwrap_or_default();
+        if name.is_empty() {
+            return Ok(None);
+        }
+        if js_len(&name) < NAME_MIN || js_len(&name) > NAME_MAX {
+            return Err(Reply::err(400, tf("Le nom doit faire entre {min} et {max} caractères.", &[("min", &NAME_MIN), ("max", &NAME_MAX)])));
+        }
+        if self.find_guest(&name).is_some() {
+            return Err(Reply::err(400, t("Ce nom est déjà pris.")));
+        }
+        Ok(Some(name))
     }
 
     pub fn is_set_up(&self) -> bool {
@@ -422,7 +461,10 @@ impl Auth {
             "authed": w.is_some(), "role": w.as_ref().map(|w| if w.admin { "admin" } else { "guest" }),
             "user": w.as_ref().and_then(|w| w.guest.as_ref()).map(|g| g.name.clone()),
             "canDownload": w.as_ref().map(|w| w.can_download()).unwrap_or(false),
-            "guests": !self.state.lock().unwrap().guests.is_empty(), "fixedPassword": self.env_password.is_some()
+            // « guests » : l'écran de connexion demande un nom (il y a des invités, ou le propriétaire a un nom)
+            "guests": self.owner().is_some() || !self.state.lock().unwrap().guests.is_empty(), "named": self.owner().is_some(),
+            "owner": if w.as_ref().map_or(false, |w| w.admin) { self.owner() } else { None },
+            "fixedPassword": self.env_password.is_some(), "fixedUser": self.env_user.is_some()
         })
     }
 
@@ -441,11 +483,16 @@ impl Auth {
         let Some(password) = body["password"].as_str().filter(|p| js_len(p) >= MIN_LENGTH) else {
             return Reply::err(400, tf("Mot de passe trop court ({n} caractères minimum).", &[("n", &MIN_LENGTH)]));
         };
+        let owner = match self.owner_name(body) {
+            Ok(o) => o,
+            Err(r) => return r,
+        };
         let (salt, hash) = new_secret(password);
         {
             let mut st = self.state.lock().unwrap();
             st.salt = Some(salt);
             st.hash = Some(hash);
+            st.owner = owner;
             st.secret = rand_hex(32);
             if let Err(e) = self.save(&st) {
                 return Reply::err(500, tf("Écriture impossible : {msg}", &[("msg", &e)]));
@@ -454,7 +501,7 @@ impl Auth {
         Reply { status: 200, body: json!({ "ok": true }), cookie: Some(self.cookie(ctx, None, true)) }
     }
 
-    /// Sans nom (ou « admin ») : propriétaire. Avec un nom : le compte invité de ce nom.
+    /// Le nom du propriétaire (ou, s'il n'en a pas, champ vide ou « admin ») : propriétaire. Un autre nom : le compte invité de ce nom.
     pub fn login(&self, body: &Value, ctx: &Ctx) -> Reply {
         if self.disabled {
             return Reply::ok(json!({ "ok": true }));
@@ -470,7 +517,7 @@ impl Auth {
         let mut ok = false;
         let mut guest: Option<Guest> = None;
         if let Some(password) = body["password"].as_str() {
-            if name.is_empty() || name_key(&name) == OWNER_NAME {
+            if self.is_owner(&name) {
                 ok = self.password_ok(password);
             } else {
                 guest = self.find_guest(&name);
@@ -486,7 +533,7 @@ impl Auth {
         }
         if !ok {
             self.failed(&ctx.ip);
-            return Reply::err(401, if name.is_empty() { t("Mot de passe incorrect.") } else { t("Identifiant ou mot de passe incorrect.") });
+            return Reply::err(401, if name.is_empty() && self.owner().is_none() { t("Mot de passe incorrect.") } else { t("Identifiant ou mot de passe incorrect.") });
         }
         self.fails.lock().unwrap().remove(&ctx.ip);
         Reply { status: 200, body: json!({ "ok": true, "role": if guest.is_some() { "guest" } else { "admin" } }), cookie: Some(self.cookie(ctx, guest.as_ref(), remember)) }
@@ -534,6 +581,31 @@ impl Auth {
         Reply { status: 200, body: json!({ "ok": true }), cookie: Some(self.cookie(ctx, None, true)) }
     }
 
+    /// Nouveau nom du propriétaire (son mot de passe actuel est demandé). Les sessions ouvertes restent valables.
+    pub fn change_owner(&self, body: &Value, ctx: &Ctx) -> Reply {
+        if self.env_user.is_some() {
+            return Reply::err(400, t("Le nom est fixé par APP_USER."));
+        }
+        if self.locked(&ctx.ip) {
+            return Self::too_many();
+        }
+        if !body["current"].as_str().map_or(false, |c| self.password_ok(c)) {
+            self.failed(&ctx.ip);
+            return Reply::err(403, t("Mot de passe actuel incorrect."));
+        }
+        let owner = match self.owner_name(body) {
+            Ok(o) => o,
+            Err(r) => return r,
+        };
+        let mut st = self.state.lock().unwrap();
+        let before = std::mem::replace(&mut st.owner, owner.clone());
+        if let Err(e) = self.save(&st) {
+            st.owner = before;
+            return Reply::err(500, tf("Écriture impossible : {msg}", &[("msg", &e)]));
+        }
+        Reply::ok(json!({ "ok": true, "owner": owner }))
+    }
+
     fn any_guest_has(&self, password: &str) -> bool {
         let guests = self.state.lock().unwrap().guests.clone();
         guests.iter().any(|g| matches_hash(password, &g.salt, &g.hash))
@@ -576,7 +648,7 @@ impl Auth {
         if js_len(&name) < NAME_MIN || js_len(&name) > NAME_MAX {
             return Reply::err(400, tf("Le nom doit faire entre {min} et {max} caractères.", &[("min", &NAME_MIN), ("max", &NAME_MAX)]));
         }
-        if name_key(&name) == OWNER_NAME || self.find_guest(&name).is_some() {
+        if name_key(&name) == OWNER_NAME || self.is_owner(&name) || self.find_guest(&name).is_some() {
             return Reply::err(400, t("Ce nom est déjà pris."));
         }
         if self.state.lock().unwrap().guests.len() >= MAX_GUESTS {

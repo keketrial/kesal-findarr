@@ -49,6 +49,7 @@ pub struct AppState {
     pub rangement: OnceLock<Arc<crate::rangement::api::AppState>>,
     pub cache: Mutex<IndexMap<String, (Instant, Value)>>,
     pub health: Mutex<Option<(i64, Value)>>,
+    pub port: Mutex<crate::port::Port>,
     pub trust: crate::net::Trust,
     pub static_dir: Option<PathBuf>,
 }
@@ -154,6 +155,7 @@ impl AppState {
             rangement: OnceLock::new(),
             cache: Mutex::new(IndexMap::new()),
             health: Mutex::new(None),
+            port: Mutex::new(crate::port::Port::default()),
             trust,
             static_dir,
         });
@@ -204,7 +206,7 @@ impl AppState {
         if conf.kind == DlKind::Folder {
             return (String::new(), false);
         }
-        let set = conf.savepath.trim().trim_end_matches('/').to_string();
+        let set = crate::paths::trim(conf.savepath.trim()).to_string();
         if !set.is_empty() {
             return (set, false);
         }

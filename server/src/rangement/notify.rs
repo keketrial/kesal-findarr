@@ -107,7 +107,7 @@ pub async fn libraries(cfg: &Config, sec: &Secrets) -> (&'static str, Result<Vec
 }
 
 fn last_component(p: &str) -> String {
-    p.trim_end_matches('/').rsplit('/').next().unwrap_or("").to_lowercase()
+    crate::paths::last(p).to_lowercase()
 }
 
 /// Rafraîchit ce qui doit l'être pour la catégorie. Renvoie des phrases pour le journal.
@@ -188,7 +188,7 @@ pub async fn test_all(cfg: &Config, sec: &Secrets) -> Value {
         match c.get(format!("{}/System/Info", base(&cfg.integrations.jellyfin_url))).header("Authorization", jellyfin_auth(&sec.jellyfin)).send().await {
             Ok(r) if r.status().is_success() => {
                 let v: Value = r.json().await.unwrap_or_default();
-                serde_json::json!({"ok": true, "message": format!("Jellyfin {} « {} »", v["Version"].as_str().unwrap_or("?"), v["ServerName"].as_str().unwrap_or("?"))})
+                serde_json::json!({"ok": true, "message": format!("Jellyfin {} ({})", v["Version"].as_str().unwrap_or("?"), v["ServerName"].as_str().unwrap_or("?"))})
             }
             Ok(r) => serde_json::json!({"ok": false, "message": format!("Jellyfin a répondu {}", r.status())}),
             Err(e) => serde_json::json!({"ok": false, "message": plain(e)}),

@@ -34,7 +34,7 @@ async fn premier_lancement_depuis_internet_le_code_est_exige() {
 
 #[test]
 fn adresses_du_reseau_local_reconnues_publiques_refusees() {
-    for ip in ["127.0.0.1", "::1", "::ffff:192.168.1.40", "10.0.0.5", "172.17.0.1", "172.31.255.1", "192.168.0.2", "169.254.1.1", "fd12:3456::1", "fe80::1"] {
+    for ip in ["127.0.0.1", "::1", "::ffff:192.168.0.40", "10.0.0.5", "172.17.0.1", "172.31.255.1", "192.168.0.2", "169.254.1.1", "fd12:3456::1", "fe80::1"] {
         assert!(is_private_ip(ip), "{ip}");
     }
     for ip in ["8.8.8.8", "172.32.0.1", "172.15.0.1", "203.0.113.7", "2001:db8::1", ""] {
@@ -281,4 +281,60 @@ async fn connexion_automatique_cookie_30_jours_ou_session() {
     assert!(off.raw_cookie.contains("HttpOnly"));
     assert!(left > 11 * 3600 * 1000 && left <= 12 * 3600 * 1000 + 5000);
     assert_eq!(s.get_as("/api/history", &off.cookie).await.status, 200);
+}
+
+#[tokio::test]
+async fn le_proprietaire_choisit_son_nom_et_sa_langue_au_premier_lancement() {
+    let s = start(Opts::default()).await;
+    assert_eq!(s.post("/api/auth/setup", json!({ "user": "K", "password": "motdepasse1" })).await.status, 400, "nom trop court");
+    let ok = s.post("/api/auth/setup", json!({ "user": " Alex  Martin ", "password": "motdepasse1", "lang": "fr" })).await;
+    assert_eq!(ok.status, 200);
+    let st = s.get("/api/auth/status").await.json;
+    assert_eq!((&st["named"], &st["guests"], &st["owner"]), (&json!(true), &json!(true), &json!(null)), "l'écran de connexion demande un nom, sans dire lequel");
+    assert_eq!(s.send("GET", "/api/auth/status", None, Some(&ok.cookie), &[]).await.json["owner"], "Alex Martin");
+    for faux in ["", "admin", "inconnu"] {
+        assert_eq!(s.login(faux, "motdepasse1").await.status, 401, "« {faux} »");
+    }
+    assert_eq!(s.login("alex martin", "motdepasse1").await.json["role"], "admin");
+    // un invité ne peut pas prendre ce nom, ni « admin »
+    for nom in ["Alex martin", "Admin"] {
+        assert_eq!(s.send("POST", "/api/auth/guests", Some(json!({ "name": nom, "password": "invites-2026" })), Some(&ok.cookie), &[]).await.status, 400);
+    }
+    assert_eq!(s.send("POST", "/api/auth/guests", Some(json!({ "name": "sophie", "password": "invites-2026" })), Some(&ok.cookie), &[]).await.status, 200);
+    // changement : mot de passe actuel exigé, pas le nom d'un invité ; la session ouverte continue
+    let change = |b: serde_json::Value| s.send("POST", "/api/owner", Some(b), Some(&ok.cookie), &[]);
+    assert_eq!(change(json!({ "user": "Sam", "current": "faux" })).await.status, 403);
+    assert_eq!(change(json!({ "user": "Sophie", "current": "motdepasse1" })).await.status, 400);
+    assert_eq!(change(json!({ "user": "Sam", "current": "motdepasse1" })).await.json["owner"], "Sam");
+    assert_eq!(s.login("Alex Martin", "motdepasse1").await.status, 401);
+    assert_eq!(s.login("sam", "motdepasse1").await.status, 200);
+    assert_eq!(change(json!({ "user": "", "current": "motdepasse1" })).await.status, 200, "nom retiré");
+    assert_eq!(s.login("", "motdepasse1").await.status, 200);
+    let guest = s.login("sophie", "invites-2026").await.cookie;
+    for (route, b) in [("/api/owner", json!({ "user": "x2", "current": "motdepasse1" })), ("/api/port", json!({ "port": 4000 }))] {
+        assert_eq!(s.send("POST", route, Some(b), Some(&guest), &[]).await.status, 403, "{route} : réservé au propriétaire");
+    }
+}
+
+#[tokio::test]
+async fn le_port_se_change_hors_docker_seulement() {
+    let s = start(Opts::default()).await;
+    let c = s.post("/api/auth/setup", json!({ "password": "motdepasse1" })).await.cookie;
+    let set = |p: serde_json::Value| s.send("POST", "/api/port", Some(json!({ "port": p })), Some(&c), &[]);
+    assert_eq!(set(json!(4000)).await.status, 400, "imposé par l'installation");
+    s.state.port.lock().unwrap().editable = true;
+    for bad in [json!(0), json!(70000), json!("abc"), json!(null)] {
+        assert_eq!(set(bad.clone()).await.status, 400, "{bad}");
+    }
+    let taken = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+    assert_eq!(set(json!(taken.local_addr().unwrap().port())).await.status, 400, "déjà pris par un autre programme");
+    let free = { let l = std::net::TcpListener::bind("0.0.0.0:0").unwrap(); l.local_addr().unwrap().port() };
+    assert_eq!(set(json!(free.to_string())).await.status, 200);
+    let r = reqwest::Client::builder().no_proxy().build().unwrap().get(format!("http://127.0.0.1:{free}/api/auth/status")).header("Cookie", &c).send().await.unwrap();
+    let v: serde_json::Value = r.json().await.unwrap();
+    assert_eq!((&v["role"], &v["port"]), (&json!("admin"), &json!(free)), "répond sur le nouveau port, session gardée");
+    assert_eq!(s.get("/api/auth/status").await.status, 200, "et encore sur l'ancien");
+    assert_eq!(s.get("/api/auth/status").await.json["port"], json!(null), "le port n'est pas dit aux visiteurs");
+    assert_eq!(set(json!(free)).await.status, 200, "le même port deux fois");
+    assert_eq!(s.state.config.read().unwrap()["port"], free);
 }

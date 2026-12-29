@@ -1,0 +1,90 @@
+<h3 id="debut">Primeros pasos</h3>
+<p>La aplicación vigila una <b>carpeta de llegada</b>, reconoce cada película o serie con <b>TMDB</b> y la coloca en su biblioteca, con los títulos en su idioma.</p>
+<ol>
+  <li>Pegue su <a href="#" data-help="tmdb">clave de TMDB</a> (Ajustes).</li>
+  <li>Elija la <a href="#" data-help="arrivee">carpeta de llegada</a> y los <a href="#" data-help="destinations">destinos</a>.</li>
+  <li>Haga clic en <b>Analizar ahora</b> y abra <b>Simulación</b>.</li>
+  <li>¿Le conviene? Elija el <a href="#" data-help="simulation">modo</a>.</li>
+</ol>
+<div class="note">Ante la menor duda, la aplicación no ordena: el elemento va a <b>Por decidir</b>.</div>
+
+<h3 id="simulation">Simulación y modos</h3><span id="essai"></span><span id="auto"></span><span id="fonctionnement"></span>
+<p>El selector de arriba elige el modo:</p>
+<ul>
+  <li>🛡️ <b>Simulación</b> (por defecto): no se escribe nada. La pestaña <b>Simulación</b> muestra todo lo que se haría (archivos, volumen, carpetas, cambios de nombre, duplicados). En cada elemento, <b>Probar con este elemento</b> copia solo ese, y se puede anular, para ver el resultado sin tocar el resto.</li>
+  <li>✋ <b>Manual</b>: usted valida cada elemento (<b>Validar y ordenar</b>) y puede cambiar antes su destino.</li>
+  <li>⚡ <b>Auto</b>: la aplicación vigila la carpeta de llegada cada N minutos y ordena sola lo que es seguro. Un duplicado de calidad claramente mejor reemplaza al anterior (vea <b>Duplicados</b>). Las dudas nunca se tratan solas.</li>
+</ul>
+<p>Todo se puede anular (Historial). Pasar a Manual o Auto requiere un análisis ya hecho y una confirmación.</p>
+
+<h3 id="tmdb">Clave de TMDB</h3><span id="langue"></span>
+<ol>
+  <li>Cuenta gratuita en <a href="https://www.themoviedb.org/signup" target="_blank" rel="noopener">themoviedb.org</a>.</li>
+  <li><a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">Ajustes → API</a> → <b>Crear</b> → Developer, uso no comercial.</li>
+  <li>Copie la <b>clave API</b> o el <b>token de acceso</b> (<code>eyJ…</code>) y péguelo en Ajustes.</li>
+</ol>
+<p>El <b>idioma</b> de los títulos se elige en Ajustes. No comparta nunca su clave.</p>
+
+<h3 id="arrivee">Carpetas</h3><span id="destinations"></span><span id="modes"></span><span id="action"></span><span id="calme"></span><span id="regles"></span><span id="doublons"></span>
+<ul>
+  <li><b>Llegada</b>: donde caen sus descargas (con Docker, la ruta vista <i>desde el contenedor</i>).</li>
+  <li><b>Destinos</b>: una carpeta por categoría. Una serie existente recibe la nueva temporada; si no, se crea una carpeta «Título (año)».</li>
+  <li><b>Copiar</b>: el original se queda (por ejemplo, para seguir compartiéndolo). <b>Mover</b>: el original desaparece tras verificar la copia.</li>
+  <li><b>Esperar antes de ordenar</b>: un elemento solo se ordena si no hay archivos temporales (<code>.!qB</code>…) <i>y</i> no ha llegado nada nuevo desde hace N minutos (útil para una temporada cuyos episodios llegan uno a uno).</li>
+  <li><b>Reglas</b>: fuerzan una categoría («Pekín Express → tele»).</li>
+  <li><b>Duplicados</b>: lo que ya está en la biblioteca no se vuelve a copiar. Si llega una temporada entera y ya tiene algunos episodios, solo se ordenan los que faltan.</li>
+  <li><b>Reemplazar desde la ficha de un título</b>: en la búsqueda, en una película o temporada que ya tiene, <b>🔁 Reemplazar mi versión</b> descarga la versión elegida y la cambia sola al llegar, incluso en modo Manual (nunca en Simulación). Si la aplicación no está segura de encontrar la anterior, no toca nada y le avisa.</li>
+  <li><b>Reemplazar por mejor calidad</b>: en un duplicado, compare las dos versiones y haga clic en <b>Reemplazar</b> (modo Manual o Auto). En <b>Auto</b> se hace solo únicamente si la nueva es <i>seguramente</i> mejor: resolución más alta (o mejor fuente), resolución conocida en ambos lados, ningún idioma perdido, sin versión grabada en sala, archivo no dos veces menor, título y año seguros. La calidad se lee <b>en los nombres</b>: la aplicación no abre los vídeos. La versión anterior va a la carpeta oculta <code>.kesal-corbeille</code>, que se vacía a los <b>7 días</b>; hasta entonces, el Historial permite anular. El espacio solo se libera al vaciarla. Los episodios se reemplazan uno a uno; las películas guardadas juntas en una carpeta (saga) nunca se tocan. No disponible con nombres personalizados.</li>
+</ul>
+
+<h3 id="masquer">Conservar los archivos originales (compartir) sin volver a verlos</h3>
+<p>Con la acción <b>Copiar</b>, el original se queda en la carpeta de llegada: es lo que hace falta para <b>seguir compartiendo el torrent</b>. <b>Mover</b>, en cambio, elimina el original tras verificar la copia. Para que lo ya ordenado no vuelva en cada análisis (como «Duplicado»), marque <b>«No mostrar lo que ya está ordenado»</b> en la carpeta de llegada (marcado por defecto). El elemento sigue en el Historial; vuelve si lo anula o si la copia desaparece de la biblioteca. La aplicación nunca elimina el original en modo Copiar.</p>
+
+<h3 id="methode">Método de copia</h3>
+<p><b>Automático</b>: reflink (instantáneo, sin espacio adicional, Btrfs/XFS); si no, enlace físico (mismo volumen); si no, copia normal. Con Docker, use <a href="#" data-help="docker">un solo montaje</a> para todo.</p>
+
+<h3 id="nommage">Nombres de los archivos</h3>
+<p>Por defecto se <b>conservan los nombres originales</b> (resolución, códec… siguen visibles). También puede <b>marcar lo que quiere en el nombre</b> (año, resolución, fuente, códec de vídeo, audio, HDR, idioma, grupo) o elegir el estilo <b>Plex</b> (una carpeta por película, carpetas de temporada). Se muestra una vista previa antes → después.</p>
+
+<h3 id="attente">Las pestañas</h3><span id="trier"></span><span id="historique"></span><span id="bibliotheque"></span>
+<ul>
+  <li><b>Detalle</b>: cada elemento y lo que se hará.</li>
+  <li><b>Por decidir</b>: elija la ficha correcta, la aplicación la recuerda.</li>
+  <li><b>Historial</b>: anular.</li>
+  <li><b>Biblioteca</b>: lo que la aplicación ha entendido de sus carpetas.</li>
+</ul>
+
+<h3 id="services">Plex, Jellyfin, Home Assistant</h3>
+<p>Tras ordenar, se actualiza la carpeta afectada (opcional). <b>Plex</b>: dirección <code>:32400</code> + token (<code>X-Plex-Token</code>). <b>Jellyfin</b>: <code>:8096</code> + clave (Panel de control → Claves API). <b>Home Assistant</b>: <code>:8123</code> + token de larga duración.</p>
+
+<h3 id="qbittorrent">Cliente de descargas: saber cuándo ha terminado una descarga</h3>
+<p>Sin esta información, la aplicación supone que una descarga ha terminado cuando nada ha cambiado en la carpeta durante la espera elegida. Si el cliente está configurado, <b>la aplicación le pregunta</b> en cada análisis:</p>
+<ul>
+  <li><b>100 % y compartiendo (o en pausa después)</b>: terminado. El elemento se puede ordenar <b>enseguida</b>.</li>
+  <li><b>Por debajo del 100 %, en pausa, verificando archivos o moviendo</b>: el elemento sigue «En espera» con el motivo («descarga en curso (42 %)»), aunque sus archivos ya estén en el disco.</li>
+  <li><b>El cliente no conoce el elemento</b> (archivo puesto a mano) <b>o no responde</b>: la aplicación vuelve a la espera habitual. Nada se bloquea.</li>
+</ul>
+<p><b>Cómo configurarlo</b> (⚙️ Ajustes de la aplicación: paso «Cliente de descargas» y luego el organizador):</p>
+<ol>
+  <li><b>Interfaz web de qBittorrent</b>: Herramientas → Opciones → Interfaz web debe estar activada. Anote su dirección y su puerto (a menudo <code>http://direccion-del-equipo:8080</code>).</li>
+  <li><b>Dirección, usuario, contraseña</b>: los de esa interfaz web.</li>
+  <li><b>Carpeta de llegada</b>: en la sección del organizador, «Vigilar esta carpeta» añade la carpeta de descargas del cliente. Si el cliente o la aplicación funcionan en Docker, indique dónde está esa misma carpeta en la aplicación con «Examinar…»; la correspondencia de rutas se deduce sola.</li>
+  <li><b>Probar las conexiones</b> (al final de los ajustes): el indicador del cliente debe ponerse verde.</li>
+</ol>
+<p>Si el usuario se rechaza varias veces, qBittorrent bloquea la dirección unos minutos: espere antes de reintentar.</p>
+
+<h3 id="regroupement">Agrupación de series</h3>
+<p>Una temporada colocada tal cual en la raíz de la biblioteca (<code>Titulo.S01.MULTi.1080p-GRUPO</code>) no está en una carpeta de serie. Cuando llega una temporada posterior, va a una verdadera carpeta <code>Título (Año)/</code> creada al lado. La pestaña <b>Agrupación</b> prepara, <b>como simulación</b>, el traslado de las temporadas antiguas a esa misma carpeta, con el árbol exacto. Usted valida serie por serie (modo Manual). No se renombra ni elimina nada, y cada agrupación se anula con un clic. Plex o Jellyfin vuelven a leer la serie: el historial de reproducción de esos episodios puede perderse.</p>
+
+<h3 id="docker">Docker</h3><span id="securite"></span><span id="mcp"></span>
+<p>La aplicación solo ve las carpetas montadas en su contenedor. Monte <b>una sola carpeta superior</b> que contenga las descargas <i>y</i> la biblioteca: la copia es entonces instantánea y no ocupa más espacio. Con dos montajes separados, cada archivo se copia entero, aunque sea el mismo disco.</p>
+<pre><code>volumes:
+  - ./data:/data
+  - /ruta/a/medios:/media   # contiene descargas/, peliculas/, series/</code></pre>
+
+<h3 id="faq">Solución de problemas</h3>
+<ul>
+  <li><b>Ninguna ficha encontrada / título incorrecto</b>: «Corregir la ficha…».</li>
+  <li><b>Se queda en «Transferencia en curso»</b>: la transferencia no ha terminado o ha llegado un archivo hace menos de N minutos; reintente más tarde.</li>
+  <li><b>Duplicado inesperado</b>: la línea indica la ruta existente.</li>
+</ul>

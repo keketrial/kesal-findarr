@@ -213,9 +213,7 @@ pub fn expand_home(p: &str) -> PathBuf {
     PathBuf::from(p)
 }
 
-fn sans_barre(p: &str) -> &str {
-    if p.len() > 1 { p.trim_end_matches('/') } else { p }
-}
+use crate::paths::trim as sans_barre;
 
 impl Config {
     /// Le dossier d'arrivée lié au client de téléchargement, s'il y en a un.
@@ -283,7 +281,7 @@ impl Config {
             let cur = sans_barre(&i.path.to_string_lossy()).to_string();
             let there = crate::rangement::qbit::to_local(&dir, &map);
             // le client remonte d'un cran (« /downloads/complete » → « /downloads ») : le dossier d'ici remonte d'autant
-            let up = old.strip_prefix(&dir).filter(|r| r.starts_with('/')).and_then(|rest| cur.strip_suffix(rest)).filter(|p| !p.is_empty());
+            let up = old.strip_prefix(&dir).filter(|r| r.starts_with(['/', '\\'])).and_then(|rest| cur.strip_suffix(rest)).filter(|p| !p.is_empty());
             if let Some(parent) = up.filter(|_| cur != old) {
                 i.path = PathBuf::from(parent);
             } else if cur == old || cur.is_empty() || there.is_dir() {

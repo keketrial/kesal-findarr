@@ -1,9 +1,37 @@
+// Windows : pas de fenêtre noire, l'appli vit près de l'horloge.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 use kesal_findarr::i18n::tf;
 use std::net::SocketAddr;
 
-#[tokio::main]
-async fn main() {
+fn main() {
     dotenvy::dotenv().ok();
+    #[cfg(windows)]
+    {
+        use kesal_findarr::win;
+        win::prepare();
+        match std::env::args().nth(1).as_deref() {
+            Some("mcp") => {}
+            Some("stop") => return win::stop(),
+            arg => {
+                if win::already_running(arg != Some("--background")) {
+                    return;
+                }
+                win::log_to_file();
+            }
+        }
+    }
+    tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("démarrage").block_on(run());
+}
+
+/// Démarrage impossible : dit pourquoi (dans une fenêtre sous Windows) et quitte.
+fn fail(why: &str) -> ! {
+    eprintln!("❌ {why}");
+    #[cfg(windows)]
+    kesal_findarr::win::error_box(why);
+    std::process::exit(1);
+}
+
+async fn run() {
     // `kesal-findarr mcp` : serveur MCP (stdio) pour un assistant IA ; il relaie vers l'application déjà lancée.
     if std::env::args().nth(1).as_deref() == Some("mcp") {
         if let Err(e) = kesal_findarr::mcp::run().await {
@@ -14,10 +42,12 @@ async fn main() {
     }
     let state = match kesal_findarr::from_env() {
         Ok(s) => s,
-        Err(e) => {
-            eprintln!("❌ {e}");
-            std::process::exit(1);
-        }
+        Err(e) => fail(&e),
+    };
+    // Le port d'abord : s'il est pris, rien ne démarre.
+    let listener = match state.open_port().await {
+        Ok(l) => l,
+        Err(e) => fail(&e),
     };
     state.watcher().start();
     // Demandes des invités : celles dont le titre est arrivé sur Plex/Jellyfin sont fermées toutes seules, même sans ouvrir l'onglet.
@@ -45,11 +75,7 @@ async fn main() {
     }
     kesal_findarr::rangement::init(&state).await;
     let app = kesal_findarr::routes::router(state.clone()).into_make_service_with_connect_info::<SocketAddr>();
-    let port: u16 = std::env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(3085);
-    let listener = match tokio::net::TcpListener::bind(SocketAddr::from(([0u16; 8], port))).await {
-        Ok(l) => l,
-        Err(_) => tokio::net::TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], port))).await.expect("port indisponible"),
-    };
+    let port = state.port.lock().unwrap().current;
     println!("{}", tf("Démarré sur le port {port}", &[("port", &port)]));
     if state.auth.disabled {
         println!("{}", tf("⚠️  AUTH=off : l'interface n'est protégée par aucun mot de passe.", &[]));
@@ -62,11 +88,28 @@ async fn main() {
     let server = axum::serve(listener, app).with_graceful_shutdown(async move {
         let _ = rx.await;
     });
+    let quit = std::sync::Arc::new(tokio::sync::Notify::new()); // « Quitter » (Windows)
+    #[cfg(windows)]
+    {
+        use kesal_findarr::win;
+        let s = state.clone();
+        let url = move || format!("http://localhost:{}/", s.port.lock().unwrap().current);
+        if std::env::args().nth(1).as_deref() != Some("--background") {
+            win::open_browser(&url());
+        }
+        win::tray(url, quit.clone());
+    }
     let stop = async move {
-        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("signal d'arrêt");
+        #[cfg(unix)]
+        let term = async {
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("signal d'arrêt").recv().await;
+        };
+        #[cfg(not(unix))]
+        let term = std::future::pending::<()>();
         tokio::select! {
             _ = tokio::signal::ctrl_c() => {}
-            _ = term.recv() => {}
+            _ = term => {}
+            _ = quit.notified() => {}
         }
         let _ = tx.send(());
         tokio::time::sleep(std::time::Duration::from_secs(3)).await;
@@ -78,5 +121,7 @@ async fn main() {
     if let Some(rg) = state.rangement.get() {
         let _ = tokio::time::timeout(std::time::Duration::from_secs(5), rg.gate.acquire()).await;
     }
+    #[cfg(windows)]
+    kesal_findarr::win::remove_icon();
     std::process::exit(0);
 }

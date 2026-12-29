@@ -1,0 +1,6 @@
+# Pour fabriquer l'image soi-même à partir du code, au lieu de prendre celle qui est toute prête :
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+services:
+  app:
+    image: kesal-findarr:local
+    build: .

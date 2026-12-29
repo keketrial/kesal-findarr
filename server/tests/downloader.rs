@@ -185,9 +185,11 @@ async fn qbittorrent_dossier_par_defaut() {
     assert_eq!(d.default_dir(&c).await.unwrap(), "/downloads", "sans la barre finale");
     *dir.lock().unwrap() = "/data/Mes téléchargements".into();
     assert_eq!(d.default_dir(&c).await.unwrap(), "/data/Mes téléchargements");
-    // qBittorrent sous Windows : ce chemin n'a pas de sens pour le Rangement, on ne propose rien plutôt qu'un dossier faux
-    *dir.lock().unwrap() = "C:\\Users\\kev\\Downloads".into();
-    assert_eq!(d.default_dir(&c).await.unwrap(), "");
+    // qBittorrent sous Windows
+    *dir.lock().unwrap() = "D:\\Downloads\\".into();
+    assert_eq!(d.default_dir(&c).await.unwrap(), "D:\\Downloads");
+    *dir.lock().unwrap() = "downloads".into();
+    assert_eq!(d.default_dir(&c).await.unwrap(), "", "chemin incomplet : rien n'est proposé");
     *dir.lock().unwrap() = "/".into();
     assert_eq!(d.default_dir(&c).await.unwrap(), "/");
     // mauvais mot de passe : une erreur, pas un dossier vide pris pour une réponse
@@ -260,9 +262,9 @@ async fn deluge_dossier_par_defaut() {
     // … sauf si ce second dossier n'est pas renseigné
     config.lock().unwrap()["move_completed_path"] = json!("");
     assert_eq!(d.default_dir(&c).await.unwrap(), "/downloads");
-    // Deluge sous Windows : rien n'est proposé
-    *config.lock().unwrap() = json!({ "download_location": "C:\\Users\\kev\\Downloads", "move_completed": false, "move_completed_path": "" });
-    assert_eq!(d.default_dir(&c).await.unwrap(), "");
+    // Deluge sous Windows
+    *config.lock().unwrap() = json!({ "download_location": "D:\\Downloads", "move_completed": false, "move_completed_path": "" });
+    assert_eq!(d.default_dir(&c).await.unwrap(), "D:\\Downloads");
     // mauvais mot de passe : une erreur claire
     let mut faux = conf(Kind::Deluge, &srv.base);
     faux.pass = "autre".into();

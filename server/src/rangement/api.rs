@@ -177,6 +177,7 @@ pub fn router(st: S) -> Router {
         .route("/services/test", post(api_services_test))
         .route("/media-libraries", get(api_media_libraries))
         .route("/naming/preview", post(api_naming_preview))
+        .layer(axum::middleware::map_response(crate::rangement::lang::layer))
         .with_state(st)
 }
 
@@ -605,8 +606,8 @@ pub(crate) fn parse_paths(t: &str) -> Result<BTreeMap<String, String>, String> {
         }
         let Some((a, b)) = l.split_once('=') else { return Err(format!("ligne {} : écrivez « chemin vu par le client = chemin sur ce PC »", n + 1)) };
         let (a, b) = (a.trim(), b.trim());
-        if !a.starts_with('/') || !b.starts_with('/') {
-            return Err(format!("ligne {} : les deux chemins doivent commencer par /", n + 1));
+        if !crate::paths::absolute(a) || !crate::paths::absolute(b) {
+            return Err(format!("ligne {} : les deux chemins doivent être complets (/dossier ou C:\\dossier)", n + 1));
         }
         m.insert(a.to_string(), b.to_string());
     }
@@ -774,21 +775,30 @@ struct FsQ {
 }
 
 async fn api_fs(Query(q): Query<FsQ>) -> R<Value> {
-    let path = PathBuf::from(q.path.filter(|p| !p.is_empty()).unwrap_or_else(|| "/".into()));
+    let path = PathBuf::from(q.path.unwrap_or_default());
+    // Windows n'a pas de racine unique : tout en haut, on montre les lecteurs.
+    #[cfg(windows)]
+    let path = {
+        if path.as_os_str().is_empty() || path == Path::new("/") || !path.is_dir() {
+            return Ok(Json(json!({ "path": "", "parent": null, "dirs": crate::win::drives(), "videos": 0 })));
+        }
+        path
+    };
+    #[cfg(not(windows))]
     let path = if path.is_dir() { path } else { PathBuf::from("/") };
     let mut dirs: Vec<String> = tokio::task::block_in_place(|| std::fs::read_dir(&path))
         .map_err(err500)?
         .filter_map(|e| e.ok())
         .filter(|e| e.path().is_dir())
         .map(|e| e.file_name().to_string_lossy().to_string())
-        .filter(|n| !n.starts_with('.') && !n.starts_with('@') && !n.starts_with('#'))
+        .filter(|n| !n.starts_with(['.', '@', '#']) && !(cfg!(windows) && (n.starts_with('$') || n == "System Volume Information")))
         .collect();
     dirs.sort_by_key(|d| d.to_lowercase());
     dirs.truncate(1000);
     let videos = std::fs::read_dir(&path).map(|r| r.filter_map(|e| e.ok()).filter(|e| e.path().extension().and_then(|x| x.to_str()).map_or(false, parser::is_video_ext)).count()).unwrap_or(0);
     Ok(Json(json!({
         "path": path,
-        "parent": path.parent().map(|p| p.to_path_buf()),
+        "parent": path.parent().map(|p| p.to_path_buf()).or_else(|| cfg!(windows).then(PathBuf::new)),
         "dirs": dirs,
         "videos": videos,
     })))
@@ -854,6 +864,8 @@ struct HelpQ {
 
 async fn api_help(Query(q): Query<HelpQ>) -> impl IntoResponse {
     let html = match q.lang.as_deref() {
+        Some("en") => include_str!("web/help.en.html"),
+        Some("es") => include_str!("web/help.es.html"),
         _ => include_str!("web/help.fr.html"),
     };
     ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], html)
@@ -1095,7 +1107,7 @@ async fn replace_locked(st: &S, nom: &str, by: By<'_>) -> Option<Result<usize, S
                     st.log(if ok { "info" } else { "erreur" }, msg);
                 }
             }
-            if let Err(e) = notify::home_assistant(&cfg, &sec, "Média remplacé par une meilleure version", &titre).await {
+            if let Err(e) = notify::home_assistant(&cfg, &sec, &crate::rangement::lang::phrase("Média remplacé par une meilleure version"), &titre).await {
                 st.log("erreur", format!("Home Assistant : {e}"));
             }
             Some(Ok(pairs.len()))
@@ -1321,7 +1333,7 @@ async fn after_success(st: &S, cfg: &Config, it: &Item, cat: Option<Category>) {
         }
     }
     let titre = it.reconnu.as_ref().map(|r| r.titre.as_str()).unwrap_or(&it.nom);
-    if let Err(e) = notify::home_assistant(cfg, &sec, "Nouveau média rangé", titre).await {
+    if let Err(e) = notify::home_assistant(cfg, &sec, &crate::rangement::lang::phrase("Nouveau média rangé"), titre).await {
         st.log("erreur", format!("Home Assistant : {e}"));
     }
 }
@@ -1596,7 +1608,7 @@ async fn api_media_libraries(State(st): State<S>) -> R<Value> {
     };
     let libs: Vec<Value> = libs
         .into_iter()
-        .map(|l| json!({"titre": l.titre, "type": l.kind, "dossiers": l.dossiers.iter().map(|d| json!({"chemin": d.trim_end_matches('/'), "ici": Path::new(d).is_dir()})).collect::<Vec<_>>()}))
+        .map(|l| json!({"titre": l.titre, "type": l.kind, "dossiers": l.dossiers.iter().map(|d| json!({"chemin": crate::paths::trim(d), "ici": Path::new(d).is_dir()})).collect::<Vec<_>>()}))
         .collect();
     Ok(Json(json!({"serveur": serveur, "bibliotheques": libs, "erreur": erreur})))
 }
@@ -2062,6 +2074,7 @@ pub fn static_router() -> Router {
     Router::new()
         .route("/", get(|| async { ([(header::CACHE_CONTROL, "no-cache")], axum::response::Html(include_str!("web/index.html"))) }))
         .route("/app.js", js(include_str!("web/app.js")))
+        .route("/phrases.js", get(|| async { ([(CONTENT_TYPE, "text/javascript; charset=utf-8")], crate::rangement::lang::script()) }))
         .route("/i18n.js", js(include_str!("web/i18n.js")))
         .route("/style.css", get(|| async { ([(CONTENT_TYPE, "text/css; charset=utf-8")], include_str!("web/style.css")) }))
         .route("/tmdb-logo.svg", get(|| async { ([(CONTENT_TYPE, "image/svg+xml"), (header::CACHE_CONTROL, "public, max-age=86400")], include_str!("web/tmdb-logo.svg")) }))

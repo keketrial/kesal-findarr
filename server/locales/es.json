@@ -160,5 +160,11 @@
  "{title} : {n} épisodes": "{title}: {n} episodios",
  "Remplacement à finir vous-même": "Reemplazo pendiente de usted",
  "Remplacement impossible : le Rangement est désactivé.": "No se puede reemplazar: la Organización está desactivada.",
- "Remplacement impossible : le Rangement est en Simulation, sans dossier d'arrivée, ou renomme les fichiers.": "No se puede reemplazar: la Organización está en Simulación, sin carpeta de llegada o renombra los archivos."
+ "Remplacement impossible : le Rangement est en Simulation, sans dossier d'arrivée, ou renomme les fichiers.": "No se puede reemplazar: la Organización está en Simulación, sin carpeta de llegada o renombra los archivos.",
+ "Le nom est fixé par APP_USER.": "El nombre está fijado por APP_USER.",
+ "Le port doit être un nombre entre 1 et 65535.": "El puerto debe ser un número entre 1 y 65535.",
+ "Le port {port} n'est pas disponible : {msg}": "El puerto {port} no está disponible: {msg}",
+ "Le port est fixé par l'installation (Docker ou variable PORT).": "El puerto está fijado por la instalación (Docker o variable PORT).",
+ "Ouvrir Findarr": "Abrir Findarr",
+ "Quitter Findarr": "Salir de Findarr"
 }

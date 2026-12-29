@@ -6,6 +6,7 @@ pub mod api;
 pub mod config;
 pub mod exec;
 pub mod ignores;
+pub mod lang;
 pub mod library;
 pub mod naming;
 pub mod norm;
@@ -109,10 +110,10 @@ pub async fn reprendre(app: &Arc<crate::state::AppState>, st: &Arc<api::AppState
     // Le dossier d'arrivée lié au client donne maintenant la correspondance de son dossier : la ligne équivalente des
     // correspondances avancées ferait doublon (deux endroits pour le même réglage), on la retire.
     let cfg = st.cfg.read().await;
-    let dir = cfg.integrations.download_dir.trim_end_matches('/').to_string();
+    let dir = crate::paths::trim(&cfg.integrations.download_dir).to_string();
     if cfg.client_input().is_some() && !dir.is_empty() {
         let cur = app.c("downloadPaths");
-        let kept: Vec<&str> = cur.lines().filter(|l| l.split_once('=').map_or(true, |(k, _)| k.trim().trim_end_matches('/') != dir)).collect();
+        let kept: Vec<&str> = cur.lines().filter(|l| l.split_once('=').map_or(true, |(k, _)| crate::paths::trim(k.trim()) != dir)).collect();
         if kept.len() != cur.lines().count() {
             app.config.write().unwrap()["downloadPaths"] = serde_json::json!(kept.join("\n"));
             let _ = app.save_config();

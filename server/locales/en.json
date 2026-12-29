@@ -160,5 +160,11 @@
  "{title} : {n} épisodes": "{title}: {n} episodes",
  "Remplacement à finir vous-même": "Replacement needs you",
  "Remplacement impossible : le Rangement est désactivé.": "Cannot replace: Filing is turned off.",
- "Remplacement impossible : le Rangement est en Simulation, sans dossier d'arrivée, ou renomme les fichiers.": "Cannot replace: Filing is in Simulation, has no arrival folder, or renames files."
+ "Remplacement impossible : le Rangement est en Simulation, sans dossier d'arrivée, ou renomme les fichiers.": "Cannot replace: Filing is in Simulation, has no arrival folder, or renames files.",
+ "Le nom est fixé par APP_USER.": "The name is set by APP_USER.",
+ "Le port doit être un nombre entre 1 et 65535.": "The port must be a number between 1 and 65535.",
+ "Le port {port} n'est pas disponible : {msg}": "Port {port} is not available: {msg}",
+ "Le port est fixé par l'installation (Docker ou variable PORT).": "The port is set by the installation (Docker or PORT variable).",
+ "Ouvrir Findarr": "Open Findarr",
+ "Quitter Findarr": "Quit Findarr"
 }

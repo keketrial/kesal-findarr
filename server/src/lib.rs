@@ -10,7 +10,9 @@ pub mod matching;
 pub mod countries;
 pub mod mylist;
 pub mod net;
+pub mod paths;
 pub mod plex;
+pub mod port;
 pub mod plexlink;
 pub mod pushes;
 pub mod downloader;
@@ -28,6 +30,8 @@ pub mod util;
 pub mod watch;
 pub mod watchlist;
 pub mod web;
+#[cfg(windows)]
+pub mod win;
 
 use std::path::PathBuf;
 use std::sync::Arc;

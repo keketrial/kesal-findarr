@@ -247,6 +247,7 @@ textarea { width: 100%; background: var(--field); border: 1px solid var(--line);
 .astate.plex { color: var(--ok); } .astate.sent { color: var(--accent); } .astate.wait { color: var(--warn); } .astate.ready { color: var(--ok); }
 .owned { margin-top: 10px; padding: 10px 12px; }
 @media (max-width: 480px) { .alerts .arow { flex-wrap: wrap; } .alerts .arow .amain { flex: 1 1 0; } .alerts .arow .aget { order: 3; flex-basis: 100%; } }
+.hrow .small { line-height: 1.9; }
 .badge.cmp { border: 1px dashed var(--mute); }
 .swap { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
 .swap > div:first-child { flex: 1 1 240px; min-width: 0; }
@@ -381,3 +382,12 @@ button.mini { padding: 6px 10px; font-size: 13px; }
 /* Réponses aux demandes d'un invité */
 .reqnews { margin: 16px 0; border-color: var(--accent); }
 .reqnews .amain { margin-top: 12px; }
+
+/* Écran de connexion : choix de la langue. */
+.gatelang { float: right; margin: -4px 0 8px 12px; }
+.gatelang select { padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--select); color: inherit; font-size: 14px; }
+/* Dossier d'arrivée : copier ou déplacer. */
+.afterfile { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 10px; }
+.afterfile label { margin: 0; }
+.afterfile select { width: auto; padding: 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--select); color: inherit; font-size: 15px; }
+.afterfile .small { flex: 1 1 260px; }

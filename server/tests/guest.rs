@@ -129,9 +129,9 @@ async fn droits_dun_invite_avec_et_sans_le_droit_de_telecharger() {
 
     // Adresse publique (message d'invitation) : http(s) seulement, sans « / » final.
     assert_eq!(s.post_as("/api/config", json!({ "publicUrl": "javascript:alert(1)" }), &owner).await.status, 400);
-    assert_eq!(s.post_as("/api/config", json!({ "publicUrl": "dl.kesal.fr" }), &owner).await.status, 400);
-    assert_eq!(s.post_as("/api/config", json!({ "publicUrl": " https://dl.kesal.fr/ " }), &owner).await.status, 200);
-    assert_eq!(s.get_as("/api/config", &owner).await.json["publicUrl"], "https://dl.kesal.fr");
+    assert_eq!(s.post_as("/api/config", json!({ "publicUrl": "films.example.org" }), &owner).await.status, 400);
+    assert_eq!(s.post_as("/api/config", json!({ "publicUrl": " https://films.example.org/ " }), &owner).await.status, 200);
+    assert_eq!(s.get_as("/api/config", &owner).await.json["publicUrl"], "https://films.example.org");
     assert!(s.get_as("/api/config", &guest).await.json.get("publicUrl").is_none(), "l'invité n'a pas besoin de cette valeur");
 
     // ── Ma liste (invités) ──

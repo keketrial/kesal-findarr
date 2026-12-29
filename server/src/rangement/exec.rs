@@ -108,11 +108,16 @@ impl std::fmt::Display for ExecError {
 }
 
 fn io_err(ctx: &str, e: io::Error) -> ExecError {
+    // numéros d'erreur : Linux, puis Windows
+    const PLEIN: &[i32] = if cfg!(windows) { &[112, 39] } else { &[28] };
+    const REFUS: &[i32] = if cfg!(windows) { &[5, 1314] } else { &[13, 1] };
+    const LECTURE: &[i32] = if cfg!(windows) { &[19] } else { &[30] };
+    const LONG: &[i32] = if cfg!(windows) { &[206] } else { &[36] };
     let (msg, fatal) = match e.raw_os_error() {
-        Some(28) => ("plus de place sur le disque de destination".to_string(), true),
-        Some(13) | Some(1) => ("accès refusé".to_string(), false),
-        Some(30) => ("destination en lecture seule".to_string(), true),
-        Some(36) => ("nom de fichier trop long pour la destination".to_string(), true),
+        Some(n) if PLEIN.contains(&n) => ("plus de place sur le disque de destination".to_string(), true),
+        Some(n) if REFUS.contains(&n) => ("accès refusé".to_string(), false),
+        Some(n) if LECTURE.contains(&n) => ("destination en lecture seule".to_string(), true),
+        Some(n) if LONG.contains(&n) => ("nom de fichier trop long pour la destination".to_string(), true),
         _ => (e.to_string(), false),
     };
     if fatal { ExecError::Fatal(format!("{ctx} : {msg}")) } else { ExecError::Io(format!("{ctx} : {msg}")) }
@@ -144,7 +149,7 @@ const FICLONE: libc::Ioctl = 0x4004_9409 as libc::Ioctl;
 /// Reflink (copie instantanée sans place en plus) : Linux sur Btrfs/XFS. Ailleurs : non supporté, on passe à la méthode suivante.
 #[cfg(not(target_os = "linux"))]
 fn try_reflink(_src: &Path, _dst: &Path) -> io::Result<()> {
-    Err(io::Error::from_raw_os_error(95))
+    Err(io::ErrorKind::Unsupported.into())
 }
 
 #[cfg(target_os = "linux")]
@@ -200,7 +205,8 @@ pub fn place_file(src: &Path, dst: &Path, pref: Method) -> Result<&'static str, 
             }
             Err(e) => {
                 // On passe à la méthode suivante seulement pour « non supporté / autre volume / droits ».
-                let recoverable = matches!(e.raw_os_error(), Some(18) | Some(95) | Some(22) | Some(25) | Some(1) | Some(31) | Some(38));
+                const SUIVANTE: &[i32] = if cfg!(windows) { &[17, 1, 5, 50, 87, 120, 1142] } else { &[18, 95, 22, 25, 1, 31, 38] };
+                let recoverable = e.kind() == io::ErrorKind::Unsupported || e.raw_os_error().is_some_and(|n| SUIVANTE.contains(&n));
                 let _ = fs::remove_file(dst);
                 if i + 1 == order.len() || !recoverable {
                     return Err(io_err(&format!("copie de {}", src.display()), e));

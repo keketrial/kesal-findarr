@@ -10,7 +10,11 @@ const CATS = ['film', 'serie', 'dessin_anime', 'telerealite', 'documentaire', 's
 const CLIENTS = { qbittorrent: 'qBittorrent', transmission: 'Transmission', deluge: 'Deluge' };
 const NEW_INPUT = { path: '', mode: 'auto', action: 'copy', settle_minutes: 30, masquer_ranges: true };
 const NAMING_PARTS = ['vf', 'source', 'vc', 'audio', 'hdr', 'lang', 'group'];
-const clean = p => { const s = String(p || '').trim(); return s.length > 1 ? s.replace(/\/+$/, '') : s; };
+// Chemins : « /medias/films » ou, sous Windows, « D:\Medias\Films » et « \\nas\films » (mêmes règles que server/src/paths.rs).
+const isWin = p => /^([A-Za-z]:|\\\\)/.test(p);
+const clean = p => { const s = String(p || '').trim(); return s.length <= 1 || /^[A-Za-z]:[\\/]?$/.test(s) ? s : s.replace(isWin(s) ? /[\\/]+$/ : /\/+$/, '').replace(/^([A-Za-z]:)$/, '$1\\') || '/'; };
+const isAbs = p => p.startsWith('/') || /^([A-Za-z]:([\\/]|$)|\\\\)/.test(p);
+const join = (dir, d) => (!dir ? d : /[\\/]$/.test(dir) ? dir + d : dir + (isWin(dir) ? '\\' : '/') + d);
 const errText = e => (typeof e.response?.data === 'string' && e.response.data) || e.response?.data?.error || e.message;
 
 // Catégorie probable d'une bibliothèque Plex / Jellyfin, d'après son genre et son nom.
@@ -29,11 +33,11 @@ export function guessCategory(lib) {
 // Fenêtre « Parcourir » : les dossiers tels que cette appli les voit.
 function FolderPicker({ start, title, onPick, onClose }) {
   const [cur, setCur] = useState(null);
-  const [typed, setTyped] = useState(start || '/');
+  const [typed, setTyped] = useState(start || '');
   const go = useCallback(async p => {
-    try { const { data } = await axios.get('/api/rangement/fs', { params: { path: p } }); setCur(data); setTyped(data.path); } catch (e) { setCur(c => ({ ...(c || { dirs: [], path: '/' }), error: true })); }
+    try { const { data } = await axios.get('/api/rangement/fs', { params: { path: p } }); setCur(data); setTyped(data.path); } catch (e) { setCur(c => ({ ...(c || { dirs: [], path: '' }), error: true })); }
   }, []);
-  useEffect(() => { go(start || '/'); }, [go, start]);
+  useEffect(() => { go(start || ''); }, [go, start]);
   useEffect(() => {
     const onKey = e => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
@@ -49,13 +53,13 @@ function FolderPicker({ start, title, onPick, onClose }) {
           <button type="button" className="ghost" onClick={() => go(typed)}>{t('Aller')}</button>
         </div>
         <ul className="folders">
-          {cur?.parent && <li><button type="button" onClick={() => go(cur.parent)}>⬆️ ..</button></li>}
-          {(cur?.dirs || []).map(d => <li key={d}><button type="button" onClick={() => go(clean(cur.path) === '/' ? '/' + d : clean(cur.path) + '/' + d)}>📁 {d}</button></li>)}
+          {typeof cur?.parent === 'string' && <li><button type="button" onClick={() => go(cur.parent)}>⬆️ ..</button></li>}
+          {(cur?.dirs || []).map(d => <li key={d}><button type="button" onClick={() => go(join(clean(cur.path), d))}>📁 {d}</button></li>)}
           {cur && !cur.dirs.length && <li className="small" style={{ padding: 8 }}>{t('Aucun sous-dossier ici.')}</li>}
         </ul>
         <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
           <span className="small">{cur ? (cur.error ? t('Dossier illisible') : t('{d} dossier(s), {v} vidéo(s) ici', { d: cur.dirs.length, v: cur.videos })) : ''}</span>
-          <button type="button" disabled={!cur} onClick={() => { onPick(clean(cur.path)); onClose(); }}>{t('Choisir ce dossier')}</button>
+          <button type="button" disabled={!cur?.path} onClick={() => { onPick(clean(cur.path)); onClose(); }}>{t('Choisir ce dossier')}</button>
         </div>
       </div>
     </div>
@@ -68,7 +72,7 @@ function FolderField({ value, onChange, title, placeholder, showOk, extra, id })
   const [open, setOpen] = useState(false);
   useEffect(() => {
     const p = clean(value);
-    if (!p || !p.startsWith('/')) { setState(p ? { ok: false } : null); return undefined; }
+    if (!p || !isAbs(p)) { setState(p ? { ok: false } : null); return undefined; }
     let alive = true;
     const timer = setTimeout(async () => {
       try { const { data } = await axios.get('/api/rangement/fs', { params: { path: p } }); if (alive) setState({ ok: clean(data.path) === p, dirs: data.dirs.length, videos: data.videos }); }
@@ -85,15 +89,24 @@ function FolderField({ value, onChange, title, placeholder, showOk, extra, id })
       </div>
       {state && !state.ok && <div className="small pathbad">{t('⚠️ Dossier introuvable dans cette appli. Sous Docker, il doit être monté en volume dans son conteneur : choisissez-le avec « Parcourir… ».')}</div>}
       {state && state.ok && showOk && <div className="small pathok">{t('✅ Dossier trouvé ({d} dossier(s), {v} vidéo(s)).', { d: state.dirs, v: state.videos })}</div>}
-      {open && <FolderPicker start={state && state.ok ? clean(value) : '/'} title={title} onPick={onChange} onClose={() => setOpen(false)} />}
+      {open && <FolderPicker start={state && state.ok ? clean(value) : ''} title={title} onPick={onChange} onClose={() => setOpen(false)} />}
     </div>
   );
 }
 
 // Réglages propres à un dossier d'arrivée (repliés : les valeurs par défaut conviennent à la plupart des installations).
-function InputOptions({ inp, set, linked, client }) {
-  const sum = [inp.mode === 'auto' ? t('catégorie automatique') : catName(inp.mode), inp.action === 'move' ? t('déplacer') : t('copier'), linked ? null : t('attendre {n} min', { n: inp.settle_minutes })].filter(Boolean).join(' · ');
-  return (
+function InputOptions({ inp, set, linked, client, id }) {
+  const sum = [inp.mode === 'auto' ? t('catégorie automatique') : catName(inp.mode), linked ? null : t('attendre {n} min', { n: inp.settle_minutes })].filter(Boolean).join(' · ');
+  return (<>
+    {/* Le choix que tout le monde veut voir : pas dans les options repliées. */}
+    <div className="afterfile">
+      <label htmlFor={'act-' + id}>{t('Une fois rangé')}</label>
+      <select id={'act-' + id} value={inp.action} onChange={e => set({ action: e.target.value })}>
+        <option value="copy">{t('Copier (l\'original reste)')}</option>
+        <option value="move">{t('Déplacer')}</option>
+      </select>
+      <span className="small">{inp.action === 'move' ? t('L\'original est supprimé de ce dossier une fois la copie vérifiée : le partage du torrent s\'arrête.') : t('L\'original reste dans ce dossier : le partage du torrent continue.')}</span>
+    </div>
     <details className="sub">
       <summary>{t('Options de ce dossier')} <span className="small">— {sum}</span></summary>
       <div className="grid">
@@ -102,13 +115,6 @@ function InputOptions({ inp, set, linked, client }) {
           <select value={inp.mode} onChange={e => set({ mode: e.target.value })}>
             <option value="auto">{t('Automatique (d\'après TMDB)')}</option>
             {CATS.map(c => <option key={c} value={c}>{t('Tout va dans : {cat}', { cat: catName(c) })}</option>)}
-          </select>
-        </div>
-        <div>
-          <label>{t('Une fois rangé')}</label>
-          <select value={inp.action} onChange={e => set({ action: e.target.value })}>
-            <option value="copy">{t('Copier (l\'original reste)')}</option>
-            <option value="move">{t('Déplacer')}</option>
           </select>
         </div>
         <div>
@@ -124,7 +130,7 @@ function InputOptions({ inp, set, linked, client }) {
       </div>
       <div className="small" style={{ marginTop: 8 }}>{t('Copier laisse l\'original dans ce dossier (le partage continue) ; sur un même disque, la copie est instantanée et ne prend pas de place en plus.')}{linked ? ' ' + t('{client} dit lui-même quand un téléchargement est terminé : le délai d\'attente ne sert que s\'il ne répond pas.', { client }) : ''}</div>
     </details>
-  );
+  </>);
 }
 
 const RangementSettings = forwardRef(function RangementSettings({ clientKind, dlPaths, onDlPaths, srv, onOpenTab }, ref) {
@@ -247,7 +253,7 @@ const RangementSettings = forwardRef(function RangementSettings({ clientKind, dl
           <div className="small">{t('{client} enregistre dans {dir} (son réglage, à l\'étape « Client de téléchargement »). Indiquez où se trouve ce même dossier dans cette appli : c\'est le même chemin, sauf si {client} ou cette appli tourne dans Docker avec un autre montage.', { client, dir: meta.clientDir })}</div>
           <label htmlFor="rg-linked" style={{ marginTop: 10 }}>{t('Ce dossier, vu par cette appli')}</label>
           <FolderField id="rg-linked" value={s.inputs[linkedIdx].path} showOk title={t('Téléchargements de {client}', { client })} onChange={v => { touched.current = true; setInput(linkedIdx, { path: v }); }} />
-          <InputOptions inp={s.inputs[linkedIdx]} set={p => setInput(linkedIdx, p)} linked client={client} />
+          <InputOptions inp={s.inputs[linkedIdx]} set={p => setInput(linkedIdx, p)} linked client={client} id="client" />
         </div>
       )}
       {linkedIdx < 0 && meta.clientDir && !isFolderClient && (
@@ -263,7 +269,7 @@ const RangementSettings = forwardRef(function RangementSettings({ clientKind, dl
           <label>{t('Dossier à surveiller')}</label>
           <FolderField value={inp.path} title={t('Dossier à surveiller')} placeholder="/downloads" onChange={v => setInput(n, { path: v })}
             extra={<button type="button" className="ghost duo" title={t('Retirer')} aria-label={t('Retirer')} onClick={() => upd(x => ({ inputs: x.inputs.filter((_, k) => k !== n) }))}><span className="lbl">{t('Retirer')}</span><span className="ico" aria-hidden="true">✕</span></button>} />
-          <InputOptions inp={inp} set={p => setInput(n, p)} client={client} />
+          <InputOptions inp={inp} set={p => setInput(n, p)} client={client} id={n} />
         </div>
       ))}
       <button type="button" className="ghost mini" style={{ marginTop: 10 }} onClick={() => upd(x => ({ inputs: [...x.inputs, { ...NEW_INPUT }] }))}>{meta.clientDir && !isFolderClient ? t('+ Ajouter un autre dossier (Resilio, copie à la main…)') : t('+ Ajouter un dossier')}</button>

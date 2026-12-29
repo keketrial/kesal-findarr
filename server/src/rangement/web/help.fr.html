@@ -41,7 +41,7 @@
 <p>Avec l'action <b>Copier</b>, l'original reste dans le dossier d'arrivée : c'est ce qu'il faut pour continuer à <b>partager le torrent</b> avec qBittorrent. L'action <b>Déplacer</b> supprime au contraire l'original après avoir vérifié la copie. Pour que ce qui est déjà rangé ne revienne pas à chaque analyse (comme « Doublon »), cochez <b>« Ne plus afficher ce qui est déjà rangé »</b> sur le dossier d'arrivée (coché par défaut). L'élément reste dans l'Historique ; il revient si vous annulez le rangement ou si la copie disparaît de la bibliothèque. L'appli ne supprime jamais l'original en mode Copier.</p>
 
 <h3 id="methode">Méthode de copie</h3>
-<p><b>Automatique</b> : reflink (instantané, sans place en plus, Btrfs/XFS), sinon lien physique (même volume), sinon copie normale. Avec Docker, utilisez <b>un seul montage</b> pour tout.</p>
+<p><b>Automatique</b> : reflink (instantané, sans place en plus, Btrfs/XFS), sinon lien physique (même volume), sinon copie normale. Avec Docker, utilisez <a href="#" data-help="docker">un seul montage</a> pour tout.</p>
 
 <h3 id="nommage">Noms des fichiers</h3>
 <p>Par défaut, les <b>noms d'origine sont gardés</b> (résolution, codec… restent visibles). Vous pouvez aussi <b>cocher ce que vous voulez dans le nom</b> (année, résolution, source, codec vidéo, audio, HDR, langue, groupe), ou choisir le style <b>Plex</b> (un dossier par film, dossiers de saison). Un aperçu avant → après est affiché.</p>
@@ -77,24 +77,11 @@
 <h3 id="regroupement">Regroupement des séries</h3>
 <p>Une saison posée telle quelle à la racine de la bibliothèque (<code>Titre.S01.MULTi.1080p-GROUPE</code>) n'est pas dans un dossier de série. Quand une saison suivante arrive, elle va dans un vrai dossier <code>Titre (Année)/</code> créé à côté. L'onglet <b>Regroupement</b> prépare, <b>en essai à blanc</b>, le déplacement des anciennes saisons dans ce même dossier, avec l'arborescence exacte. Vous validez série par série (mode Manuel). Rien n'est renommé ni supprimé, et chaque regroupement s'annule d'un clic. Plex ou Jellyfin relisent ensuite la série : leur historique de lecture peut être perdu pour ces épisodes.</p>
 
-<h3 id="docker">Docker</h3>
-<pre><code>services:
-  rangeur:
-    image: ghcr.io/keketrial/kesal-rangeur:latest
-    ports: ["3050:3050"]
-    user: "1026:100"
-    volumes:
-      - ./config:/config
-      - /volume1/MEDIAS:/media   # un seul montage
-    environment:
-      KESAL_CONFIG: /config/config.toml</code></pre>
-
-<h3 id="securite">Sécurité et assistant IA</h3><span id="mcp"></span>
-<ul>
-  <li><code>KESAL_PASSWORD</code> : mot de passe de l'interface (conseillé hors réseau de confiance).</li>
-  <li>Nom de domaine : à ajouter dans <code>KESAL_ALLOWED_HOSTS</code>.</li>
-  <li>Assistant IA : <code>claude mcp add kesal-rangeur -- kesal-rangeur mcp</code>. Il ne désactive jamais la simulation sans votre accord.</li>
-</ul>
+<h3 id="docker">Docker</h3><span id="securite"></span><span id="mcp"></span>
+<p>L'appli ne voit que les dossiers montés dans son conteneur. Montez <b>un seul dossier parent</b> qui contient les téléchargements <i>et</i> la bibliothèque : la copie est alors instantanée et ne prend pas de place en plus. Avec deux montages séparés, chaque fichier est recopié en entier, même sur le même disque.</p>
+<pre><code>volumes:
+  - ./data:/data
+  - /chemin/vers/medias:/media   # contient telechargements/, films/, series/</code></pre>
 
 <h3 id="faq">Dépannage</h3>
 <ul>

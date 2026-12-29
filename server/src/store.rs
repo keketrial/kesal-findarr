@@ -1,7 +1,6 @@
 //! Lecture / écriture des petits fichiers JSON de /data.
 use serde_json::Value;
 use std::io::{ErrorKind, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -34,6 +33,20 @@ fn beside(path: &Path, suffix: &str) -> PathBuf {
     path.with_file_name(name)
 }
 
+/// Remplace un fichier. Sous Windows, un antivirus peut tenir l'ancien ouvert un instant : on réessaie avant d'abandonner.
+fn replace(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut left = if cfg!(windows) { 10 } else { 0 };
+    loop {
+        match std::fs::rename(from, to) {
+            Err(e) if left > 0 && e.kind() == ErrorKind::PermissionDenied => {
+                left -= 1;
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            r => return r,
+        }
+    }
+}
+
 /// Écrit le JSON (compact, comme `JSON.stringify`). `private` : lisible par le propriétaire seulement (mots de passe, clés).
 /// L'écriture se fait dans un fichier voisin qui remplace ensuite l'original d'un coup : une coupure de courant ou un disque plein
 /// laisse toujours l'ancien contenu ou le nouveau, jamais un fichier vide.
@@ -46,18 +59,26 @@ pub fn write_json(path: &Path, v: &Value, private: bool) -> std::io::Result<()> 
     // un lien symbolique reste un lien : c'est le fichier visé qu'on remplace
     let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let tmp = beside(&target, &format!("tmp-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
-    let mode = if private { 0o600 } else { std::fs::metadata(&target).map(|m| m.permissions().mode() & 0o777).unwrap_or(0o644) };
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        opts.mode(if private { 0o600 } else { std::fs::metadata(&target).map(|m| m.permissions().mode() & 0o777).unwrap_or(0o644) });
+    }
+    let _ = private; // Windows : le dossier de données est déjà réservé à l'utilisateur
     let written = (|| {
-        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(mode).open(&tmp)?;
+        let mut f = opts.open(&tmp)?;
         f.write_all(data.as_bytes())?;
         f.sync_all()?;
-        std::fs::rename(&tmp, &target)
+        drop(f);
+        replace(&tmp, &target)
     })();
     if let Err(e) = written {
         let _ = std::fs::remove_file(&tmp);
         // Fichier monté seul dans le conteneur (« -v ./config.json:/data/config.json ») : il ne peut pas être remplacé, on écrit dedans.
         if e.kind() == ErrorKind::ResourceBusy || e.raw_os_error() == Some(18) {
-            let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(mode).open(&target)?;
+            let mut f = opts.open(&target)?;
             f.write_all(data.as_bytes())?;
             return f.sync_all();
         }
@@ -66,9 +87,10 @@ pub fn write_json(path: &Path, v: &Value, private: bool) -> std::io::Result<()> 
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
     use serde_json::json;
 
     #[test]

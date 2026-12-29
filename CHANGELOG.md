@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.4.0
+
+Plus simple à installer, pour tout le monde.
+
+- **Windows** : un installateur (`Findarr-Setup.exe`), sans Docker et sans être administrateur. L'appli s'ouvre dans le navigateur et reste près de l'horloge. Les dossiers Windows (`D:\Films`, `\\nas\films`) sont acceptés partout.
+- **Docker** : `docker-compose.yml` prend maintenant l'image toute prête (PC et ARM) au lieu de la fabriquer. Les fichiers rangés appartiennent à votre compte (`PUID`, `PGID`), plus à root. Un seul volume est conseillé pour les téléchargements et la bibliothèque : la copie ne prend alors pas de place en plus.
+- **Premier lancement** : vous choisissez la langue, votre nom d'utilisateur, votre mot de passe et, sous Windows, le port. Le nom se change dans ⚙️ Réglages → Mon compte. Les installations existantes ne changent pas : sans nom choisi, laissez toujours le champ vide.
+- **Anglais et espagnol complets** : tout l'onglet Rangement (écran, aide, messages, journal) était resté en français.
+- **Hors de France** : une nouvelle installation en anglais ou en espagnol ne préfère plus les versions françaises et ne les exige plus pour le téléchargement automatique.
+- **Copier ou déplacer** : le choix est maintenant visible directement sous chaque dossier d'arrivée, avec ce qu'il change pour le partage.
+- **Client de téléchargement sous Windows** : son dossier par défaut est reconnu, même si Findarr tourne ailleurs.
+
+**Mise à jour avec Docker** : si vous reprenez le nouveau `docker-compose.yml`, l'appli tourne avec le compte 1000 au lieu de root. Si vos dossiers appartiennent à un autre compte, indiquez-le avec `PUID` et `PGID` (`PUID=0` : comme avant).
+
 ## 2.3.20
 
 - **Calendrier : chacun choisit ses pays.** En haut du calendrier (et dans ⚙️ Réglages pour le propriétaire), choisissez un ou plusieurs pays : par exemple la France seule, ou la France et les États-Unis. Le choix est gardé avec le compte, sur tous vos appareils, et ne change rien pour les autres. Avec plusieurs pays, la carte d'un film montre la date de chacun.

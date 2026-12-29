@@ -57,15 +57,11 @@ fn state_verdict(t: &Torrent) -> Verdict {
 
 /// Chemin vu par qBittorrent → chemin local (préfixe le plus long).
 pub fn to_local(p: &str, map: &BTreeMap<String, String>) -> PathBuf {
-    let best = map
-        .iter()
-        .filter(|(k, _)| {
-            let k = k.trim_end_matches('/');
-            !k.is_empty() && (p == k || p.starts_with(&format!("{k}/")))
-        })
-        .max_by_key(|(k, _)| k.len());
+    let best = map.iter().filter_map(|(k, v)| crate::paths::inside(p, k).map(|rest| (k.len(), v, rest))).max_by_key(|x| x.0);
     match best {
-        Some((k, v)) => Path::new(v.trim_end_matches('/')).join(p[k.trim_end_matches('/').len()..].trim_start_matches('/')),
+        Some((_, v, "")) => PathBuf::from(crate::paths::trim(v)),
+        // client sous Windows, appli sous Linux/Docker : « Film\a.mkv » devient « Film/a.mkv »
+        Some((_, v, rest)) => Path::new(crate::paths::trim(v)).join(if crate::paths::windows(p) && !crate::paths::windows(v) { rest.replace('\\', "/") } else { rest.to_string() }),
         None => PathBuf::from(p),
     }
 }
@@ -194,6 +190,10 @@ mod tests {
         let m = map();
         assert_eq!(to_local("/downloads/Film.2020", &m), PathBuf::from("/run/media/kev/Sauvegarde/Torrents/Film.2020"));
         assert_eq!(to_local("/X/a/b.mkv", &m), PathBuf::from("/run/media/kev/Sauvegarde/X/a/b.mkv"));
+        let w: BTreeMap<String, String> = [("D:\\DL".to_string(), "/media/dl".to_string()), ("/data".into(), "E:\\Data\\".into())].into();
+        assert_eq!(to_local("D:\\DL\\Film\\a.mkv", &w), PathBuf::from("/media/dl/Film/a.mkv"), "client sous Windows");
+        assert_eq!(to_local("D:\\DL2\\a", &w), PathBuf::from("D:\\DL2\\a"));
+        assert_eq!(to_local("/data", &w), PathBuf::from("E:\\Data"));
         assert_eq!(to_local("/downloads2/x", &m), PathBuf::from("/downloads2/x"), "« /downloads2 » n'est pas « /downloads »");
         assert_eq!(to_local("/downloads", &m), PathBuf::from("/run/media/kev/Sauvegarde/Torrents"));
     }

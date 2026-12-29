@@ -1,10 +1,14 @@
 services:
   app:
-    build: .                 # ou : image: ghcr.io/keketrial/kesal-findarr:latest
+    image: ghcr.io/keketrial/kesal-findarr:latest   # image toute prête (PC et ARM) ; pour la fabriquer soi-même : docker-compose.build.yml
     restart: unless-stopped
     ports:
       - "${APP_PORT:-3085}:3085"
     environment:
+      # Votre compte sur la machine (tapez « id ») : les fichiers rangés lui appartiennent. 0 = root.
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+      - UMASK=${UMASK:-022}
       # Tout se règle aussi dans l'interface (⚙️ Réglages) ; ces variables ne servent que de valeurs de départ.
       - INDEXER_NAME=${INDEXER_NAME:-}
       - INDEXER_URL=${INDEXER_URL:-}
@@ -16,6 +20,7 @@ services:
       - QBIT_USER=${QBIT_USER:-}
       - QBIT_PASS=${QBIT_PASS:-}
       - QBIT_SAVEPATH=${QBIT_SAVEPATH:-}      # dossier de téléchargement vu par le client ; vide = son dossier par défaut (détecté)
+      - QBIT_CATEGORY=${QBIT_CATEGORY:-}      # catégorie (étiquette) des envois ; vide = arr
       - PLEX_URL=${PLEX_URL:-}
       - PLEX_TOKEN=${PLEX_TOKEN:-}
       - JELLYFIN_URL=${JELLYFIN_URL:-}
@@ -23,7 +28,10 @@ services:
       - MEDIA_SERVER=${MEDIA_SERVER:-}
       - DOWNLOAD_SPEED_MBPS=${DOWNLOAD_SPEED_MBPS:-}
       - PROCESSING_TIME_SECONDS=${PROCESSING_TIME_SECONDS:-}
+      - APP_USER=${APP_USER:-}            # nom et mot de passe : laissez vide, vous les choisirez dans le navigateur
       - APP_PASSWORD=${APP_PASSWORD:-}
+      - AUTH=${AUTH:-}                    # off = aucun mot de passe (seulement derrière un proxy d'authentification)
+      - APP_LANG=${APP_LANG:-}            # fr, en ou es : langue avant la première visite
       - TRUST_PROXY=${TRUST_PROXY:-}
       - PUBLIC_URL=${PUBLIC_URL:-}
       - RELEASE_LANG=${RELEASE_LANG:-}
@@ -34,11 +42,10 @@ services:
       - MCP_TOKEN=${MCP_TOKEN:-}          # active le serveur MCP (assistant IA) : 32 caractères au moins, voir docs/mcp.md
     volumes:
       - ./data:/data
-      # Onglet Rangement (facultatif) : donnez accès aux dossiers, à la même adresse que dans le client de téléchargement si possible.
-      # Le dossier de téléchargement et la bibliothèque doivent être sur le même disque pour une copie instantanée (sans doubler l'espace).
-      # - /chemin/vers/telechargements:/downloads
-      # - /chemin/vers/films:/media/films
-      # - /chemin/vers/series:/media/series
+      # Onglet Rangement (facultatif) : UN SEUL dossier qui contient les téléchargements ET la bibliothèque. La copie est alors
+      # instantanée et ne prend pas de place en plus ; avec deux volumes séparés, chaque fichier serait recopié en entier.
+      # À gauche, votre dossier ; à droite, son adresse dans l'appli (la même que dans le conteneur de qBittorrent, si possible).
+      # - /chemin/vers/medias:/media      # contient par exemple telechargements/, films/ et series/
     # Plex, Jellyfin ou le client de téléchargement installés sur la machine hôte : http://host.docker.internal:PORT
     extra_hosts:
       - "host.docker.internal:host-gateway"

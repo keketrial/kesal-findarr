@@ -1,0 +1,65 @@
+# Programme Windows : construit, essayé pour de vrai (démarrage, premier compte, arrêt), puis mis en installateur.
+# À chaque version, l'installateur est ajouté à la publication GitHub.
+name: Windows
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server
+      - name: Interface
+        run: |
+          cd frontend && npm ci && npm run build
+          cp -r build/. ../server/ui/
+      - name: Programme (sans dépendance à installer)
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: cd server && cargo build --release --locked
+      - name: Essai
+        run: |
+          exe=server/target/release/kesal-findarr.exe
+          export DATA_DIR="$RUNNER_TEMP/findarr"
+          "$exe" --background &
+          for i in $(seq 40); do curl -sf http://localhost:3085/api/auth/status && break; sleep 0.5; done
+          curl -sf http://localhost:3085/ | grep -q '<div id="root">'
+          curl -sf -c c.txt -H 'Content-Type: application/json' -d '{"user":"alex","password":"essai-essai","lang":"en"}' http://localhost:3085/api/auth/setup
+          curl -sf -b c.txt http://localhost:3085/api/rangement/fs | grep -F 'C:'
+          "$exe" stop
+          cat "$DATA_DIR/findarr.log"
+          if curl -s -m 3 http://localhost:3085/ > /dev/null; then echo "ne s'arrête pas"; exit 1; fi
+      - name: Installateur
+        run: |
+          command -v iscc > /dev/null || [ -e "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" ] || choco install innosetup -y --no-progress
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' server/Cargo.toml | head -1)
+          MSYS_NO_PATHCONV=1 "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" /DVersion=$v windows/findarr.iss
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Findarr-Setup
+          path: windows/output/Findarr-Setup.exe
+      - name: Ajout à la publication
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes "" --verify-tag
+          gh release upload "$GITHUB_REF_NAME" windows/output/Findarr-Setup.exe --clobber

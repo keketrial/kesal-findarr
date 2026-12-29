@@ -4,8 +4,8 @@
 
 ## 1. Primer arranque
 
-1. `docker compose up -d --build`.
-2. Abre `http://localhost:3085` y elige una contraseña (8 caracteres como mínimo). Desde fuera de tu red (Internet, proxy) se pide además un **código de instalación**: lo muestra `docker compose logs app`.
+1. Docker: `docker compose up -d` (ver [Instalación](../README.es.md#instalación)). Windows: ejecuta `Findarr-Setup.exe`.
+2. Abre `http://localhost:3085`, elige el idioma, tu nombre de usuario y una contraseña (8 caracteres como mínimo); en Windows, también el puerto. Desde fuera de tu red (Internet, proxy) se pide además un **código de instalación**: lo muestra `docker compose logs app`.
 3. En ⚙️ Ajustes, rellena:
    - **TMDB**: la clave API gratuita (themoviedb.org → Ajustes → API);
    - **Indexador**: su nombre, su dirección Torznab y su clave (Prowlarr: `http://prowlarr:9696/1/`, la clave está en sus ajustes);

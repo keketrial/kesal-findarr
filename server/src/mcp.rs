@@ -75,7 +75,9 @@ impl Api {
     }
 
     pub fn from_env() -> Api {
-        let port = std::env::var("PORT").ok().filter(|p| p.parse::<u16>().is_ok()).unwrap_or_else(|| "3085".into());
+        // PORT (Docker), sinon le port choisi dans l'interface
+        let chosen = || crate::store::read_json(&std::path::Path::new(&std::env::var_os("DATA_DIR")?).join("config.json"))?["port"].as_u64().map(|p| p.to_string());
+        let port = std::env::var("PORT").ok().filter(|p| p.parse::<u16>().is_ok()).or_else(chosen).unwrap_or_else(|| "3085".into());
         let url = std::env::var("FINDARR_URL").unwrap_or_else(|_| format!("http://127.0.0.1:{port}"));
         Api::with_token(&url, std::env::var("MCP_TOKEN").ok().map(|t| t.trim().to_string()))
     }
@@ -678,9 +680,9 @@ pub fn summarize_item(it: &Value) -> Value {
             if let Some(files) = d["fichiers"].as_array().filter(|f| !f.is_empty()) {
                 o.insert("files".into(), json!(files.len()));
                 let f = &files[0];
-                let from = f["src"].as_str().unwrap_or("").rsplit('/').next().unwrap_or("").to_string();
+                let from = crate::paths::last(f["src"].as_str().unwrap_or("")).to_string();
                 let dst = f["dst"].as_str().unwrap_or("");
-                let rel = d["vers"].as_str().and_then(|v| dst.strip_prefix(v)).map(|s| s.trim_start_matches('/')).filter(|s| !s.is_empty()).unwrap_or(dst);
+                let rel = d["vers"].as_str().and_then(|v| dst.strip_prefix(v)).map(|s| s.trim_start_matches(['/', '\\'])).filter(|s| !s.is_empty()).unwrap_or(dst);
                 o.insert("example".into(), json!(format!("{} -> {}", short(&from, 70), short(rel, 90))));
             }
             if let Some(n) = d["renommages"].as_array().filter(|r| !r.is_empty()) {
@@ -947,8 +949,8 @@ async fn t_browse(api: &Api, path: Option<&str>) -> Result<String, String> {
     if dirs.len() > 100 {
         o["note"] = json!(format!("{} sub-folders, first 100 shown", dirs.len()));
     }
-    if r["path"].as_str().map(|p| p.trim_end_matches('/')) != Some(wanted.trim_end_matches('/')) && wanted != "/" {
-        o["warning"] = json!(format!("'{wanted}' is not a directory visible to the app, showing '/' instead. With Docker only paths mounted in the container exist."));
+    if r["path"].as_str().map(crate::paths::trim) != Some(crate::paths::trim(wanted)) && wanted != "/" {
+        o["warning"] = json!(format!("'{wanted}' is not a directory visible to the app, showing the top level instead. With Docker only paths mounted in the container exist."));
     }
     Ok(pretty(&o))
 }
