@@ -139,7 +139,6 @@
  "Demande refusée": "Solicitud rechazada",
  "Votre demande « {title} » a été refusée.": "Tu solicitud de «{title}» ha sido rechazada.",
  "Le téléchargement automatique est en pause : réactivez-le dans l'onglet Calendrier.": "La descarga automática está en pausa: reactívala en la pestaña Calendario.",
- "« {title} » n'est pas encore disponible : il sera téléchargé automatiquement dès sa sortie.": "«{title}» aún no está disponible: se descargará automáticamente en cuanto salga.",
  "Demande acceptée": "Solicitud aceptada",
  "Votre demande « {title} » a été traitée.": "Tu solicitud de «{title}» ha sido atendida.",
  "Nouvelle demande": "Nueva solicitud",
@@ -168,5 +167,8 @@
  "Quitter Findarr": "Salir de Findarr",
  "Avec Docker, « {host} » désigne le conteneur de l'appli, pas votre machine : mettez host.docker.internal à la place, ou l'adresse IP de la machine.": "Con Docker, «{host}» es el contenedor de la aplicación, no su máquina: ponga host.docker.internal en su lugar, o la dirección IP de la máquina.",
  "la réponse n'est pas celle d'un indexeur Torznab (adresse incorrecte ?)": "la respuesta no es la de un indexador Torznab (¿dirección incorrecta?)",
- "{site} : adresse incorrecte. Avec Prowlarr, elle se termine par le numéro de l'indexeur : http://prowlarr:9696/1/": "{site}: dirección incorrecta. Con Prowlarr, termina con el número del indexador: http://prowlarr:9696/1/"
+ "{site} : adresse incorrecte. Avec Prowlarr, elle se termine par le numéro de l'indexeur : http://prowlarr:9696/1/": "{site}: dirección incorrecta. Con Prowlarr, termina con el número del indexador: http://prowlarr:9696/1/",
+ "« {title} » sera téléchargé automatiquement dès que possible.": "«{title}» se descargará automáticamente en cuanto sea posible.",
+ "« {title} » : ce qui est déjà sorti arrive, la suite sera téléchargée automatiquement.": "«{title}»: lo que ya ha salido está en camino; el resto se descargará automáticamente.",
+ "« {title} » est en cours de téléchargement.": "«{title}» se está descargando."
 }

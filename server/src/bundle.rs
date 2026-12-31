@@ -4,7 +4,7 @@ use crate::release::*;
 use crate::torznab::Release;
 use std::collections::{BTreeMap, HashSet};
 
-fn range(name: &str) -> Option<Vec<i64>> {
+pub fn range(name: &str) -> Option<Vec<i64>> {
     let m = RE_RANGE.captures(name)?;
     let (a, b): (i64, i64) = (m[1].parse().ok()?, m[2].parse().ok()?);
     (b > a && b - a < 30).then(|| (a..=b).collect())

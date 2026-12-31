@@ -167,7 +167,7 @@ function RequestBox({ item, mine, missing, onSend }) {
     <div className="card reqbox">
       {pending
         ? pending.status === 'follow'
-          ? <div><b>{t('🤖 Pas encore disponible')}</b><div className="small">{t('Votre demande est acceptée : le titre sera téléchargé automatiquement dès sa sortie.')}</div></div>
+          ? <div><b>{t('🤖 Demande acceptée')}</b><div className="small">{t('Le titre sera téléchargé automatiquement dès que possible.')}</div></div>
           : <div><b>{t('⏳ Demande envoyée')}</b> <span className="small">{t('le {date}', { date: date(pending.at.slice(0, 10)) })}</span>
             <div className="small">{t('Le propriétaire la verra et s\'en occupera. L\'état s\'affiche dans « Mes demandes », sur la page d\'accueil.')}</div></div>
         : <>
@@ -198,7 +198,7 @@ function IconLabel({ text }) {
 
 // Page d'accueil d'un invité : l'état de ses demandes.
 function MyRequests({ items, onOpen }) {
-  const label = s => (s === 'follow' ? t('🤖 Pas encore disponible : téléchargement automatique dès sa sortie') : s === 'done' ? t('✅ Traitée') : s === 'declined' ? t('❌ Refusée') : t('⏳ En attente'));
+  const label = s => (s === 'follow' ? t('🤖 Acceptée : téléchargement automatique dès que possible') : s === 'done' ? t('✅ Traitée') : s === 'declined' ? t('❌ Refusée') : t('⏳ En attente'));
   return (
     <div className="alerts">
       <h2 style={{ margin: 0 }}>{t('🙋 Mes demandes')}</h2>
@@ -219,7 +219,7 @@ function MyRequests({ items, onOpen }) {
 function RequestNews({ items, onOpen, onSeen }) {
   const text = r => ({
     ready: t('✅ Disponible sur {srv}'), coming: t('👍 Demande traitée : bientôt sur {srv}'),
-    follow: t('👍 Acceptée : téléchargé automatiquement dès sa sortie'), declined: t('❌ Demande refusée')
+    follow: t('👍 Acceptée : téléchargement automatique dès que possible'), declined: t('❌ Demande refusée')
   })[r.answer];
   const open = r => onOpen({ id: r.tmdbId, type: r.type, title: r.title, originalTitle: r.title, year: r.year, poster: r.poster });
   return (
@@ -768,7 +768,7 @@ function App() {
   }, [isGuest, hasRg]);
   useEffect(() => { loadRgTodo(); const id = setInterval(loadRgTodo, (view === 'rg' ? 5 : 60) * 1000); return () => clearInterval(id); }, [loadRgTodo, view]);
 
-  const setReqStatus = async (r, status) => { try { setReqs((await axios.post(`/api/requests/${r.id}`, { status })).data.items || []); } catch (e) { reqFail(e); } };
+  const setReqStatus = async (r, status) => { try { setReqs((await axios.post(`/api/requests/${r.id}`, { status })).data.items || []); return true; } catch (e) { reqFail(e); return false; } };
   const removeReq = async r => { try { setReqs((await axios.delete(`/api/requests/${r.id}`)).data.items || []); } catch (e) { reqFail(e); } };
   const sendRequest = async (item, note, seasons) => {
     await axios.post('/api/requests', { type: item.type, id: item.id, title: item.title, year: item.year, poster: item.poster, note, seasons });
@@ -777,6 +777,8 @@ function App() {
   const askNow = item => sendRequest(item, '', []).catch(reqFail);
   const askedFor = it => mine.some(m => m.type === it.type && String(m.tmdbId) === String(it.id) && (m.status === 'pending' || m.status === 'follow'));
   const pendingReqs = reqs.filter(r => r.status === 'pending');
+  // Fiche ouverte (propriétaire) : les invités qui attendent ce titre.
+  const askers = selected ? [...new Set(reqs.filter(r => (r.status === 'pending' || r.status === 'follow') && r.type === selected.type && String(r.tmdbId) === String(selected.id)).flatMap(r => r.by.map(b => b.name)))] : [];
 
   // Ma liste (invités) : le propriétaire a la watchlist Plex, un invité garde ses titres ici.
   const loadMyList = useCallback(() => {
@@ -1104,9 +1106,10 @@ function App() {
     const mark = v => setSent(s => ({ ...s, [r.id]: v }));
     mark('busy');
     try {
-      const { data } = await axios.post('/api/download', { releaseId: r.id, replace: replace ? { type: selected.type, id: selected.id, title: selected.title } : undefined });
+      const { data } = await axios.post('/api/download', { releaseId: r.id, item: { type: selected.type, id: selected.id }, replace: replace ? { type: selected.type, id: selected.id, title: selected.title } : undefined });
       mark(replace ? 'replace' : data.duplicate ? 'duplicate' : 'added');
       if (replace) loadRgTodo();
+      else if (askers.length) setTimeout(loadReqs, 3000); // la demande de l'invité vient d'être traitée toute seule
     } catch (err) {
       mark(err.response?.data?.error || err.message);
     }
@@ -1448,7 +1451,7 @@ function App() {
       </div>
 
       {view === 'cal' && <Calendar memo={calMemo.current} onReady={settle} onOpen={openFromCalendar} listed={isGuest ? (linked ? false : listedKeys) : null} onList={toggleMyList} />}
-      {view === 'req' && !isGuest && <Requests items={reqs} onOpen={openFromCalendar} onStatus={setReqStatus} onRemove={removeReq} />}
+      {view === 'req' && !isGuest && <Requests items={reqs} site={site} hasServer={!!status?.server} onOpen={openFromCalendar} onStatus={setReqStatus} onRemove={removeReq} />}
       {view === 'hist' && !isGuest && <History />}
       {view === 'rg' && !isGuest && <iframe className="rgframe" title={t('🗂️ Rangement')} src="/rangement/?embed=1" />}
 
@@ -1584,6 +1587,7 @@ function App() {
               </button>
             )}
             {followErr && <span className="small graberr">{followErr}</span>}
+            {askers.length > 0 && <span className="small">{t('🙋 Demandé par {names}', { names: askers.join(', ') })}</span>}
             {canAsk && (askedFor(selected)
               ? <span className="small">{t('⏳ Demande envoyée')}</span>
               : <button onClick={() => askNow(selected)}>{t('🙋 Faire une demande')}</button>)}

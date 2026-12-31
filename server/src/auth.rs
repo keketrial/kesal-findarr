@@ -81,6 +81,7 @@ static MCP_ALLOWED: LazyLock<Allow> = LazyLock::new(|| {
         ("POST", r"^/api/watch$"),
         ("DELETE", r"^/api/watch/[^/]{1,200}$"),
         ("POST", r"^/api/watch/(prefs|enabled|run)$"),
+        ("GET", r"^/api/requests/[^/]{1,64}/check$"),
         ("POST", r"^/api/requests/[^/]{1,64}$"),
         ("DELETE", r"^/api/requests/[^/]{1,64}$"),
         ("GET", r"^/api/rangement/"),

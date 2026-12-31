@@ -367,6 +367,29 @@ impl AppState {
         self.with_backups(id, |u, k| async move { self.torznab.search_releases(&u, &k, title, opts).await }).await
     }
 
+    /// Aucun indexeur n'est réglé, pas même un secours : rien ne peut être cherché ni téléchargé.
+    pub fn no_indexer(&self) -> bool {
+        let (url, key) = self.indexer();
+        (url.is_empty() || key.is_empty()) && self.backup_indexers().is_empty()
+    }
+
+    /// Les versions d'un titre : par son numéro TMDB (exact, la plupart des indexeurs le gèrent), sinon par ses noms (français et original),
+    /// en écartant les résultats d'un autre numéro. Le booléen dit s'il a fallu chercher par le nom.
+    pub async fn releases_of(&self, titles: &[String], year: Option<&str>, opts: &Opts) -> Res<(Vec<Release>, bool)> {
+        let mine = |r: &Release| opts.tmdb_id.as_ref().map(|id| r.tmdbid.is_empty() || r.tmdbid == *id).unwrap_or(true);
+        if opts.tmdb_id.is_some() {
+            let found: Vec<Release> = self.search_releases(titles.first().map(|t| t.as_str()).unwrap_or(""), opts).await?.into_iter().filter(mine).collect();
+            if !found.is_empty() {
+                return Ok((found, false));
+            }
+        }
+        let queries: Vec<String> = titles.iter().map(|t| if opts.kind_tv { t.clone() } else { format!("{t} {}", year.unwrap_or("")).trim().to_string() }).collect();
+        let by_name = Opts { tmdb_id: None, ..opts.clone() };
+        let batches = futures::future::try_join_all(queries.iter().map(|q| self.search_releases(q, &by_name))).await?;
+        let mut seen = std::collections::HashSet::new();
+        Ok((batches.into_iter().flatten().filter(|r| seen.insert(r.id.clone())).filter(mine).collect(), true))
+    }
+
     pub async fn list_series(&self, tmdb_id: &str) -> Res<Vec<Release>> {
         self.with_backups(Some(tmdb_id), |u, k| async move { self.torznab.list_series(&u, &k, tmdb_id).await }).await
     }
@@ -444,6 +467,18 @@ impl AppState {
         for by in &r.by {
             self.pushes.guest(&by.id, Note { title: title.clone(), body: body.clone(), url: "/#search" });
         }
+    }
+
+    /// Numéros des épisodes d'une saison déjà sur le serveur de médias (vide dans le doute).
+    pub async fn have_episodes(&self, titles: &[String], tmdb_id: &str, season: i64, aired: i64) -> Vec<i64> {
+        let q = Query { titles: titles.to_vec(), tv: true, tmdb_id: Some(tmdb_id.to_string()), season: Some(season.to_string()), expected_episodes: Some(aired.to_string()), ..Default::default() };
+        self.media_check(&q).await.ok().and_then(|m| m.get("haveEpisodes").and_then(|h| h.as_array().map(|a| a.iter().filter_map(as_i64).collect()))).unwrap_or_default()
+    }
+
+    /// Note un envoi au client de téléchargement ; ce qu'on savait des demandes est à revérifier.
+    pub fn log_sent(&self, entry: Value) {
+        self.history.add(entry);
+        self.cache.lock().unwrap().retain(|k, _| !k.starts_with("req:"));
     }
 
     pub async fn media_check(&self, q: &Query) -> Res<Map<String, Value>> {
@@ -543,7 +578,7 @@ impl Deps for LiveDeps {
         self.state.tmdb.tv_details(&self.state.tmdb_key(), id).await
     }
     fn history_add(&self, entry: Value) {
-        self.state.history.add(entry);
+        self.state.log_sent(entry);
     }
     fn grabbed(&self, label: &str, name: &str) {
         self.state.pushes.owner(Event::Download, Note { title: t("Téléchargement lancé"), body: format!("{label} : {name}"), url: "/#history" });

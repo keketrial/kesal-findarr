@@ -187,10 +187,12 @@ async fn demande_traitee_avant_larrivee_linvite_est_prevenu_a_larrivee() {
     s.state.requests.add(r("438631", "Dune"), "g1", "Sophie");
     let id = s.state.requests.list()[0].id.clone();
 
+    s.state.log_sent(json!({ "key": "movie438631", "name": "Dune.2021.MULTi.1080p" }));
     // Pas encore de serveur de médias réglé : « acceptée », et on attend l'arrivée.
     s.post(&format!("/api/requests/{id}"), json!({ "status": "done" })).await;
     let first = phone.open(&wait(&log, "/push/g1", 1).await[0].body);
     assert_eq!(first["title"], "Demande acceptée");
+    assert!(first["body"].as_str().unwrap().contains("en cours de téléchargement"), "{first}");
     for _ in 0..100 {
         if s.state.requests.list()[0].waiting {
             break;
@@ -210,7 +212,7 @@ async fn demande_traitee_avant_larrivee_linvite_est_prevenu_a_larrivee() {
     assert_eq!(wait(&log, "/push/g1", 2).await.len(), 2);
 }
 
-// « Pas dispo : télécharger dès la sortie » : l'invité l'apprend tout de suite, puis quand le film (suivi sous son vrai numéro) est arrivé.
+// « Télécharger dès que possible » : l'invité l'apprend tout de suite, puis quand le film (suivi sous son vrai numéro) est arrivé.
 #[tokio::test]
 async fn demande_confiee_au_telechargement_automatique_linvite_est_prevenu_deux_fois() {
     let (f, log) = services().await;
@@ -224,7 +226,7 @@ async fn demande_confiee_au_telechargement_automatique_linvite_est_prevenu_deux_
     s.post(&format!("/api/requests/{id}"), json!({ "status": "follow" })).await;
     let first = phone.open(&wait(&log, "/push/g1", 1).await[0].body);
     assert_eq!(first["title"], "Demande acceptée");
-    assert!(first["body"].as_str().unwrap().contains("pas encore disponible"), "{first}");
+    assert!(first["body"].as_str().unwrap().contains("dès que possible"), "{first}");
     assert_eq!(s.state.watcher().list()["items"][0]["id"], 438631);
 
     s.state.config.write().unwrap()["jellyfin"] = json!({ "url": f.base, "key": "K" });

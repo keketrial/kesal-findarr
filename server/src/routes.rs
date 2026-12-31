@@ -13,7 +13,7 @@ use crate::tmdb::{platform_name, PLATFORM_KEYS};
 use crate::torznab::{Opts, Release};
 use crate::util::*;
 use crate::watchlist;
-use crate::{bundle, plex};
+use crate::{bundle, demand, plex};
 use axum::body::Bytes;
 use axum::extract::{ConnectInfo, FromRequest, Path, Request, State};
 use axum::http::{header, HeaderValue, StatusCode};
@@ -24,7 +24,7 @@ use axum::{Extension, Router};
 use futures::future::join_all;
 use regex::Regex;
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::net::SocketAddr;
 use std::sync::{Arc, LazyLock};
 
@@ -185,6 +185,7 @@ pub fn router(st: Arc<AppState>) -> Router {
         .route("/api/requests/mine", get(requests_mine))
         .route("/api/requests/mine/seen", post(requests_seen))
         .route("/api/requests/:id", post(requests_set).delete(requests_remove))
+        .route("/api/requests/:id/check", get(requests_check))
         // notifications
         .route("/api/notify", get(notify_get))
         .route("/api/notify/settings", post(notify_settings))
@@ -970,9 +971,7 @@ fn season_re(season: &str, episode: Option<&str>) -> Regex {
 
 async fn series_overview(State(st): S, Extension(me): Me, q: Q) -> Response {
     let Some(tmdb_id) = q.get("tmdbId").map(String::from) else { return err(StatusCode::BAD_REQUEST, t("tmdbId requis")) };
-    let (url, key) = st.indexer();
-    let no_indexer = (url.is_empty() || key.is_empty()) && st.backup_indexers().is_empty();
-    let lite = no_indexer || me.as_ref().and_then(|w| w.guest.as_ref()).map(|g| !g.download).unwrap_or(false);
+    let lite = st.no_indexer() || me.as_ref().and_then(|w| w.guest.as_ref()).map(|g| !g.download).unwrap_or(false);
     let titles = uniq([q.get("title").map(String::from), q.get("originalTitle").map(String::from)]);
     let key = format!("tv:{}{}:{}", if lite { "lite:" } else { "" }, i18n::get_lang(), tmdb_id);
     let st2 = st.clone();
@@ -1029,9 +1028,7 @@ async fn overview(st: &AppState, tmdb_id: &str, titles: &[String], lite: bool) -
     for s in &details.seasons {
         let n = plex_of(s.number);
         if !lite && n > 0 && n < s.aired {
-            let q = Query { titles: titles.to_vec(), tv: true, tmdb_id: Some(tmdb_id.to_string()), season: Some(s.number.to_string()), expected_episodes: Some(s.aired.to_string()), ..Default::default() };
-            let eps = st.media_check(&q).await.ok().and_then(|m| m.get("haveEpisodes").and_then(|h| h.as_array().map(|a| a.iter().filter_map(as_i64).collect()))).unwrap_or_default();
-            have_.insert(s.number, eps);
+            have_.insert(s.number, st.have_episodes(titles, tmdb_id, s.number, s.aired).await);
         }
     }
     let seasons: Vec<Value> = details
@@ -1067,20 +1064,7 @@ async fn search_inner(st: &AppState, q: &Q, title: &str) -> Res<Value> {
     let episode = q.get("episode").map(String::from);
     let titles = uniq([Some(title.to_string()), q.get("originalTitle").map(String::from)]);
     let opts = Opts { kind_tv: is_tv, season: season.clone(), episode: episode.clone(), tmdb_id: tmdb_id.clone() };
-    let mut releases: Vec<Release> = vec![];
-    // 1) Recherche exacte par identifiant TMDB (la plupart des indexeurs le gèrent) : uniquement le bon film / la bonne série.
-    if let Some(id) = &tmdb_id {
-        releases = st.search_releases(title, &opts).await?.into_iter().filter(|r| r.tmdbid.is_empty() || r.tmdbid == *id).collect();
-    }
-    // 2) Repli par texte (titre français + titre original), en écartant les résultats d'un autre TMDB.
-    if releases.is_empty() {
-        let year = q.get("year");
-        let queries: Vec<String> = titles.iter().map(|t| if is_tv { t.clone() } else { format!("{t}{}", year.map(|y| format!(" {y}")).unwrap_or_default()).trim().to_string() }).collect();
-        let o2 = Opts { tmdb_id: None, ..opts.clone() };
-        let batches = futures::future::try_join_all(queries.iter().map(|qq| st.search_releases(qq, &o2))).await?;
-        let mut seen = HashSet::new();
-        releases = batches.into_iter().flatten().filter(|r| seen.insert(r.id.clone())).filter(|r| tmdb_id.as_ref().map(|id| r.tmdbid.is_empty() || r.tmdbid == *id).unwrap_or(true)).collect();
-    }
+    let (mut releases, _) = st.releases_of(&titles, q.get("year"), &opts).await?;
     if is_tv {
         if let Some(sn) = &season {
             let se = season_re(sn, None);
@@ -1219,7 +1203,12 @@ async fn download(State(st): S, Extension(me): Me, Body(b): Body) -> Response {
             rg.orders.add(o);
         }
         let (name, size) = st.torznab.release_info(&id);
-        let mut entry = json!({ "name": name, "size": num(size), "source": if is_guest(&me) { "invité" } else { "manuel" }, "status": if ok == crate::qbit::Added::Duplicate { "duplicate" } else { "added" } });
+        // Le titre concerné, si la page le dit : une demande d'invité sait alors qu'il est en route.
+        let title = b.get("item").filter(|_| replace.is_none()).and_then(|i| {
+            let (kind, id) = (js_str(&i["type"]), js_str(&i["id"]));
+            (matches!(kind.as_str(), "movie" | "tv") && DIGITS.is_match(&id)).then(|| format!("{kind}{id}"))
+        });
+        let mut entry = json!({ "key": title, "name": name, "size": num(size), "source": if is_guest(&me) { "invité" } else { "manuel" }, "status": if ok == crate::qbit::Added::Duplicate { "duplicate" } else { "added" } });
         if let Some(g) = me.as_ref().and_then(|w| w.guest.as_ref()) {
             entry["by"] = json!(g.name);
         }
@@ -1230,7 +1219,16 @@ async fn download(State(st): S, Extension(me): Me, Body(b): Body) -> Response {
                 st.pushes.owner(Event::Download, Note { title: t("Téléchargement lancé"), body, url: "/#history" });
             }
         }
-        st.history.add(entry);
+        st.log_sent(entry);
+        if let Some(key) = title {
+            if key.starts_with("movie") {
+                st.watcher().mark_sent(&key, &name, &[]);
+            }
+            if !is_guest(&me) {
+                let (st, but) = (st.clone(), js_str(&b["request"]));
+                tokio::spawn(async move { close_sent(&st, &key, &but).await });
+            }
+        }
         Ok(json!({ "ok": true, "duplicate": ok == crate::qbit::Added::Duplicate }))
     }
     .await;
@@ -1393,7 +1391,64 @@ async fn requests_list(State(st): S) -> Response {
     if st.requests.sweep_due(60) {
         let _ = tokio::time::timeout(std::time::Duration::from_secs(4), st.sweep_requests()).await;
     }
-    json_res(json!({ "items": st.requests.list() }))
+    requests_view(&st)
+}
+
+/// Les demandes, avec ce que le suivi automatique dit des titres qui lui sont confiés.
+fn requests_view(st: &AppState) -> Response {
+    let items: Vec<Value> = st
+        .requests
+        .list()
+        .iter()
+        .map(|r| {
+            let mut v = json!(r);
+            if r.status == "follow" {
+                v["note"] = json!(st.watcher().note(&r.key()));
+            }
+            v
+        })
+        .collect();
+    json_res(json!({ "items": items }))
+}
+
+/// Ce titre est-il disponible maintenant ? Avec la version à prendre, pour répondre à la demande sans ouvrir la fiche.
+async fn requests_check(State(st): S, Path(id): Path<String>) -> Response {
+    let Some(r) = st.requests.get(&id) else { return err(StatusCode::NOT_FOUND, t("Introuvable")) };
+    let want = st.watcher().asks(&r.key());
+    let key = format!("req:{}:{}:{:?}:{want}", i18n::get_lang(), r.key(), r.seasons);
+    let st2 = st.clone();
+    let found = st
+        .cached(&key, 10 * 60 * 1000, async move {
+            let f = demand::check(&st2, &r).await?;
+            let bytes: f64 = f.items.iter().map(|x| x.size).sum();
+            Ok(json!({
+                "state": f.state, "items": f.items.iter().map(|x| describe(&st2, x)).collect::<Vec<_>>(), "sizeGB": format!("{:.2}", bytes / 1024f64.powi(3)),
+                "episodes": f.episodes, "missing": f.missing, "more": f.more, "low": f.low, "cam": f.cam,
+                "date": f.date, "originalTitle": f.original, "want": want
+            }))
+        })
+        .await;
+    match found {
+        Ok(mut v) => {
+            v["paused"] = json!(!st.watcher().enabled());
+            if v["state"] == "noindexer" {
+                st.cache.lock().unwrap().shift_remove(&key); // dès qu'un indexeur est réglé, on regarde pour de vrai
+            }
+            json_res(v)
+        }
+        Err(e) => e500(e),
+    }
+}
+
+/// Le propriétaire vient de lancer un téléchargement depuis la fiche d'un titre : les demandes qui n'attendaient que lui sont traitées,
+/// sans qu'il ait à revenir le dire. `but` : la demande dont l'écran s'occupe lui-même.
+async fn close_sent(st: &Arc<AppState>, key: &str, but: &str) {
+    for r in st.requests.list().into_iter().filter(|r| r.open() && r.key() == key && r.id != but) {
+        let done = r.kind == "movie" || matches!(demand::scope(st, &r).await, Ok(s) if s.all_sent() && !(r.status == "follow" && s.ongoing()));
+        if done {
+            answer(st, &r.id, "done", false);
+        }
+    }
 }
 
 async fn requests_set(State(st): S, Path(id): Path<String>, Body(b): Body) -> Response {
@@ -1401,33 +1456,61 @@ async fn requests_set(State(st): S, Path(id): Path<String>, Body(b): Body) -> Re
     let mut added = false;
     if status == "follow" {
         let Some(r) = st.requests.get(&id) else { return err(StatusCode::NOT_FOUND, t("Introuvable")) };
-        if r.status == "follow" {
-            return json_res(json!({ "items": st.requests.list() }));
-        }
         if !st.watcher().enabled() {
+            if r.status == "follow" {
+                return requests_view(&st);
+            }
             return err(StatusCode::CONFLICT, t("Le téléchargement automatique est en pause : réactivez-le dans l'onglet Calendrier."));
         }
+        // Série : à partir de la première saison à compléter, sans reprendre les épisodes qui viennent de partir au téléchargement.
+        let (mut season, mut grabbed) = (r.seasons.iter().min().copied(), vec![]);
+        if r.kind == "tv" {
+            match demand::scope(&st, &r).await {
+                Ok(s) => (season, grabbed) = (s.since().or(season), s.sent_tags()),
+                Err(e) => return e500(e),
+            }
+        }
         // (un nombre, comme pour un titre suivi depuis le calendrier)
-        let item = json!({ "id": r.tmdb_id.parse::<i64>().map(|n| json!(n)).unwrap_or(json!(r.tmdb_id)), "type": r.kind, "title": r.title, "year": r.year, "poster": r.poster, "season": r.seasons.iter().min() });
+        let item = json!({ "id": r.tmdb_id.parse::<i64>().map(|n| json!(n)).unwrap_or(json!(r.tmdb_id)), "type": r.kind, "title": r.title, "year": r.year, "poster": r.poster, "season": season, "grabbed": grabbed });
         match st.watcher().follow(&item).await {
             Ok(new) => added = new,
             Err(e) => return e500(e),
         }
         st.alerts().invalidate();
+        if r.status == "follow" {
+            return requests_view(&st);
+        }
     }
-    let Some(before) = st.requests.set_status(&id, &status) else { return err(StatusCode::NOT_FOUND, t("Introuvable")) };
+    if !answer(&st, &id, &status, added) {
+        return err(StatusCode::NOT_FOUND, t("Introuvable"));
+    }
+    requests_view(&st)
+}
+
+/// Change l'état d'une demande, avec tout ce que ça entraîne : suivi automatique, message aux invités. Faux si elle n'existe pas.
+/// `added` : le titre vient d'être ajouté au suivi pour elle.
+fn answer(st: &Arc<AppState>, id: &str, status: &str, added: bool) -> bool {
+    let Some(before) = st.requests.set_status(id, status) else { return false };
     if added {
-        st.requests.set_followed(&id);
+        st.requests.set_followed(id);
     }
     if before.status == "follow" && status != "done" {
-        unfollow(&st, &before);
+        unfollow(st, &before);
     }
     // Les invités ne sont prévenus que pour une demande encore ouverte (pas quand on rouvre puis referme une demande déjà traitée).
     if before.open() && status != "pending" {
-        let st = st.clone();
-        tokio::spawn(async move { tell_outcome(&st, before, &status).await });
+        let (st, status) = (st.clone(), status.to_string());
+        tokio::spawn(async move {
+            // Une série suivie ne reprend pas ce qui vient d'être envoyé à la main.
+            if status == "done" && before.kind == "tv" && demand::under_way(&st, &before) {
+                if let Ok(s) = demand::scope(&st, &before).await {
+                    st.watcher().mark_sent(&before.key(), "", &s.sent_tags());
+                }
+            }
+            tell_outcome(&st, before, &status).await
+        });
     }
-    json_res(json!({ "items": st.requests.list() }))
+    true
 }
 
 /// Une demande suivie est refusée, supprimée ou remise en attente : le titre ne doit plus se télécharger tout seul, sauf si le propriétaire
@@ -1445,14 +1528,25 @@ async fn tell_outcome(st: &AppState, r: requests::Request, status: &str) {
     if status == "declined" {
         return st.tell_requesters(&r, t("Demande refusée"), tf("Votre demande « {title} » a été refusée.", &[("title", &name)]));
     }
+    let under_way = demand::under_way(st, &r);
     if status == "follow" {
-        return st.tell_requesters(&r, t("Demande acceptée"), tf("« {title} » n'est pas encore disponible : il sera téléchargé automatiquement dès sa sortie.", &[("title", &name)]));
+        let text = if under_way {
+            tf("« {title} » : ce qui est déjà sorti arrive, la suite sera téléchargée automatiquement.", &[("title", &name)])
+        } else {
+            tf("« {title} » sera téléchargé automatiquement dès que possible.", &[("title", &name)])
+        };
+        return st.tell_requesters(&r, t("Demande acceptée"), text);
     }
     if st.arrived(std::slice::from_ref(&r)).await == [true] {
         st.tell_requesters(&r, t("C'est disponible !"), tf("{title} est maintenant sur {srv}.", &[("title", &name)]));
     } else {
         st.requests.wait_arrival(&r.id);
-        st.tell_requesters(&r, t("Demande acceptée"), tf("Votre demande « {title} » a été traitée.", &[("title", &name)]));
+        let text = if under_way {
+            tf("« {title} » est en cours de téléchargement.", &[("title", &name)])
+        } else {
+            tf("Votre demande « {title} » a été traitée.", &[("title", &name)])
+        };
+        st.tell_requesters(&r, t("Demande acceptée"), text);
     }
 }
 
@@ -1464,7 +1558,7 @@ async fn requests_remove(State(st): S, Path(id): Path<String>) -> Response {
     if let Some(r) = before.filter(|r| r.status == "follow") {
         unfollow(&st, &r);
     }
-    json_res(json!({ "items": st.requests.list() }))
+    requests_view(&st)
 }
 
 // ------------------------------------------------------------------ notifications

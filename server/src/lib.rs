@@ -15,6 +15,7 @@ pub mod plex;
 pub mod port;
 pub mod plexlink;
 pub mod pushes;
+pub mod demand;
 pub mod downloader;
 pub mod qbit;
 pub mod mcp;

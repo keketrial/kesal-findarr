@@ -27,7 +27,8 @@ const STUCK_MS: i64 = DAY_MS; // pas fini un jour après l'envoi : on le signale
 const SENT_KEEP_MS: i64 = 60 * DAY_MS;
 const LOW_QUALITY_WAIT_MS: i64 = 48 * 3600 * 1000; // pas de 1080p/4K ? on patiente 48 h avant d'accepter du 720p/SD
 
-static BAD_MOVIE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(cam|camrip|hdcam|ts|hdts|telesync|tc|hdtc|telecine|scr|screener|workprint)\b").unwrap());
+/// Copies filmées au cinéma ou de travail : jamais prises toutes seules.
+pub static BAD_MOVIE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(cam|camrip|hdcam|ts|hdts|telesync|tc|hdtc|telecine|scr|screener|workprint)\b").unwrap());
 static EP_NUM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)E([0-9]{1,3})").unwrap());
 
 fn re(p: &str) -> Regex {
@@ -85,6 +86,21 @@ fn key_of(it: &It) -> String {
 fn since_season(it: &It) -> i64 {
     let v = n(it, "sinceSeason");
     if v == 0 { 1 } else { v }
+}
+
+fn strings(v: &Value) -> Vec<String> {
+    v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default()
+}
+fn grabbed_of(it: &It) -> Vec<String> {
+    it.get("grabbed").map(strings).unwrap_or_default()
+}
+fn add_grabbed(it: &mut It, tags: &[String]) {
+    let mut all = grabbed_of(it);
+    let new: Vec<String> = tags.iter().filter(|t| !all.contains(t)).cloned().collect();
+    if !new.is_empty() {
+        all.extend(new);
+        it.insert("grabbed".into(), json!(all));
+    }
 }
 
 /// Mode Manuel (et pas de téléchargement demandé à l'instant) : on propose, on ne prend pas.
@@ -258,6 +274,20 @@ impl Watcher {
         list.iter().filter(|r| (lp.test)(&r.name) && (cp.test)(&r.name)).cloned().collect()
     }
 
+    fn item(&self, key: &str) -> It {
+        self.state.lock().unwrap().items.iter().find(|i| key_of(i) == key).cloned().unwrap_or_default()
+    }
+
+    /// Parmi ces versions, celles qui ont la langue et le codec exigés pour ce titre (suivi ou non).
+    pub fn accepts(&self, key: &str, list: &[Release]) -> Vec<Release> {
+        self.wanted(&self.item(key), list)
+    }
+
+    /// Ce qui est exigé pour ce titre : « MULTI VFF AV1 ou H265 » (vide : tout convient).
+    pub fn asks(&self, key: &str) -> String {
+        self.wanted_label(&self.item(key))
+    }
+
     fn wanted_label(&self, it: &It) -> String {
         let (l, c) = self.prefs_of(it);
         [lang_pref(&l).unwrap().label, codec_pref(&c).unwrap().label].iter().filter(|x| !x.is_empty()).map(|x| t(x)).collect::<Vec<_>>().join(" ")
@@ -310,7 +340,7 @@ impl Watcher {
     }
 
     /// Au moins 2 s entre deux demandes à l'indexeur (pas de rafale).
-    async fn gently(&self) {
+    pub async fn gently(&self) {
         let mut last = self.last_ask.lock().await;
         let wait = *last + self.ask_pause.as_millis() as i64 - now_ms();
         if wait > 0 {
@@ -390,7 +420,7 @@ impl Watcher {
         let buf = self.deps.get_file(&rel.id).await?;
         let ok = self.deps.qbit_add(&buf, &format!("release-{}.torrent", rel.id)).await?;
         let Some(ok) = ok else { return Err(AppError::new(t("Le client de téléchargement a refusé le fichier"))) };
-        self.deps.history_add(json!({ "name": rel.name, "size": rel.size, "source": "auto", "status": if ok == Added::Duplicate { "duplicate" } else { "added" }, "label": label }));
+        self.deps.history_add(json!({ "key": key, "name": rel.name, "size": rel.size, "source": "auto", "status": if ok == Added::Duplicate { "duplicate" } else { "added" }, "label": label }));
         if ok != Added::Duplicate {
             self.deps.grabbed(label, &rel.name);
         }
@@ -837,6 +867,13 @@ impl Watcher {
             if changed && st(&it, "type") == "tv" {
                 it.insert("done".into(), json!(false));
             }
+            // envoyé à la main pendant la recherche (voir `mark_sent`) : c'est noté aussi
+            for k in ["sent", "done", "note"] {
+                if b(slot, "sent") && !b(&before, "sent") {
+                    it.insert(k.into(), slot[k].clone());
+                }
+            }
+            add_grabbed(&mut it, &grabbed_of(slot));
             if changed || (b(slot, "hit") && !b(&before, "hit")) {
                 it.insert("hit".into(), json!(true));
             }
@@ -862,6 +899,24 @@ impl Watcher {
             Some(got)
         });
         task.await.unwrap_or(Some(0))
+    }
+
+    /// Une version choisie à la main vient de partir au téléchargement : si le titre est suivi, le suivi n'en prendra pas une deuxième.
+    /// `tags` : les épisodes qu'elle apporte (série).
+    pub fn mark_sent(&self, key: &str, name: &str, tags: &[String]) {
+        {
+            let mut s = self.state.lock().unwrap();
+            let Some(it) = s.items.iter_mut().find(|i| key_of(i) == key && !b(i, "done")) else { return };
+            if st(it, "type") == "tv" {
+                add_grabbed(it, tags);
+            } else {
+                it.insert("done".into(), json!(true));
+                it.insert("sent".into(), json!(true));
+                it.remove("ready");
+                it.insert("note".into(), json!(tf("📥 Téléchargé : {name}", &[("name", &name)])));
+            }
+        }
+        self.save();
     }
 
     /// Ce que le suivi dit d'un titre (« 📥 Téléchargé… », « ⚠️ … »).
@@ -1014,6 +1069,7 @@ impl Watcher {
     }
 
     /// Suit un titre demandé par un invité. Déjà suivi : on ajoute seulement les saisons plus anciennes qu'il demande. Vrai si le titre vient d'être ajouté.
+    /// `grabbed` : les épisodes déjà partis au téléchargement, à ne pas reprendre.
     pub async fn follow(&self, item: &Value) -> Res<bool> {
         let key = format!("{}{}", js_str(&item["type"]), js_str(&item["id"]));
         let season = js_num(&item["season"]);
@@ -1026,6 +1082,7 @@ impl Watcher {
                     it.insert("done".into(), json!(false));
                     it.insert("hit".into(), json!(true));
                 }
+                add_grabbed(it, &strings(&item["grabbed"]));
             })
             .is_some()
         };
@@ -1054,7 +1111,7 @@ impl Watcher {
         entry.insert("added".into(), json!(iso_now()));
         entry.insert("note".into(), json!(t("⏳ Ajouté, première vérification dans quelques minutes")));
         entry.insert("done".into(), json!(false));
-        entry.insert("grabbed".into(), json!([]));
+        entry.insert("grabbed".into(), json!(strings(&item["grabbed"])));
         if item["type"].as_str() == Some("tv") {
             // On ne suit que la saison la plus récente (ou à venir) : pas de rattrapage massif des anciennes saisons.
             let d = self.deps.tv_details(&js_str(&item["id"])).await?;

@@ -230,6 +230,14 @@ textarea { width: 100%; background: var(--field); border: 1px solid var(--line);
 .reqrow { display: flex; align-items: center; gap: 12px; margin-top: 10px; padding: 10px 12px; flex-wrap: wrap; }
 .reqrow > img, .reqrow > .noimg { width: 56px; aspect-ratio: 2/3; object-fit: cover; border-radius: 6px; flex: none; }
 .reqrow.closed { opacity: .8; }
+.rbody { flex: 1; min-width: 0; }
+.reqrow:not(.closed) { align-items: flex-start; flex-wrap: nowrap; }
+.rstate { margin-top: 8px; font-size: 14px; }
+.rstate .small { overflow-wrap: anywhere; }
+.rstate b.ok { color: var(--ok); } .rstate b.mid { color: var(--warn); }
+.rbody .rbtns { margin-top: 10px; }
+.spin.sm { width: 14px; height: 14px; border-width: 2px; }
+@media (max-width: 640px) { .rbody .rbtns > button { flex: 1 1 auto; } }
 .rnote { font-style: italic; }
 .rbtns { display: flex; gap: 8px; flex-wrap: wrap; }
 .reqbox { margin-top: 12px; }

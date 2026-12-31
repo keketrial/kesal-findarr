@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.5.0
+
+**Demandes : la bonne réponse en un clic.** Avant, chaque demande d'invité proposait « Pas dispo : télécharger dès la sortie », même quand le titre était déjà en ligne : il fallait ouvrir la fiche pour le savoir.
+
+- **L'appli vérifie elle-même** chaque demande chez votre indexeur, et l'affiche : disponible (avec la version, la taille et le nombre de sources), disponible mais pas dans la langue ou le codec que vous voulez, pas encore sorti (avec la date), ou déjà parti au téléchargement.
+- **Seuls les boutons utiles s'affichent** : « 📥 Télécharger » si c'est là, « 🤖 Attendre la bonne version » ou « 🤖 Télécharger dès que possible » sinon.
+- **Séries** : tout ce qui est déjà sorti part en un clic (la taille est annoncée, et confirmée au-delà de 100 Go), et la suite d'une série en cours est suivie automatiquement, sans rien prendre deux fois.
+- **Récupérer un titre depuis sa fiche ferme aussi la demande** : plus besoin de revenir cliquer sur « Traitée ». La fiche indique qui l'a demandé.
+- **Un film suivi que vous téléchargez vous-même** n'est plus repris une deuxième fois par le téléchargement automatique avant son arrivée.
+- **Invités** : les messages disent si le titre est en cours de téléchargement ou s'il partira tout seul.
+- **Une copie filmée au cinéma** ou un autre film au nom proche ne sont jamais proposés en un clic.
+
 ## 2.4.1
 
 Plus facile à régler la première fois.

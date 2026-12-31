@@ -184,6 +184,11 @@ impl Tmdb {
         Ok(TvDetails { id: data["id"].clone(), last: last_out, seasons })
     }
 
+    /// Titre d'origine et dates de sortie d'un film (gardés en mémoire comme les fiches du calendrier).
+    pub async fn movie_sheet(&self, key: &str, id: &str) -> Res<Value> {
+        self.sheet(key, &format!("/movie/{}?append_to_response=release_dates", enc(id)), &["original_title", "release_date", "release_dates"]).await
+    }
+
     /// Nombre d'épisodes d'une saison et combien sont déjà diffusés.
     pub async fn season_info(&self, key: &str, id: &str, season: &str) -> Res<Value> {
         Self::key_ok(key)?;

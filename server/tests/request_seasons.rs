@@ -132,7 +132,7 @@ async fn serie_absente_sa_presence_suffit_comme_avant() {
     assert_eq!(w.sweep().await, "done");
 }
 
-// ---- « Pas dispo : télécharger dès la sortie »
+// ---- « Télécharger dès que possible »
 
 impl World {
     async fn set(&self, id: &Value, status: &str) -> R {
