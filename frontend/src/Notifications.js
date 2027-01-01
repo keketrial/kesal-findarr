@@ -2,16 +2,32 @@ import React, { useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
 import { t } from './i18n';
 
-const supported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
-const isIos = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-const installed = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+export const supported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+export const isIos = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+export const installed = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 
 const bytes = b64 => Uint8Array.from(atob(b64.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 
-async function subscription() {
+export async function subscription() {
   if (!supported()) return null;
   const reg = await navigator.serviceWorker.getRegistration('/');
   return reg ? reg.pushManager.getSubscription() : null;
+}
+
+// Demande la permission et inscrit cet appareil. Renvoie { data, endpoint }, ou null si la permission est refusée.
+export async function enroll(publicKey) {
+  if (await Notification.requestPermission() !== 'granted') return null;
+  await navigator.serviceWorker.register('/sw.js');
+  const reg = await navigator.serviceWorker.ready;
+  const key = bytes(publicKey);
+  let sub = await reg.pushManager.getSubscription();
+  // inscription faite avec une autre clé (serveur réinstallé) : on repart de zéro
+  const old = sub && new Uint8Array(sub.options.applicationServerKey || []);
+  if (old && old.length && old.join() !== key.join()) { await sub.unsubscribe(); sub = null; }
+  sub = sub || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+  const data = (await axios.post('/api/notify/subscribe', { subscription: sub.toJSON() })).data;
+  window.dispatchEvent(new Event('notify-on')); // les autres boutons « Activer » de la page le voient
+  return { data, endpoint: sub.endpoint };
 }
 
 // Appelé à la déconnexion : un appareil partagé ne doit pas continuer à recevoir les notifications du compte quitté.
@@ -23,7 +39,8 @@ export async function leaveDevice() {
 }
 
 // Activation sur cet appareil, et pour le propriétaire les autres canaux (Home Assistant, ntfy, Discord).
-export default function Notifications({ guest }) {
+// guest : carte de l'accueil ; ask : sous la demande qu'un invité vient d'envoyer, tant que l'appareil n'est pas inscrit.
+export default function Notifications({ guest, ask }) {
   const [state, setState] = useState(null); // { key, endpoints, settings? }
   const [endpoint, setEndpoint] = useState('');
   const [msg, setMsg] = useState(null);
@@ -42,7 +59,7 @@ export default function Notifications({ guest }) {
       fill((await axios.get('/api/notify')).data);
     } catch (e) { /* pas de carte si le serveur ne répond pas */ }
   }, []);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(); window.addEventListener('notify-on', load); return () => window.removeEventListener('notify-on', load); }, [load]);
 
   if (!state) return null;
   const on = !!endpoint && state.endpoints.includes(endpoint);
@@ -50,20 +67,8 @@ export default function Notifications({ guest }) {
   const enable = async () => {
     setBusy(true); setMsg(null);
     try {
-      if (await Notification.requestPermission() !== 'granted') {
-        setMsg({ type: 'warn', text: t('Les notifications sont bloquées pour ce site : autorisez-les dans les réglages du navigateur.') });
-      } else {
-        await navigator.serviceWorker.register('/sw.js');
-        const reg = await navigator.serviceWorker.ready;
-        const key = bytes(state.key);
-        let sub = await reg.pushManager.getSubscription();
-        // inscription faite avec une autre clé (serveur réinstallé) : on repart de zéro
-        const old = sub && new Uint8Array(sub.options.applicationServerKey || []);
-        if (old && old.length && old.join() !== key.join()) { await sub.unsubscribe(); sub = null; }
-        sub = sub || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
-        fill((await axios.post('/api/notify/subscribe', { subscription: sub.toJSON() })).data);
-        setEndpoint(sub.endpoint);
-      }
+      const r = await enroll(state.key);
+      if (r) { fill(r.data); setEndpoint(r.endpoint); } else setMsg({ type: 'warn', text: t('Les notifications sont bloquées pour ce site : autorisez-les dans les réglages du navigateur.') });
     } catch (e) { fail(e); }
     setBusy(false);
   };
@@ -112,6 +117,16 @@ export default function Notifications({ guest }) {
   else if (!supported()) device = <div className="small">{t('Ce navigateur ne permet pas les notifications.')}</div>;
   else if (on) device = <div className="row"><span className="conn ok">✅ {t('Activées sur cet appareil')}</span><button type="button" className="ghost" onClick={disable} disabled={busy}>{t('Désactiver')}</button></div>;
   else device = <button type="button" onClick={enable} disabled={busy}>{t('🔔 Activer sur cet appareil')}</button>;
+
+  if (ask) {
+    return on ? null : (
+      <div className="notifs askn">
+        <div className="small">{t('Soyez prévenu quand votre demande est disponible.')}</div>
+        {device}
+        {msg && <div className={'banner ' + msg.type}>{msg.text}</div>}
+      </div>
+    );
+  }
 
   // Invité : une ligne discrète une fois activé.
   if (guest) {

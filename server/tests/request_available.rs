@@ -119,6 +119,10 @@ impl World {
     async fn set(&self, id: &str, status: &str) {
         assert_eq!(self.s.post_as(&format!("/api/requests/{id}"), json!({ "status": status }), &self.owner).await.status, 200);
     }
+    /// La vérification que la liste des demandes donne avec la première demande (null : rien de récent).
+    async fn kept(&self) -> Value {
+        self.s.get_as("/api/requests", &self.owner).await.json["items"][0]["check"].clone()
+    }
     fn status(&self, id: &str) -> String {
         self.s.state.requests.get(id).unwrap().status
     }
@@ -279,6 +283,20 @@ async fn sans_indexeur_reponse_en_memoire_et_reserve_au_proprietaire() {
     let n = w.site.lock().unwrap().asked;
     w.check(&id).await;
     assert_eq!(w.site.lock().unwrap().asked, n, "l'indexeur n'est pas interrogé deux fois de suite");
+    // Page rechargée : la liste donne la réponse gardée, sans rien demander à l'indexeur.
+    let kept = w.kept().await;
+    assert_eq!((kept["state"].as_str(), names(&kept)), (Some("ready"), vec![GOOD.0.to_string()]));
+    assert!(kept["at"].as_i64().unwrap() > 0 && kept["paused"].is_boolean(), "{kept}");
+    assert_eq!(w.site.lock().unwrap().asked, n);
+    // « Vérifier maintenant » redemande pour de vrai ; en panne, la dernière réponse connue reste.
+    let again = format!("{path}?fresh=1");
+    assert_eq!(w.s.get_as(&again, &w.owner).await.json["state"], "ready");
+    let n2 = w.site.lock().unwrap().asked;
+    assert!(n2 > n);
+    w.site.lock().unwrap().down = true;
+    assert_eq!(w.s.get_as(&again, &w.owner).await.status, 500);
+    w.site.lock().unwrap().down = false;
+    assert_eq!(w.kept().await["state"], "ready");
     let key = w.s.state.config.read().unwrap()["indexer"].clone();
     w.s.state.config.write().unwrap()["indexer"] = json!({});
     w.s.state.cache.lock().unwrap().clear();
@@ -288,4 +306,36 @@ async fn sans_indexeur_reponse_en_memoire_et_reserve_au_proprietaire() {
     // La liste donne ce que dit le suivi des titres qui lui sont confiés.
     w.set(&id, "follow").await;
     assert!(w.s.get_as("/api/requests", &w.owner).await.json["items"][0]["note"].as_str().unwrap().contains("première vérification"));
+}
+
+#[tokio::test]
+async fn la_reponse_gardee_est_oubliee_quand_elle_ne_vaut_plus_rien() {
+    let w = world(&[GOOD]).await;
+    let id = w.ask("movie", json!([])).await;
+    let sent = |key: &str, name: &str| w.s.state.log_sent(json!({ "key": key, "name": name, "status": "added" }));
+    w.check(&id).await;
+    sent("movie604", "Autre.Film.2026.MULTi.1080p");
+    assert_eq!(w.kept().await["state"], "ready", "un autre titre est parti : rien à revérifier");
+    sent("movie6", "Autre.Film.2026.MULTi.1080p");
+    assert_eq!(w.kept().await["state"], "ready", "un numéro qui commence pareil n'est pas le même titre");
+    sent("movie604", GOOD.0);
+    assert_eq!(w.kept().await, Value::Null, "la version proposée est déjà partie");
+    // Même titre, titre inconnu, préférences ou réglages changés : à revérifier.
+    w.check(&id).await;
+    sent("movie603", "Matrix.2026.VOSTFR.1080p");
+    assert_eq!(w.kept().await, Value::Null);
+    w.check(&id).await;
+    assert_eq!(w.kept().await["state"], "sent");
+    sent("", "Matrix.2026.VOSTFR.1080p");
+    assert_eq!(w.kept().await, Value::Null);
+    w.check(&id).await;
+    w.s.post_as("/api/watch/prefs", json!({ "lang": "any" }), &w.owner).await;
+    assert_eq!(w.kept().await, Value::Null);
+    w.check(&id).await;
+    w.s.post_as("/api/config", json!({}), &w.owner).await;
+    assert_eq!(w.kept().await, Value::Null);
+    // Une demande refusée n'a plus rien à montrer.
+    w.check(&id).await;
+    w.set(&id, "declined").await;
+    assert_eq!(w.kept().await, Value::Null);
 }

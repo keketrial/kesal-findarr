@@ -47,6 +47,11 @@ impl Plex {
         Plex { cache: Mutex::new(HashMap::new()) }
     }
 
+    /// Oublie la bibliothèque gardée en mémoire : un fichier vient d'y arriver.
+    pub fn forget(&self) {
+        self.cache.lock().unwrap().clear();
+    }
+
     /// Contenu de toutes les bibliothèques d'un type, avec l'identifiant TMDB que Plex connaît pour chaque fiche.
     /// Gardé 60 s en mémoire : une seule requête par bibliothèque au lieu d'une par recherche.
     pub async fn library(&self, base: &str, token: &str, tv: bool) -> Res<Vec<Entry>> {

@@ -33,6 +33,11 @@ impl Jellyfin {
         Jellyfin { cache: Mutex::new(HashMap::new()) }
     }
 
+    /// Oublie la bibliothèque gardée en mémoire : un fichier vient d'y arriver.
+    pub fn forget(&self) {
+        self.cache.lock().unwrap().clear();
+    }
+
     /// Tous les films ou toutes les séries, avec l'identifiant TMDB connu de Jellyfin. Gardé 60 s en mémoire.
     pub async fn library(&self, base: &str, key: &str, tv: bool) -> Res<Vec<Entry>> {
         let k = format!("{base}|{}", if tv { "tv" } else { "movie" });

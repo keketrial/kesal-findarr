@@ -86,36 +86,49 @@ function Row({ r, a, site, hasServer, work, onOpen, onStatus, onGet, onCheck }) 
 export default function Requests({ items, site, hasServer, onOpen, onStatus, onRemove }) {
   const [avail, setAvail] = useState({}); // « id de demande + état » → réponse
   const [work, setWork] = useState(null); // envoi en cours : { id, a, b } ou { id, error }
+  const [round, setRound] = useState(0); // « Vérifier maintenant » : combien de fois
   const asked = useRef(new Set());
+  const fresh = useRef(new Set()); // à redemander à l'indexeur, même si la réponse est récente
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const pending = items.filter(r => r.status === 'pending');
   const follow = items.filter(r => r.status === 'follow');
   const closed = items.filter(r => r.status !== 'pending' && r.status !== 'follow');
 
+  // La réponse à montrer : la plus récente entre celle de cette page et celle que le serveur a gardée (30 minutes).
+  const answer = r => {
+    const mine = avail[slot(r)];
+    return mine && (mine === 'busy' || mine.error || !r.check || mine.at >= r.check.at) ? mine : r.check;
+  };
+
   const check = useCallback(async r => {
     const k = slot(r);
     asked.current.add(k);
+    const again = fresh.current.delete(k);
     setAvail(m => ({ ...m, [k]: 'busy' }));
     let a;
-    try { a = (await axios.get(`/api/requests/${r.id}/check`)).data; } catch (e) { a = { error: e.response?.data?.error || e.message }; }
+    try { a = (await axios.get(`/api/requests/${r.id}/check${again ? '?fresh=1' : ''}`)).data; } catch (e) { a = { error: e.response?.data?.error || e.message }; }
     if (alive.current) setAvail(m => ({ ...m, [k]: a }));
   }, []);
 
-  // L'une après l'autre : les indexeurs refusent les demandes en rafale.
+  // L'une après l'autre : les indexeurs refusent les demandes en rafale. Ce que le serveur sait déjà n'est pas redemandé.
   const todo = useRef([]);
   todo.current = [...pending, ...follow];
   const running = useRef(false);
-  const keys = todo.current.map(slot).join();
+  const keys = todo.current.map(r => slot(r) + (r.check ? '+' : '')).join();
   useEffect(() => {
     if (running.current) return;
     running.current = true;
     (async () => {
-      const next = () => alive.current && todo.current.find(r => !asked.current.has(slot(r)));
+      const next = () => alive.current && todo.current.find(r => fresh.current.has(slot(r)) || (!r.check && !asked.current.has(slot(r))));
       for (let r = next(); r; r = next()) await check(r);
       running.current = false;
     })();
-  }, [keys, check]);
+  }, [keys, check, round]);
+  const recheck = () => { fresh.current = new Set(todo.current.map(slot)); setRound(n => n + 1); };
+  const known = todo.current.map(answer);
+  const busy = known.some(a => !a || a === 'busy');
+  const last = Math.min(...known.map(a => a?.at).filter(Number.isFinite)); // la plus ancienne : tout ce qui est affiché date au moins de là
 
   // Télécharger ce qui est proposé : un fichier après l'autre, puis la demande est traitée (ou suivie, s'il reste des épisodes à venir).
   const get = async (r, a) => {
@@ -136,10 +149,14 @@ export default function Requests({ items, site, hasServer, onOpen, onStatus, onR
     if (!ok || r.status === 'follow') check(r); // sinon la carte a changé de rubrique, et se vérifie toute seule
   };
 
-  const row = r => <Row key={r.id} r={r} a={avail[slot(r)]} site={site} hasServer={hasServer} work={work} onOpen={onOpen} onStatus={onStatus} onGet={get} onCheck={check} />;
+  const row = r => <Row key={r.id} r={r} a={answer(r)} site={site} hasServer={hasServer} work={work} onOpen={onOpen} onStatus={onStatus} onGet={get} onCheck={check} />;
   return (
     <div style={{ marginTop: 16 }}>
       <h2>{t('Demandes en attente ({n})', { n: pending.length })}</h2>
+      {known.length > 0 && !known.some(a => a?.state === 'noindexer') && (
+        <div className="small reqlast">{Number.isFinite(last) && t('Vérifié le {at}', { at: when(last) })}
+          <button className="ghost" disabled={busy || !!(work && !work.error)} onClick={recheck} title={t('Sans ce bouton, une réponse est gardée 30 minutes.')}>{t('🔄 Vérifier maintenant')}</button></div>
+      )}
       {pending.length + follow.length === 0 && <div className="small">{t('Aucune demande pour l\'instant. Quand un invité demande un titre, il apparaît ici.')}</div>}
       {pending.map(row)}
       {follow.length > 0 && <h2>{t('🤖 Téléchargement automatique ({n})', { n: follow.length })}</h2>}

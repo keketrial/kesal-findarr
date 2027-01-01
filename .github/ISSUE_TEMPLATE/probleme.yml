@@ -31,7 +31,7 @@ body:
     attributes:
       label: Version
       description: Affichée en bas de page. / Shown at the bottom of the page.
-      placeholder: v2.5.0
+      placeholder: v2.6.0
     validations:
       required: true
   - type: input

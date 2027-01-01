@@ -6,10 +6,13 @@ import Seasons from './Seasons';
 import History from './History';
 import Requests, { seasonList } from './Requests';
 import Tutorial from './Tutorial';
-import Notifications, { leaveDevice } from './Notifications';
+import Notifications, { installed, leaveDevice } from './Notifications';
+import NotifyTip from './NotifyTip';
 import Invite, { genPassword } from './Invite';
 import RangementSettings from './RangementSettings';
 import { OwnerName, PortField } from './Account';
+import SessionLog from './SessionLog';
+import { log, setJournal } from './journal';
 import { SiteContext, AccessContext } from './site';
 import { t, LANGS, getLang, setLang, setVars, date } from './i18n';
 import './App.css';
@@ -186,6 +189,7 @@ function RequestBox({ item, mine, missing, onSend }) {
           </div>
           {err && <div className="small graberr" style={{ maxWidth: 'none' }}>{t('Erreur : {msg}', { msg: err })}</div>}
         </>}
+      {pending && <Notifications ask />}
     </div>
   );
 }
@@ -408,6 +412,7 @@ function App() {
   const [mine, setMine] = useState([]);           // mes demandes (invité)
   const [myList, setMyList] = useState([]);       // ma liste « à voir » (invité)
   const [tuto, setTuto] = useState(false);        // aide de première connexion (invité)
+  const [tip, setTip] = useState(false);          // « être prévenu quand c'est prêt » (invité qui fait des demandes)
   const [account, setAccount] = useState({ available: false, linked: false, name: '' }); // compte Plex relié (invité) ; url = accord en attente
   const [smsg, setSmsg] = useState(null);       // message de la page Réglages
   const [alerts, setAlerts] = useState([]);   // nouveautés des titres suivis
@@ -577,6 +582,7 @@ function App() {
   useEffect(() => {
     const on = e => {
       if (e.origin !== window.location.origin || !e.data || !e.data.kesalRangement) return;
+      if (e.data.journal) log('rangement', e.data.journal);
       if (e.data.goto !== 'settings') return;
       if (live.current.view !== 'settings') go('settings');
       setTimeout(() => { rgRef.current?.open(); document.getElementById('rg-settings')?.scrollIntoView({ behavior: 'smooth' }); }, 400);
@@ -614,6 +620,7 @@ function App() {
       const { data } = await axios.get('/api/config');
       setVars({ srv: SERVER_NAMES[data.server || data.mediaServer] || 'Plex', ...(data.guest ? (data.client ? { client: data.client === 'Dossier surveillé' ? t('Dossier surveillé') : data.client } : {}) : { client: data.downloader === 'folder' ? t('Dossier surveillé') : (CLIENT_NAMES[data.downloader] || 'qBittorrent') }) });
       setStatus(data);
+      setJournal(!isGuest && !!data.sessionLog);
       if (isGuest) return data; // un invité ne reçoit pas les réglages
       setForm(f => ({
         ...f, publicUrl: data.publicUrl || '', indexerName: data.indexerName, indexerUrl: data.indexerUrl, tmdbLanguage: data.tmdbLanguage, tmdbRegion: data.tmdbRegion, qbitUrl: data.qbitUrl, qbitUser: data.qbitUser,
@@ -767,16 +774,27 @@ function App() {
     }).catch(() => {});
   }, [isGuest, hasRg]);
   useEffect(() => { loadRgTodo(); const id = setInterval(loadRgTodo, (view === 'rg' ? 5 : 60) * 1000); return () => clearInterval(id); }, [loadRgTodo, view]);
+  // Un clic dans l'onglet Rangement change ce qui reste à faire : la pastille suit tout de suite.
+  useEffect(() => {
+    const on = e => { if (e.origin === window.location.origin && e.data && e.data.kesalRangement && e.data.changed) loadRgTodo(); };
+    window.addEventListener('message', on);
+    return () => window.removeEventListener('message', on);
+  }, [loadRgTodo]);
 
   const setReqStatus = async (r, status) => { try { setReqs((await axios.post(`/api/requests/${r.id}`, { status })).data.items || []); return true; } catch (e) { reqFail(e); return false; } };
   const removeReq = async r => { try { setReqs((await axios.delete(`/api/requests/${r.id}`)).data.items || []); } catch (e) { reqFail(e); } };
   const sendRequest = async (item, note, seasons) => {
     await axios.post('/api/requests', { type: item.type, id: item.id, title: item.title, year: item.year, poster: item.poster, note, seasons });
     loadMine();
+    setTip(true);
   };
   const askNow = item => sendRequest(item, '', []).catch(reqFail);
   const askedFor = it => mine.some(m => m.type === it.type && String(m.tmdbId) === String(it.id) && (m.status === 'pending' || m.status === 'follow'));
   const pendingReqs = reqs.filter(r => r.status === 'pending');
+  // Journal des sessions (s'il est activé) : l'écran affiché, les pastilles et les messages.
+  useEffect(() => { log('écran', view); }, [view]);
+  useEffect(() => { log('pastilles', `Demandes ${pendingReqs.length} · Rangement ${rgTodo}`); }, [pendingReqs.length, rgTodo]);
+  useEffect(() => { [msg, notice, smsg].filter(Boolean).forEach(m => log('message', m.text)); }, [msg, notice, smsg]);
   // Fiche ouverte (propriétaire) : les invités qui attendent ce titre.
   const askers = selected ? [...new Set(reqs.filter(r => (r.status === 'pending' || r.status === 'follow') && r.type === selected.type && String(r.tmdbId) === String(selected.id)).flatMap(r => r.by.map(b => b.name)))] : [];
 
@@ -844,7 +862,14 @@ function App() {
 
   // Tuto de première connexion d'un invité, une fois par compte et par navigateur.
   const tutoKey = 'tuto1:' + (user || '');
-  useEffect(() => { if (isGuest && user && !localStorage.getItem(tutoKey)) setTuto(true); }, [isGuest, user, tutoKey]);
+  // Les notifications lui sont proposées à une autre visite, ou dès sa première demande ; tout de suite dans l'appli installée (iPhone).
+  useEffect(() => {
+    if (!isGuest || !user) return;
+    const first = !localStorage.getItem(tutoKey);
+    if (first) setTuto(true);
+    if (!first || installed()) setTip(true);
+  }, [isGuest, user, tutoKey]);
+  const closeTip = useCallback(() => setTip(false), []);
   const closeTuto = useCallback(() => { localStorage.setItem(tutoKey, '1'); setTuto(false); }, [tutoKey]);
   const removeGuest = g => { if (window.confirm(t('Supprimer l\'invité « {name} » ? Il sera déconnecté.', { name: g.name }))) guestDo(() => axios.delete(`/api/auth/guests/${g.id}`), t('Invité supprimé.')); };
 
@@ -1256,6 +1281,7 @@ function App() {
 
       {notice && <div className={'banner ' + notice.type} role="status" onClick={() => setNotice(null)}>{notice.text}</div>}
       {tuto && isGuest && <Tutorial name={user} canDownload={canGet} plex={account.available} onClose={closeTuto} />}
+      {tip && !tuto && isGuest && !canGet && <NotifyTip user={user} onClose={closeTip} />}
 
       {view === 'settings' && !isGuest && (
         <div className="settings">
@@ -1433,6 +1459,7 @@ function App() {
               }}>{t('Changer le mot de passe')}</button>
             </details>
           </section>
+          <SessionLog on={!!status?.sessionLog} onChange={sessionLog => setStatus(s => ({ ...s, sessionLog }))} />
           <div className="savebar row">
             <button onClick={saveConfig}>{t('💾 Enregistrer')}</button>
             <button className="ghost" onClick={() => { loadHealth(true); rgRef.current?.test(); }} title={t('Vérifie les réglages déjà enregistrés')}>{t('🔌 Tester les connexions')}</button>

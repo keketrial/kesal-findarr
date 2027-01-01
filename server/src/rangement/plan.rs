@@ -39,6 +39,11 @@ fn ctime_of(_md: &std::fs::Metadata) -> Option<SystemTime> {
     None
 }
 
+/// Rien de ce qu'il contient n'a changé depuis `age`.
+fn older_than(path: &Path, age: Duration) -> bool {
+    WalkDir::new(path).into_iter().all(|e| e.ok().and_then(|e| e.metadata().ok()).and_then(|m| ctime_of(&m).or_else(|| m.modified().ok())).and_then(|t| t.elapsed().ok()).is_some_and(|a| a > age))
+}
+
 /// Un élément est prêt si aucun fichier temporaire n'est présent et que rien n'a changé depuis `settle_minutes`.
 pub fn check_settled(path: &Path, settle_minutes: u64) -> Settle {
     let mut newest = SystemTime::UNIX_EPOCH;
@@ -663,6 +668,12 @@ impl Planner {
                 item.decision = Decision::Attendre { raison: format!("modifié récemment, encore {minutes} min") };
                 return item;
             }
+            // Téléchargement fini, ou dossier qui ne bouge plus depuis un jour : il n'y aura pas de vidéo (logiciel, dossier vide…).
+            // Regardé de nouveau à chaque analyse : si une vidéo arrive, il est repris.
+            Settle::Vide if item.termine || older_than(path, Duration::from_secs(86_400)) => {
+                item.decision = Decision::Ignorer { raison: "aucune vidéo dedans".into() };
+                return item;
+            }
             Settle::Vide => {
                 item.decision = Decision::Attendre { raison: "aucune vidéo pour l'instant (fichiers pas encore arrivés)".into() };
                 return item;
@@ -1179,6 +1190,8 @@ mod tests {
         std::fs::write(d.join("a.nfo"), "info").unwrap();
         std::fs::write(d.join("S01E01.mkv"), "").unwrap();
         assert!(matches!(check_settled(&d, 0), Settle::Vide));
+        // resté ainsi longtemps, on n'attend plus (un logiciel, un dossier vide…)
+        assert!(older_than(&d, Duration::ZERO) && !older_than(&d, Duration::from_secs(3600)));
         // dès qu'une vraie vidéo est là, le dossier est prêt
         std::fs::write(d.join("S01E01.mkv"), "x").unwrap();
         assert!(matches!(check_settled(&d, 0), Settle::Pret));

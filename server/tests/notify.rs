@@ -212,6 +212,47 @@ async fn demande_traitee_avant_larrivee_linvite_est_prevenu_a_larrivee() {
     assert_eq!(wait(&log, "/push/g1", 2).await.len(), 2);
 }
 
+// Le titre demandé vient d'être rangé : l'invité l'apprend dès que le serveur de médias le montre, sans attendre le balayage.
+#[tokio::test]
+async fn titre_demande_range_linvite_est_prevenu_aussitot() {
+    let (f, log) = services().await;
+    let s = start(Opts { disabled: true, ..Default::default() }).await;
+    s.state.pushes.allow_origin(&f.base);
+    let phone = Phone::new(format!("{}/push/g1", f.base));
+    assert!(s.state.pushes.subscribe("g1", &phone.sub()["subscription"]));
+    let ask = |kind: &str, id: &str, title: &str, seasons: Vec<i64>| {
+        s.state.requests.add(kesal_findarr::requests::NewRequest { kind: kind.into(), tmdb_id: id.into(), title: title.into(), year: "2021".into(), poster: String::new(), note: String::new(), seasons }, "g1", "Sophie");
+    };
+    ask("movie", "438631", "Dune", vec![]);
+    ask("movie", "77", "Inconnu du serveur", vec![]);
+    ask("movie", "78", "Sans serveur", vec![]);
+    ask("tv", "9", "Une série", vec![2]);
+    let waits = [Duration::from_millis(30); 3];
+    let open = || s.state.requests.list().iter().filter(|r| r.open()).map(|r| r.title.clone()).collect::<Vec<_>>();
+    let note = |got: &[Got]| phone.open(&got.last().unwrap().body);
+
+    // Sans Plex ni Jellyfin : le rangement suffit pour un film, pas pour des saisons précises (elles ne sont peut-être pas complètes).
+    s.state.announce_filed("movie78", &waits).await;
+    s.state.announce_filed("tv9", &waits).await;
+    s.state.announce_filed("movie9", &waits).await; // même numéro que la série, mais un film : rien à voir
+    assert_eq!(note(&wait(&log, "/push/g1", 1).await)["body"], "« Sans serveur » est arrivé dans la bibliothèque.");
+    assert_eq!(open(), ["Une série", "Inconnu du serveur", "Dune"]);
+
+    // Avec un serveur : dès qu'il montre le film. Deux rangements de suite du même titre ne font qu'une annonce.
+    s.state.config.write().unwrap()["jellyfin"] = json!({ "url": f.base, "key": "K" });
+    tokio::join!(s.state.announce_filed("movie438631", &waits), s.state.announce_filed("movie438631", &waits));
+    let told = note(&wait(&log, "/push/g1", 2).await);
+    assert_eq!(told["title"], "C'est disponible !");
+    assert!(told["body"].as_str().unwrap().starts_with("Dune est maintenant sur"), "{told}");
+
+    // Le serveur ne le reconnaît toujours pas après tous les essais : il est quand même rangé.
+    s.state.announce_filed("movie77", &waits).await;
+    assert_eq!(note(&wait(&log, "/push/g1", 3).await)["body"], "« Inconnu du serveur » est arrivé dans la bibliothèque.");
+    assert_eq!(open(), ["Une série"]);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(wait(&log, "/push/g1", 3).await.len(), 3);
+}
+
 // « Télécharger dès que possible » : l'invité l'apprend tout de suite, puis quand le film (suivi sous son vrai numéro) est arrivé.
 #[tokio::test]
 async fn demande_confiee_au_telechargement_automatique_linvite_est_prevenu_deux_fois() {

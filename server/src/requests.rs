@@ -157,6 +157,11 @@ impl Requests {
         self.items.lock().unwrap().iter().filter(|r| r.open() || r.waiting).take(max).cloned().collect()
     }
 
+    /// Les demandes qui attendent encore ce titre (« movie438631 »).
+    pub fn expecting(&self, key: &str) -> Vec<Request> {
+        self.items.lock().unwrap().iter().filter(|r| (r.open() || r.waiting) && r.key() == key).cloned().collect()
+    }
+
     /// Les demandes dont le titre est arrivé sur le serveur de médias : celles en attente sont fermées (« traitée », marquée automatique).
     /// Renvoie (nombre de demandes fermées, demandes dont les invités sont à prévenir).
     pub fn close_present(&self, ids: &[String]) -> (usize, Vec<Request>) {

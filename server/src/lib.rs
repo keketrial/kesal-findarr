@@ -6,6 +6,7 @@ pub mod history;
 pub mod http;
 pub mod i18n;
 pub mod jellyfin;
+pub mod journal;
 pub mod matching;
 pub mod countries;
 pub mod mylist;

@@ -28,6 +28,9 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Instant;
 
 pub const MAX_BACKUPS: usize = 3;
+/// Le serveur de médias met un moment à voir un fichier qui vient d'être rangé : on regarde souvent au début, puis de moins en moins
+/// (secondes entre deux essais, 10 minutes en tout).
+const FILED_CHECKS: [u64; 6] = [10, 20, 30, 60, 180, 300];
 
 pub struct AppState {
     pub config: RwLock<Value>,
@@ -38,7 +41,10 @@ pub struct AppState {
     pub plex: Plex,
     pub jellyfin: Jellyfin,
     pub history: Arc<History>,
+    pub journal: crate::journal::Journal,
     pub requests: Requests,
+    /// Titres demandés qui viennent d'être rangés → numéro du dernier rangement (voir `announce_filed`).
+    pub filed: Mutex<std::collections::HashMap<String, u64>>,
     pub mylist: MyList,
     pub countries: Countries,
     pub plexlinks: PlexLinks,
@@ -144,7 +150,9 @@ impl AppState {
             plex: Plex::new(),
             jellyfin: Jellyfin::new(),
             history: Arc::new(History::new(dir("history.json", "HISTORY_FILE"))),
+            journal: crate::journal::Journal::new(dir("sessions.log", "SESSIONS_FILE")),
             requests: Requests::new(dir("requests.json", "REQUESTS_FILE")),
+            filed: Default::default(),
             mylist: MyList::new(dir("mylist.json", "MYLIST_FILE")),
             countries: Countries::new(dir("countries.json", "COUNTRIES_FILE")),
             plexlinks: PlexLinks::new(dir("plexlinks.json", "PLEXLINKS_FILE")),
@@ -262,6 +270,11 @@ impl AppState {
 
     pub fn cfg_num(&self, key: &str, default: f64) -> f64 {
         self.config.read().unwrap().get(key).map(js_num).filter(|n| !n.is_nan() && *n != 0.0).unwrap_or(default)
+    }
+
+    /// Le propriétaire a-t-il demandé à garder un journal de ses sessions ?
+    pub fn logs_sessions(&self) -> bool {
+        self.config.read().unwrap()["sessionLog"] == true
     }
 
     pub fn save_config(&self) -> std::io::Result<()> {
@@ -437,6 +450,44 @@ impl AppState {
         closed
     }
 
+    /// Un titre vient d'être rangé (« movie438631 ») : l'invité qui l'attendait est prévenu sans attendre le balayage des 10 minutes.
+    pub fn filed(self: &Arc<Self>, key: String) {
+        if self.requests.expecting(&key).is_empty() {
+            return;
+        }
+        let st = self.clone();
+        tokio::spawn(async move { st.announce_filed(&key, &FILED_CHECKS.map(std::time::Duration::from_secs)).await });
+    }
+
+    /// Prévient dès que le serveur de médias montre le titre. Sans serveur, ou s'il ne le reconnaît toujours pas à la fin, le rangement
+    /// suffit pour un titre entier ; des saisons précises, elles, doivent avoir été vues au complet.
+    pub async fn announce_filed(&self, key: &str, waits: &[std::time::Duration]) {
+        let turn = {
+            let mut filed = self.filed.lock().unwrap();
+            let n = filed.entry(key.to_string()).or_default();
+            *n += 1;
+            *n
+        };
+        if self.active_server().is_some() {
+            for w in waits {
+                tokio::time::sleep(*w).await;
+                if self.filed.lock().unwrap().get(key) != Some(&turn) {
+                    return; // un autre épisode du même titre vient d'être rangé : il prend la suite
+                }
+                self.plex.forget();
+                self.jellyfin.forget();
+                self.sweep_requests().await;
+                if self.requests.expecting(key).is_empty() {
+                    return;
+                }
+            }
+        }
+        let ids: Vec<String> = self.requests.expecting(key).into_iter().filter(|r| r.seasons.is_empty()).map(|r| r.id).collect();
+        for r in self.requests.close_present(&ids).1 {
+            self.tell_requesters(&r, t("C'est disponible !"), tf("« {title} » est arrivé dans la bibliothèque.", &[("title", &r.label())]));
+        }
+    }
+
     /// Pour chaque demande : ce qui est demandé est-il sur le serveur de médias ? Dans le doute (serveur ou TMDB injoignable) : non.
     pub async fn arrived(&self, list: &[crate::requests::Request]) -> Vec<bool> {
         let whole: Vec<Value> = list.iter().filter(|r| r.seasons.is_empty()).map(|r| r.item()).collect();
@@ -475,9 +526,20 @@ impl AppState {
         self.media_check(&q).await.ok().and_then(|m| m.get("haveEpisodes").and_then(|h| h.as_array().map(|a| a.iter().filter_map(as_i64).collect()))).unwrap_or_default()
     }
 
-    /// Note un envoi au client de téléchargement ; ce qu'on savait des demandes est à revérifier.
+    /// Note un envoi au client de téléchargement ; ce qu'on savait des demandes du même titre est à revérifier.
     pub fn log_sent(&self, entry: Value) {
+        let (key, name) = (js_str(&entry["key"]), js_str(&entry["name"]));
         self.history.add(entry);
+        if key.is_empty() {
+            return self.forget_checks(); // titre inconnu : dans le doute, toutes les demandes
+        }
+        let tag = format!(":{key}:");
+        let offers = |v: &Value| v["items"].as_array().is_some_and(|l| l.iter().any(|x| x["title"] == name.as_str()));
+        self.cache.lock().unwrap().retain(|k, (_, v)| !(k.starts_with("req:") && (k.contains(&tag) || offers(v))));
+    }
+
+    /// Les réponses gardées pour les demandes ne valent plus rien (réglages changés…).
+    pub fn forget_checks(&self) {
         self.cache.lock().unwrap().retain(|k, _| !k.starts_with("req:"));
     }
 
@@ -522,14 +584,17 @@ impl AppState {
 
     // ---- petit cache mémoire (5 min par défaut) : évite de réinterroger l'indexeur / Plex à chaque recherche
 
+    /// La réponse gardée, si elle a moins de `ttl_ms`.
+    pub fn known(&self, key: &str, ttl_ms: u64) -> Option<Value> {
+        self.cache.lock().unwrap().get(key).filter(|(at, _)| (at.elapsed().as_millis() as u64) < ttl_ms).map(|(_, v)| v.clone())
+    }
+
     pub async fn cached<F>(&self, key: &str, ttl_ms: u64, f: F) -> Res<Value>
     where
         F: std::future::Future<Output = Res<Value>>,
     {
-        if let Some((at, v)) = self.cache.lock().unwrap().get(key) {
-            if (at.elapsed().as_millis() as u64) < ttl_ms {
-                return Ok(v.clone());
-            }
+        if let Some(v) = self.known(key, ttl_ms) {
+            return Ok(v);
         }
         let v = f.await?;
         let mut c = self.cache.lock().unwrap();

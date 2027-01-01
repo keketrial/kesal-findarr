@@ -56,6 +56,8 @@ pub struct AppState {
     pub orders: crate::rangement::orders::Orders,
     /// Éléments en cours de rangement (évite les doubles clics) et file d'attente : une copie à la fois.
     pub busy: StdMutex<HashSet<String>>,
+    /// Rangements lancés qui attendent leur tour (« Tout ranger ») : ils n'attendent plus rien de personne.
+    pub queue: StdMutex<HashSet<String>>,
     pub gate: tokio::sync::Semaphore,
     /// Regroupement des dossiers de saison à la racine (essai à blanc puis validation).
     pub regroup: StdMutex<RegroupState>,
@@ -69,6 +71,8 @@ pub struct Follow {
     pub automatic: Box<dyn Fn() -> Vec<(bool, u64)> + Send + Sync>,
     /// Un de ces titres vient d'être copié dans la bibliothèque.
     pub ranged: Box<dyn Fn(&str) + Send + Sync>,
+    /// N'importe quel titre reconnu vient d'être rangé (série ?, numéro TMDB) : un invité l'attendait peut-être.
+    pub filed: Box<dyn Fn(bool, u64) + Send + Sync>,
     /// « Remplacer ma version » : fait (nombre de films ou d'épisodes), ou laissé au propriétaire (la raison).
     pub replaced: Box<dyn Fn(&str, Result<usize, &str>) + Send + Sync>,
 }
@@ -129,6 +133,7 @@ pub async fn build(cfg_path: PathBuf, data_dir: PathBuf) -> anyhow::Result<S> {
         ignores: crate::rangement::ignores::Ignores::load(&data_dir),
         orders: crate::rangement::orders::Orders::load(&data_dir),
         busy: StdMutex::new(HashSet::new()),
+        queue: StdMutex::new(HashSet::new()),
         gate: tokio::sync::Semaphore::new(1),
         regroup: StdMutex::new(RegroupState::default()),
         regroup_journal: crate::rangement::regroup::Journal::new(&data_dir),
@@ -201,11 +206,19 @@ pub fn default_config() -> Config {
 
 // ---------- état ----------
 
+/// Noms en cours de rangement, ou qui attendent leur tour.
+fn launched(st: &S) -> HashSet<String> {
+    let queue = st.queue.lock().unwrap().clone();
+    &queue | &st.busy.lock().unwrap()
+}
+
 async fn api_status(State(st): State<S>) -> R<Value> {
     let cfg = st.cfg.read().await;
     let items = st.items.read().await;
+    let busy = launched(&st);
     let mut counts = json!({"ranger":0,"doublon":0,"a_trier":0,"attendre":0,"ignorer":0,"fait":0});
-    for it in items.iter() {
+    // Ce qui est en train d'être rangé n'attend plus rien de personne : il ne compte plus (ni dans les pastilles), sans attendre la fin de la copie.
+    for it in items.iter().filter(|i| !busy.contains(&i.nom)) {
         let k = match it.decision {
             Decision::Ranger { .. } => "ranger",
             Decision::Doublon { .. } => "doublon",
@@ -228,7 +241,7 @@ async fn api_status(State(st): State<S>) -> R<Value> {
         "essai": cfg.essai,
         "auto_range": cfg.auto_range,
         "intervalle_min": cfg.scan_interval_min,
-        "en_cours": st.busy.lock().unwrap().len(),
+        "en_cours": busy.len(),
         "scanning": scanning,
         "dernier_scan": dernier,
         "erreur": erreur,
@@ -355,8 +368,14 @@ pub fn hide_ignored(ig: &crate::rangement::ignores::Ignores, items: Vec<Item>) -
 }
 
 async fn api_plan(State(st): State<S>) -> R<Value> {
-    let items = st.items.read().await;
-    Ok(Json(json!({ "items": &*items })))
+    let busy = launched(&st);
+    let mut items = json!(&*st.items.read().await);
+    for it in items.as_array_mut().into_iter().flatten() {
+        if it["nom"].as_str().is_some_and(|n| busy.contains(n)) {
+            it["en_cours"] = json!(true); // copie lancée : plus de bouton
+        }
+    }
+    Ok(Json(json!({ "items": items })))
 }
 
 // ---------- Simulation complète : tout ce qui se passerait, sans rien écrire ----------
@@ -1167,22 +1186,18 @@ async fn run_ready(st: S, only: Option<String>, test: bool, alone: bool) {
         .await
         .iter()
         .filter(|i| matches!(i.decision, Decision::Ranger { .. }) && only.as_ref().map_or(true, |n| &i.nom == n))
-        .cloned()
-        .collect();
-    for it in todo {
         // Un élément qui vient d'échouer n'est pas relancé à chaque analyse (rangement automatique) : une heure de pause.
         // Un clic de l'utilisateur (« Réessayer ») passe toujours.
-        if only.is_none() && st.history.last_error_age(&it.nom).map_or(false, |age| age < 3600) {
+        .filter(|i| only.is_some() || st.history.last_error_age(&i.nom).map_or(true, |age| age >= 3600))
+        .filter(|i| !(alone && st.history.undone(&i.nom)))
+        .cloned()
+        .collect();
+    st.queue.lock().unwrap().extend(todo.iter().map(|i| i.nom.clone()));
+    for it in todo {
+        let free = st.busy.lock().unwrap().insert(it.nom.clone());
+        st.queue.lock().unwrap().remove(&it.nom);
+        if !free {
             continue;
-        }
-        if alone && st.history.undone(&it.nom) {
-            continue;
-        }
-        {
-            let mut b = st.busy.lock().unwrap();
-            if !b.insert(it.nom.clone()) {
-                continue;
-            }
         }
         let _permit = st.gate.acquire().await;
         if still_listed(&st, &it).await {
@@ -1331,6 +1346,9 @@ async fn after_success(st: &S, cfg: &Config, it: &Item, cat: Option<Category>) {
         for (ok, msg) in notify::refresh(cfg, &sec, cat, &root).await {
             st.log(if ok { "info" } else { "erreur" }, msg);
         }
+    }
+    if let (Some(f), Some(r)) = (st.follow.get(), &it.reconnu) {
+        (f.filed)(r.media == crate::rangement::tmdb::Media::Tv, r.tmdb_id);
     }
     let titre = it.reconnu.as_ref().map(|r| r.titre.as_str()).unwrap_or(&it.nom);
     if let Err(e) = notify::home_assistant(cfg, &sec, &crate::rangement::lang::phrase("Nouveau média rangé"), titre).await {
@@ -1702,9 +1720,24 @@ mod tests {
             }
         };
         *st.items.write().await = vec![film("Suivi.2020.mkv", 1), film("Autre.2020.mkv", 2)];
+        // Pendant la copie, l'élément ne compte plus « à ranger » et n'a plus de bouton.
+        let a_ranger = || async { api_status(State(st.clone())).await.unwrap().0["compteurs"]["ranger"].as_u64().unwrap() };
+        assert_eq!(a_ranger().await, 2);
+        st.busy.lock().unwrap().insert("Suivi.2020.mkv".into());
+        assert_eq!(a_ranger().await, 1);
+        // « Tout ranger » : ceux qui attendent leur tour derrière une copie non plus.
+        st.queue.lock().unwrap().insert("Autre.2020.mkv".into());
+        let s = api_status(State(st.clone())).await.unwrap().0;
+        assert_eq!((s["compteurs"]["ranger"].as_u64(), s["en_cours"].as_u64()), (Some(0), Some(2)));
+        st.queue.lock().unwrap().clear();
+        let plan = api_plan(State(st.clone())).await.unwrap().0;
+        assert_eq!((&plan["items"][0]["en_cours"], &plan["items"][1]["en_cours"]), (&json!(true), &Value::Null));
+        st.busy.lock().unwrap().clear();
         let told = Arc::new(StdMutex::new(Vec::<String>::new()));
         let told2 = told.clone();
-        let _ = st.follow.set(Follow { automatic: Box::new(|| vec![(false, 1), (true, 2)]), ranged: Box::new(move |t| told2.lock().unwrap().push(t.into())), replaced: Box::new(|_, _| {}) });
+        let filed = Arc::new(StdMutex::new(Vec::<(bool, u64)>::new()));
+        let filed2 = filed.clone();
+        let _ = st.follow.set(Follow { automatic: Box::new(|| vec![(false, 1), (true, 2)]), ranged: Box::new(move |t| told2.lock().unwrap().push(t.into())), filed: Box::new(move |tv, id| filed2.lock().unwrap().push((tv, id))), replaced: Box::new(|_, _| {}) });
         run_followed(st.clone()).await;
         assert!(films.join("Suivi.2020.mkv").exists(), "le titre suivi est rangé");
         assert!(!films.join("Autre.2020.mkv").exists(), "le reste attend (une série n'est pas un film du même numéro)");
@@ -1729,6 +1762,8 @@ mod tests {
         *st.items.write().await = vec![perdu];
         run_followed(st.clone()).await;
         assert_eq!(told.lock().unwrap().len(), 1, "seule une vraie copie est annoncée");
+        // l'invité qui attendait le titre le sait pour chaque rangement réussi : tout seul ou sur un clic, jamais après un échec
+        assert_eq!(*filed.lock().unwrap(), vec![(false, 1), (false, 1)]);
     }
 
     /// « Remplacer ma version » : de la demande à la fin, avec les fiches TMDB déjà en cache (aucun appel réseau).
@@ -1771,7 +1806,7 @@ mod tests {
         }
         let told = Arc::new(StdMutex::new(Vec::<String>::new()));
         let told2 = told.clone();
-        let _ = st.follow.set(Follow { automatic: Box::new(Vec::new), ranged: Box::new(|_| {}), replaced: Box::new(move |t, r| told2.lock().unwrap().push(format!("{t} {}", r.map(|n| n.to_string()).unwrap_or_else(|_| "non".into())))) });
+        let _ = st.follow.set(Follow { automatic: Box::new(Vec::new), ranged: Box::new(|_| {}), filed: Box::new(|_, _| {}), replaced: Box::new(move |t, r| told2.lock().unwrap().push(format!("{t} {}", r.map(|n| n.to_string()).unwrap_or_else(|_| "non".into())))) });
         let order = |id: u64, tv: bool, nom: &str| st.orders.add(Order { id: format!("h{id}"), noms: vec![nom.into()], tv, tmdb_id: id, titre: format!("T{id}"), t: now(), motif: String::new(), echecs: 0 });
         let scan = || run_scan(st.clone());
 

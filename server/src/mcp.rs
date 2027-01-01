@@ -1306,7 +1306,10 @@ pub async fn findarr_call(api: &Api, name: &str, args: &Map<String, Value>) -> R
             let status = arg_str(args, "status")?;
             if let Some(s) = status { if !["pending", "follow", "done", "declined"].contains(&s) { return Err("'status' must be pending, follow, done or declined".into()); } }
             let r = api.get("/api/requests", &[]).await?;
-            let items: Vec<Value> = r["items"].as_array().map(|a| a.iter().filter(|x| status.map_or(true, |s| x["status"] == s)).cloned().collect()).unwrap_or_default();
+            let items: Vec<Value> = r["items"].as_array().map(|a| a.iter().filter(|x| status.map_or(true, |s| x["status"] == s)).cloned().map(|mut x| {
+                x.as_object_mut().map(|o| o.shift_remove("check")); // réservé à l'écran : présent ou non selon l'heure
+                x
+            }).collect()).unwrap_or_default();
             Ok(cap(pretty(&json!({"count": items.len(), "items": items})), 10000))
         }
         "findarr_request_set" => {

@@ -135,6 +135,7 @@
  "Adresse d'indexeur de secours invalide (elle commence par http:// ou https://).": "Invalid backup indexer address (it starts with http:// or https://).",
  "C'est disponible !": "It's available!",
  "{title} est maintenant sur {srv}.": "{title} is now on {srv}.",
+ "« {title} » est arrivé dans la bibliothèque.": "“{title}” has arrived in the library.",
  "Téléchargement lancé": "Download started",
  "Demande refusée": "Request declined",
  "Votre demande « {title} » a été refusée.": "Your request for “{title}” was declined.",

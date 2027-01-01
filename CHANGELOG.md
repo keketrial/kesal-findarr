@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.6.0
+
+- **Rangement : la pastille part dès que vous cliquez sur « Ranger »**, sans attendre la fin de la copie. Un élément en cours de copie est marqué « Copie en cours… » et n'a plus de bouton.
+- **Rangement : la pastille de l'onglet « Détail » ne compte plus que ce qui est à ranger.** Elle comptait aussi les doublons et les transferts, et ne retombait donc jamais à zéro.
+- **Un téléchargement sans vidéo** (logiciel, dossier vide depuis un jour) n'est plus affiché comme un transfert en cours.
+- **Journal de mes sessions** (⚙️ Réglages, désactivé par défaut) : boutons touchés, écrans, messages et erreurs, avec l'heure, pour comprendre un bug après coup. Il reste sur votre serveur, et ne contient ni ce qui est tapé, ni les mots de passe, ni les invités.
+- **Demandes : fini la recherche à chaque rechargement de la page.** La réponse de l'indexeur est gardée 30 minutes et s'affiche tout de suite, avec l'heure de la vérification. « 🔄 Vérifier maintenant » la refait quand vous voulez.
+- **Invités prévenus dès que leur demande est rangée** : le message « C'est disponible ! » part dès que Plex ou Jellyfin montre le titre, et non plus jusqu'à 10 minutes après. Sans Plex ni Jellyfin, il part au rangement (avant, il ne partait jamais).
+- **Invités : une fenêtre explique comment activer les notifications**, selon l'appareil : un seul bouton sur Android et ordinateur, les étapes à suivre sur iPhone et iPad. Elle s'affiche à l'ouverture de l'appli ou après une demande, jamais si c'est déjà fait ; « Plus tard » la repousse d'une semaine, trois fois au plus. Le bouton est aussi sous la demande envoyée.
+- Quand un téléchargement part, seule la demande de ce titre est revérifiée, et non toute la liste. Changer les réglages ou les préférences de téléchargement automatique relance bien la vérification.
+
 ## 2.5.0
 
 **Demandes : la bonne réponse en un clic.** Avant, chaque demande d'invité proposait « Pas dispo : télécharger dès la sortie », même quand le titre était déjà en ligne : il fallait ouvrir la fiche pour le savoir.

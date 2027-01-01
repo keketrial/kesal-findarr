@@ -116,13 +116,22 @@ pub async fn gate(State(st): S, ConnectInfo(peer): ConnectInfo<SocketAddr>, mut 
     let path = req.uri().path().to_string();
     let cookie = req.headers().get(header::COOKIE).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     let authorization = req.headers().get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let agent = req.headers().get(header::USER_AGENT).and_then(|v| v.to_str().ok()).map(crate::journal::device).unwrap_or("?");
     let ctx = crate::net::context(&st.trust, req.headers(), &peer);
     let mut resp = match st.auth.guard(&method, &path, &cookie, &authorization) {
         Verdict::Deny(r) => reply(r),
         Verdict::Pass(who) => {
+            // Journal des sessions : les actions du propriétaire et ce qui échoue (ni les invités, ni l'assistant par MCP, ni le contenu envoyé).
+            let noted = path.starts_with("/api/") && path != "/api/journal" && authorization.is_empty() && !is_guest(&who) && st.logs_sessions();
             req.extensions_mut().insert(who);
             req.extensions_mut().insert(ctx);
-            next.run(req).await
+            let begin = std::time::Instant::now();
+            let resp = next.run(req).await;
+            let code = resp.status().as_u16();
+            if noted && (method != "GET" || code >= 400) {
+                st.journal.add(agent, &[(0, "serveur".into(), format!("{method} {path} → {code} ({} ms)", begin.elapsed().as_millis()))]);
+            }
+            resp
         }
     };
     let h = resp.headers_mut();
@@ -183,6 +192,7 @@ pub fn router(st: Arc<AppState>) -> Router {
         // demandes et « Ma liste »
         .route("/api/requests", get(requests_list).post(requests_add))
         .route("/api/requests/mine", get(requests_mine))
+        .route("/api/journal", get(journal_read).post(journal_write).delete(journal_clear))
         .route("/api/requests/mine/seen", post(requests_seen))
         .route("/api/requests/:id", post(requests_set).delete(requests_remove))
         .route("/api/requests/:id/check", get(requests_check))
@@ -474,6 +484,7 @@ async fn post_config(State(st): S, Body(mut body): Body) -> Response {
         }
     }
     *st.health.lock().unwrap() = None;
+    st.forget_checks(); // autre indexeur, autre serveur… : on regardera de nouveau
     st.apply_settings();
     match st.save_config() {
         Ok(()) => {
@@ -524,7 +535,7 @@ async fn get_config(State(st): S, Extension(me): Me) -> Response {
         "rangement": st.rangement.get().is_some(),
         "docker": crate::port::in_docker(), "port": Some(st.port.lock().unwrap()).filter(|p| p.editable).map(|p| p.current),
         "tmdbKeySet": set("tmdb.key"), "lang": i18n::get_lang(),
-        "speed": speed, "processingTime": processing
+        "speed": speed, "processingTime": processing, "sessionLog": st.logs_sessions()
     }))
 }
 
@@ -1310,6 +1321,7 @@ async fn watch_remove(State(st): S, Path(key): Path<String>) -> Response {
 
 async fn watch_prefs(State(st): S, Body(b): Body) -> Response {
     st.watcher().set_prefs(&b);
+    st.forget_checks();
     json_res(st.watcher().list())
 }
 
@@ -1321,6 +1333,35 @@ async fn watch_enabled(State(st): S, Body(b): Body) -> Response {
 async fn watch_run(State(st): S) -> Response {
     st.watcher().run_once(true).await;
     json_res(st.watcher().list())
+}
+
+// ------------------------------------------------------------------ journal des sessions du propriétaire
+
+/// { on } : l'activer ou non. { events: [{ ago, k, d }] } : ce que la page a vu (ignoré s'il est coupé).
+async fn journal_write(State(st): S, headers: axum::http::HeaderMap, Body(b): Body) -> Response {
+    if let Some(on) = b["on"].as_bool() {
+        st.config.write().unwrap()["sessionLog"] = json!(on);
+        if let Err(e) = st.save_config() {
+            return err(StatusCode::INTERNAL_SERVER_ERROR, tf("Écriture de la configuration impossible : {msg}", &[("msg", &e)]));
+        }
+    }
+    let on = st.logs_sessions();
+    if let Some(l) = b["events"].as_array().filter(|_| on) {
+        let agent = headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or("");
+        let events: Vec<_> = l.iter().take(200).map(|e| (e["ago"].as_i64().unwrap_or(0), js_str(&e["k"]), js_str(&e["d"]))).collect();
+        st.journal.add(crate::journal::device(agent), &events);
+    }
+    json_res(json!({ "on": on }))
+}
+
+async fn journal_read(State(st): S) -> Response {
+    let h = [(header::CONTENT_TYPE, "text/plain; charset=utf-8"), (header::CONTENT_DISPOSITION, "attachment; filename=\"findarr-sessions.txt\""), (header::CACHE_CONTROL, "no-store")];
+    (h, st.journal.text()).into_response()
+}
+
+async fn journal_clear(State(st): S) -> Response {
+    st.journal.clear();
+    json_res(json!({ "on": st.logs_sessions() }))
 }
 
 // ------------------------------------------------------------------ demandes des invités + « Ma liste »
@@ -1394,7 +1435,14 @@ async fn requests_list(State(st): S) -> Response {
     requests_view(&st)
 }
 
-/// Les demandes, avec ce que le suivi automatique dit des titres qui lui sont confiés.
+/// Une demande n'est pas recherchée deux fois chez l'indexeur en moins de 30 minutes (sauf « Vérifier maintenant »).
+const CHECK_MS: u64 = 30 * 60 * 1000;
+
+fn check_key(st: &AppState, r: &crate::requests::Request) -> String {
+    format!("req:{}:{}:{:?}:{}", i18n::get_lang(), r.key(), r.seasons, st.watcher().asks(&r.key()))
+}
+
+/// Les demandes, avec ce que le suivi automatique dit des titres qui lui sont confiés, et la dernière vérification si elle est récente.
 fn requests_view(st: &AppState) -> Response {
     let items: Vec<Value> = st
         .requests
@@ -1405,6 +1453,10 @@ fn requests_view(st: &AppState) -> Response {
             if r.status == "follow" {
                 v["note"] = json!(st.watcher().note(&r.key()));
             }
+            if let Some(mut c) = Some(r).filter(|r| r.open()).and_then(|r| st.known(&check_key(st, r), CHECK_MS)) {
+                c["paused"] = json!(!st.watcher().enabled());
+                v["check"] = c;
+            }
             v
         })
         .collect();
@@ -1412,19 +1464,21 @@ fn requests_view(st: &AppState) -> Response {
 }
 
 /// Ce titre est-il disponible maintenant ? Avec la version à prendre, pour répondre à la demande sans ouvrir la fiche.
-async fn requests_check(State(st): S, Path(id): Path<String>) -> Response {
+/// ?fresh=1 : redemander à l'indexeur même si la réponse est récente.
+async fn requests_check(State(st): S, Path(id): Path<String>, q: Q) -> Response {
     let Some(r) = st.requests.get(&id) else { return err(StatusCode::NOT_FOUND, t("Introuvable")) };
     let want = st.watcher().asks(&r.key());
-    let key = format!("req:{}:{}:{:?}:{want}", i18n::get_lang(), r.key(), r.seasons);
+    let key = check_key(&st, &r);
+    let ttl = if q.get("fresh").is_some() { 0 } else { CHECK_MS };
     let st2 = st.clone();
     let found = st
-        .cached(&key, 10 * 60 * 1000, async move {
+        .cached(&key, ttl, async move {
             let f = demand::check(&st2, &r).await?;
             let bytes: f64 = f.items.iter().map(|x| x.size).sum();
             Ok(json!({
                 "state": f.state, "items": f.items.iter().map(|x| describe(&st2, x)).collect::<Vec<_>>(), "sizeGB": format!("{:.2}", bytes / 1024f64.powi(3)),
                 "episodes": f.episodes, "missing": f.missing, "more": f.more, "low": f.low, "cam": f.cam,
-                "date": f.date, "originalTitle": f.original, "want": want
+                "date": f.date, "originalTitle": f.original, "want": want, "at": now_ms()
             }))
         })
         .await;

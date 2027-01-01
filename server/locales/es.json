@@ -135,6 +135,7 @@
  "Adresse d'indexeur de secours invalide (elle commence par http:// ou https://).": "Dirección de indexador de respaldo no válida (empieza por http:// o https://).",
  "C'est disponible !": "¡Ya está disponible!",
  "{title} est maintenant sur {srv}.": "{title} ya está en {srv}.",
+ "« {title} » est arrivé dans la bibliothèque.": "«{title}» ha llegado a la biblioteca.",
  "Téléchargement lancé": "Descarga iniciada",
  "Demande refusée": "Solicitud rechazada",
  "Votre demande « {title} » a été refusée.": "Tu solicitud de «{title}» ha sido rechazada.",

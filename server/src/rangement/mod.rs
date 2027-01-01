@@ -33,13 +33,14 @@ pub async fn init(app: &Arc<crate::state::AppState>) {
     match api::build(dir.join("config.toml"), dir).await {
         Ok(st) => {
             reprendre(app, &st).await;
-            let (a, b, c) = (app.clone(), app.clone(), app.clone());
+            let (a, b, c, d) = (app.clone(), app.clone(), app.clone(), app.clone());
             let _ = st.follow.set(api::Follow {
                 automatic: Box::new(move || a.watcher().automatic()),
                 ranged: Box::new(move |title| {
                     use crate::pushes::{Event, Note};
                     b.pushes.owner(Event::Follow, Note { title: crate::i18n::t("Disponible dans la bibliothèque"), body: title.to_string(), url: "/" });
                 }),
+                filed: Box::new(move |tv, id| d.filed(format!("{}{id}", if tv { "tv" } else { "movie" }))),
                 replaced: Box::new(move |title, r| {
                     use crate::i18n::{t, tf};
                     use crate::pushes::{Event, Note};

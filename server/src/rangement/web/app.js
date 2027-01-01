@@ -14,6 +14,7 @@ async function api(path, opts) {
 }
 let toastT;
 function toast(msg) {
+  note(`message « ${msg} »`);
   const el = $("#toast"); el.textContent = msg; el.classList.add("show");
   clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove("show"), 3200);
 }
@@ -50,6 +51,15 @@ const short = (p, n = 70) => { p = String(p); return p.length > n ? "…" + p.sl
 const Q = new URLSearchParams(location.search);
 const EMBED = Q.has("embed");
 const toParent = (m) => { try { parent.postMessage(Object.assign({ kesalRangement: true }, m), location.origin); } catch (e) {} };
+// Journal des sessions : l'appli qui nous affiche le note s'il est activé, sinon elle l'ignore. Jamais ce qui est tapé au clavier.
+const note = (d) => { if (EMBED) toParent({ journal: String(d).slice(0, 300) }); };
+document.addEventListener("click", (e) => {
+  const el = e.target.closest && e.target.closest("button, a, summary, select"); if (!el) return;
+  const nom = ["run", "replace", "fix", "ignore", "test", "delete"].map((k) => el.dataset[k]).find(Boolean);
+  note(`clic « ${el.tagName === "SELECT" ? "…" : (el.getAttribute("aria-label") || el.innerText || el.title || "").replace(/\s+/g, " ").trim().slice(0, 80)} »${nom ? " · " + nom : ""}`);
+}, true);
+addEventListener("error", (e) => note(`erreur ${e.message} (${e.lineno})`));
+addEventListener("unhandledrejection", (e) => note(`erreur ${(e.reason && e.reason.message) || e.reason}`));
 // Les réglages du Rangement ne sont pas un onglet d'ici : ils sont dans ⚙️ Réglages de l'appli, avec tous les autres (un seul endroit).
 const TABS = [
   ["accueil", "tab_home"], ["simulation", "tab_sim"], ["plan", "tab_plan"], ["trier", "tab_sort"], ["historique", "tab_history"],
@@ -89,7 +99,8 @@ async function setMode(m) {
 function counts() { return (S.status && S.status.compteurs) || {}; }
 function renderTabs() {
   const c = counts();
-  const badge = { plan: (c.ranger || 0) + (c.doublon || 0) + (c.attendre || 0), trier: c.a_trier || 0 };
+  // Seulement ce qui attend un geste : un doublon ou un transfert en cours ne demande rien (et la pastille ne partirait jamais).
+  const badge = { plan: c.ranger || 0, trier: c.a_trier || 0 };
   $("#tabs").innerHTML = TABS.map(([id, k]) =>
     `<a href="#/${id}" class="${S.view === id ? "on" : ""}">${t(k)}${badge[id] ? `<span class="n">${badge[id]}</span>` : ""}</a>`).join("")
     + `<a href="#/reglages" data-app-settings>⚙️ ${t("tab_settings")}</a>`;
@@ -97,8 +108,14 @@ function renderTabs() {
 async function refreshStatus() {
   let fresh; try { fresh = await api("/api/rangement/status"); } catch (e) { return; }
   const sig = (x) => x && JSON.stringify([x.compteurs, x.essai, x.auto_range, x.tmdb_ok, x.entrees, x.destinations, x.plex, x.jellyfin, x.dernier_scan, x.erreur, x.films_connus, x.choix_retenus]);
-  const changed = sig(fresh) !== sig(S.status);
-  S.status = fresh;
+  let changed = sig(fresh) !== sig(S.status);
+  const before = S.status; S.status = fresh;
+  if (before && JSON.stringify([before.compteurs, before.en_cours]) !== JSON.stringify([fresh.compteurs, fresh.en_cours])) {
+    toParent({ changed: true });
+    note(`compteurs ${JSON.stringify(fresh.compteurs)} · en cours ${fresh.en_cours}`);
+  }
+  // Une copie lancée avant l'ouverture de cette page (ou par le mode Auto) vient de finir : la liste est relue.
+  if (before && fresh.en_cours < before.en_cours && !S.pending.size) { await loadPlan(); invalidate("historique"); changed = true; }
   if (changed) { invalidate("accueil", "plan", "trier"); if (S.status && document.getElementById("v-" + S.view) && ["accueil", "plan", "trier"].includes(S.view) && !S._busyRender) { S._busyRender = true; render().finally(() => { S._busyRender = false; }); } }
   const st = S.status;
   if (st.version) { const v = $("#ver"); v.textContent = "v" + st.version; v.hidden = false; }
@@ -290,6 +307,7 @@ function itemCard(it, opts = {}) {
     case "fait": tags.unshift(`<span class="tag ok">✓ ${tr`Rangé`}</span>`); detail = `<span class="path mono">→ ${esc(short(d.vers, 90))}</span>`; break;
   }
   const real = S.status && !S.status.essai;
+  if (it.en_cours) { tags.unshift(`<span class="tag info"><span class="spin"></span>${tr`Copie en cours…`}</span>`); opts = Object.assign({}, opts, { noActions: true }); }
   const canRun = d.decision === "ranger";
   const canDelete = d.decision === "ranger" || d.decision === "a_trier";
   const dest = canRun && r && (S.dests || []).length > 1 ? `<label class="dest-pick">${tr`Ranger dans`}${C}
@@ -305,17 +323,21 @@ function itemCard(it, opts = {}) {
 }
 // Après un clic « Ranger » / « Essayer » : la carte disparaît tout de suite (la suivante vient sous la souris, plus de curseur bloqué),
 // puis on attend la fin réelle du travail avant de relire la liste.
+// `nom` : un élément, ou plusieurs (« Tout ranger »).
 S.pending = new Set();
 function launched(b, nom, msg, extra) {
-  S.pending.add(nom);
+  const noms = [].concat(nom);
+  noms.forEach((x) => S.pending.add(x));
   const card = b.closest(".item, .card"); if (card && S.view === "plan") card.remove();
+  if (noms.length > 1) { invalidate("plan"); render(); }
   toast(msg);
-  const finish = async () => { S.pending.delete(nom); await loadPlan(); invalidate("accueil", "plan", "trier", "historique", ...extra); await refreshStatus(); render(); };
+  setTimeout(refreshStatus, 250); // la pastille baisse tout de suite, pas à la fin de la copie
+  const finish = async () => { noms.forEach((x) => S.pending.delete(x)); await loadPlan(); invalidate("accueil", "plan", "trier", "historique", ...extra); await refreshStatus(); render(); };
   let n = 0;
   const poll = async () => {
     n++;
     try { await refreshStatus(); } catch (e) { /* on réessaie */ }
-    if ((S.status && S.status.en_cours === 0 && n >= 2) || n > 300) return finish();
+    if ((S.status && S.status.en_cours === 0 && n >= 2) || n > 10800) return finish(); // une grosse série peut prendre des heures
     setTimeout(poll, 2000);
   };
   setTimeout(poll, 1500);
@@ -354,9 +376,10 @@ async function vPlan(v) {
   const cote = S.ignores.length;
   if (S.filter === "cote") return vAside(v, c, order, cote);
   const list = S.items.filter((i) => decisionOf(i) === S.filter && !S.pending.has(i.nom));
+  const todo = list.filter((i) => !i.en_cours);
   v.innerHTML = `<h2>${tr`Détail`} ${helpBtn("attente")}</h2><p class="lead">${tr`Ce que l'appli ferait de chaque élément arrivé. Rien n'est exécuté.`}</p>
     <div class="chips">${order.map((k) => `<button class="chip ${S.filter === k ? "on" : ""}" data-f="${k}">${k === "fait" ? tr("Rangés") : t("d_" + k)} (${c[k] || 0})</button>`).join("")}${cote ? `<button class="chip" data-f="cote">${tr`Mis de côté`} (${cote})</button>` : ""}
-      ${real && S.filter === "ranger" && list.length ? `<button class="btn small primary" id="runAll" style="margin-left:auto">${tr`Tout ranger`} (${list.length})</button>` : ""}
+      ${real && S.filter === "ranger" && todo.length ? `<button class="btn small primary" id="runAll" style="margin-left:auto">${tr`Tout ranger`} (${todo.length})</button>` : ""}
       ${S.filter === "doublon" && list.length ? `<button class="btn small" id="ignAll" style="margin-left:auto" title="${tr`Ne plus proposer les doublons actuels. Rien n'est déplacé ni supprimé.`}">${tr`Ignorer tous les doublons`} (${list.length})</button>` : ""}</div>
     ${S.items.length === 0 ? `<div class="empty"><b>${tr`Rien à afficher`}</b>${tr`Lancez une analyse avec le bouton en haut à droite.`}</div>` :
       list.length === 0 ? `<div class="empty"><b>${tr`Aucun élément dans cette catégorie`}</b></div>` : list.map((i) => itemCard(i)).join("")}`;
@@ -370,9 +393,9 @@ async function vPlan(v) {
   };
   const ra = $("#runAll");
   if (ra) ra.onclick = async () => {
-    if (!confirm(tr`Ranger les ${list.length} élément(s) « À ranger » ? Chaque rangement pourra être annulé depuis l'Historique.`)) return;
+    if (!confirm(tr`Ranger les ${todo.length} élément(s) « À ranger » ? Chaque rangement pourra être annulé depuis l'Historique.`)) return;
     ra.disabled = true;
-    try { await api("/api/rangement/run", { method: "POST", body: {} }); toast(tr("Rangement lancé…")); setTimeout(async () => { await loadPlan(); invalidate("accueil", "plan", "trier", "historique"); await refreshStatus(); render(); }, 3000); } catch (e) { toast(e.message); ra.disabled = false; }
+    try { await api("/api/rangement/run", { method: "POST", body: {} }); launched(ra, todo.map((i) => i.nom), tr("Rangement lancé…"), []); } catch (e) { toast(e.message); ra.disabled = false; }
   };
 }
 
