@@ -73,8 +73,17 @@
 </ol>
 <p>Si el usuario se rechaza varias veces, qBittorrent bloquea la dirección unos minutos: espere antes de reintentar.</p>
 
-<h3 id="regroupement">Agrupación de series</h3>
-<p>Una temporada colocada tal cual en la raíz de la biblioteca (<code>Titulo.S01.MULTi.1080p-GRUPO</code>) no está en una carpeta de serie. Cuando llega una temporada posterior, va a una verdadera carpeta <code>Título (Año)/</code> creada al lado. La pestaña <b>Agrupación</b> prepara, <b>como simulación</b>, el traslado de las temporadas antiguas a esa misma carpeta, con el árbol exacto. Usted valida serie por serie (modo Manual). No se renombra ni elimina nada, y cada agrupación se anula con un clic. Plex o Jellyfin vuelven a leer la serie: el historial de reproducción de esos episodios puede perderse.</p>
+<h3 id="regroupement">Ordenar sus series</h3>
+<p>Una serie, una sola carpeta, con el nombre de TMDB: <code>Título (Año)/</code>. Es lo que Plex y Jellyfin reconocen mejor, y ahí guarda la aplicación las nuevas temporadas. La pestaña <b>Ordenar</b> analiza toda su biblioteca, <b>sin modificar nada</b>, y clasifica lo que propone:</p>
+<ul>
+  <li><b>Varias carpetas para la misma serie</b>: se reúnen en una sola.</li>
+  <li><b>Temporadas sueltas</b> (<code>Titulo.S01.MULTi.1080p-GRUPO</code> en la raíz): cada una va a la carpeta de su serie.</li>
+  <li><b>Carpetas por renombrar</b>: la carpeta toma el título y el año de TMDB.</li>
+  <li><b>Para mirar con más atención</b>: algo no cuadra (año, los mismos episodios dos veces, Plex o Jellyfin no coinciden). Acéptelas una por una.</li>
+  <li><b>No reconocidas</b>: «Elegir la serie…» indica la ficha correcta, y el análisis se repite.</li>
+</ul>
+<p>Usted acepta serie por serie, o por grupo con «Corregir todo» (modo Manual o Auto). Las carpetas de temporada y los archivos conservan su nombre, no se elimina nada, y cada serie se deshace con un clic. Una carpeta que su cliente de descargas todavía comparte se deja tal cual. Plex o Jellyfin vuelven a leer estas carpetas: el historial de reproducción de algunos episodios puede perderse. Pruebe primero con una sola serie.</p>
+<p><b>Al organizar</b>, es automático: cuando llega la temporada 2 y la temporada 1 está suelta en la raíz, ambas acaban en la misma carpeta. La ficha del elemento lo anuncia antes de que usted valide.</p>
 
 <h3 id="docker">Docker</h3><span id="securite"></span><span id="mcp"></span>
 <p>La aplicación solo ve las carpetas montadas en su contenedor. Monte <b>una sola carpeta superior</b> que contenga las descargas <i>y</i> la biblioteca: la copia es entonces instantánea y no ocupa más espacio. Con dos montajes separados, cada archivo se copia entero, aunque sea el mismo disco.</p>

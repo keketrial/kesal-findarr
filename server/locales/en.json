@@ -174,5 +174,8 @@
  "« {title} » est en cours de téléchargement.": "“{title}” is being downloaded.",
  "Nouvelle saison disponible": "New season available",
  "Nouvelles saisons disponibles": "New seasons available",
- "{title} : saison {n}": "{title}: season {n}"
+ "{title} : saison {n}": "{title}: season {n}",
+ "Refusé : cette demande ne vient pas de la page de l'appli.": "Refused: this request does not come from the app's own page.",
+ "Trop de connexions en même temps : réessayez dans un instant.": "Too many sign-ins at the same time: try again in a moment.",
+ "Sans mot de passe (AUTH=off), l'appli ne répond pas sous le nom « {host} ». Ajoutez-le à la variable ALLOWED_HOSTS, ou TRUST_PROXY=1 si un proxy est devant.": "Without a password (AUTH=off), the app does not answer under the name “{host}”. Add it to the ALLOWED_HOSTS variable, or set TRUST_PROXY=1 if a proxy is in front."
 }

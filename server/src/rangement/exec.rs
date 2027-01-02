@@ -857,6 +857,24 @@ impl History {
     pub fn get(&self, id: &str) -> Option<Entry> {
         self.entries.lock().unwrap().iter().find(|e| e.id == id).cloned()
     }
+    /// Des dossiers de la bibliothèque ont changé de place ou de nom : l'historique les suit (sinon un rangement ne pourrait
+    /// plus être annulé, et l'élément serait proposé une deuxième fois).
+    pub fn suivre(&self, paires: &[crate::rangement::regroup::Paire]) {
+        let mut v = self.entries.lock().unwrap();
+        let mut change = false;
+        for e in v.iter_mut() {
+            let dst = e.fichiers.iter_mut().map(|f| &mut f.dst);
+            for p in dst.chain(e.dossiers_crees.iter_mut()).chain(e.remplaces.iter_mut().map(|r| &mut r.origine)).chain([&mut e.vers]) {
+                if let Some(n) = crate::rangement::regroup::suivre(p, paires) {
+                    *p = n;
+                    change = true;
+                }
+            }
+        }
+        if change {
+            self.save(&v);
+        }
+    }
     pub fn set_status(&self, id: &str, statut: &str, motif: &str) {
         let mut v = self.entries.lock().unwrap();
         if let Some(e) = v.iter_mut().find(|e| e.id == id) {

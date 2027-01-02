@@ -114,7 +114,7 @@ fn literals(src: &str) -> Vec<String> {
 }
 
 /// Morceaux de messages : la phrase complète est dans le dictionnaire (et vérifiée dans rangement/lang.rs).
-const FRAGMENTS: [&str; 4] = ["{0} {1}/   ← déplacé depuis {2}/", ", et {0} épisode(s) manquant(s) ajouté(s)", "bibliothèque {0} : {1} (disque démonté ?)", "déjà présent (la nouvelle version"];
+const FRAGMENTS: [&str; 4] = ["{0} {1}{2}   ← déplacé depuis {3}/", ", et {0} épisode(s) manquant(s) ajouté(s)", "bibliothèque {0} : {1} (disque démonté ?)", "déjà présent (la nouvelle version"];
 
 /// L'onglet Rangement : l'écran (tr`…`, tr("…"), data-tr) et les messages du moteur, qui n'appellent pas t() mais sont traduits à l'envoi.
 #[test]
@@ -168,7 +168,7 @@ fn rangement_tous_les_textes_sont_traduits() {
     let french = Regex::new(r"(?i)[éèêàçùî«]|\b(le|la|les|un|une|des|du|de|pas|aucun|aucune|est|dans|sur|voir)\b").unwrap();
     let skip = Regex::new(r"^\[|^[a-z_./{}0-9 -]*$|^/|=|https?://|dictionnaire|^expression|illisible \(\{0\}\) : conservé|non enregistré|impossible : \{0\}$").unwrap();
     let mut missing = vec![];
-    for f in ["api.rs", "plan.rs", "exec.rs", "naming.rs", "notify.rs", "qbit.rs", "regroup.rs", "replace.rs", "tmdb.rs", "config.rs"] {
+    for f in ["api.rs", "plan.rs", "exec.rs", "naming.rs", "notify.rs", "qbit.rs", "regroup.rs", "replace.rs", "serveur.rs", "tmdb.rs", "config.rs"] {
         for l in literals(&std::fs::read_to_string(root.join("src/rangement").join(f)).unwrap()) {
             let l = l.trim();
             if l.contains(' ') && french.is_match(l) && !skip.is_match(l) && !exact.contains(l) && kesal_findarr::rangement::lang::phrase_in("en", l) == l {

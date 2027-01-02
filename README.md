@@ -110,10 +110,12 @@ Tout l'essentiel est dans ⚙️ Réglages, et ce que vous y enregistrez passe a
 | `JELLYFIN_URL`, `JELLYFIN_KEY` | Jellyfin, facultatif (clé API : Tableau de bord → Clés API) |
 | `MEDIA_SERVER` | `plex` ou `jellyfin` ; vide = celui qui est renseigné |
 | `DOWNLOAD_SPEED_MBPS`, `PROCESSING_TIME_SECONDS` | Pour le délai estimé |
-| `TRUST_PROXY` | `1` derrière un proxy inverse |
+| `TRUST_PROXY` | Nombre de proxys devant l'appli : `1` derrière un proxy inverse, `2` s'il y en a un autre devant (`true` vaut `1`) |
+| `FRAME_ANCESTORS` | Adresses des tableaux de bord (Organizr…) autorisés à afficher l'appli dans un cadre, par exemple `http://192.168.1.5:7575`. Vide : aucun |
 | `PUBLIC_URL` | Adresse publique à mettre dans le message d'invitation des invités |
 | `RELEASE_LANG` | `fr` (défaut : français d'abord, VOSTFR en dernier), `vostfr` ou `any` (seulement codec et sources) ; réglable aussi dans ⚙️ Réglages |
-| `AUTH=off` | Désactive le mot de passe (seulement si un proxy d'authentification est devant) |
+| `AUTH=off` | Désactive le mot de passe (seulement si un proxy d'authentification est devant, avec `TRUST_PROXY`) |
+| `ALLOWED_HOSTS` | Avec `AUTH=off` et sans `TRUST_PROXY` : noms de domaine sous lesquels l'appli accepte d'être ouverte, séparés par des virgules. Les adresses IP et les noms du réseau local (`nas.local`…) le sont toujours |
 | `RANGEMENT=off` | Retire l'onglet Rangement |
 | `MCP_TOKEN` | Ouvre l'appli à un assistant IA ([voir plus bas](#assistant-ia-mcp-facultatif)) |
 
@@ -123,7 +125,7 @@ Plex, Jellyfin ou votre client de téléchargement sur la machine hôte : utilis
 
 ### Rangement des téléchargements (facultatif)
 
-L'onglet **🗂️ Rangement** (propriétaire seulement) range ce que votre client a téléchargé dans votre bibliothèque : il reconnaît chaque titre avec TMDB, choisit le bon dossier (films, séries, dessins animés, téléréalité, documentaires, spectacles), garde le nom d'origine ou renomme proprement, copie ou déplace (au choix ; la copie ne double pas l'espace quand le système de fichiers le permet), puis prévient Plex ou Jellyfin. Il repère les doublons, remplace une version par une meilleure, regroupe les saisons d'une série dans un seul dossier, et tout se défait depuis l'historique (une version remplacée reste 7 jours dans la corbeille). C'est l'ancienne application kesal-rangeur, désormais intégrée.
+L'onglet **🗂️ Rangement** (propriétaire seulement) range ce que votre client a téléchargé dans votre bibliothèque : il reconnaît chaque titre avec TMDB, choisit le bon dossier (films, séries, dessins animés, téléréalité, documentaires, spectacles), garde le nom d'origine ou renomme proprement, copie ou déplace (au choix ; la copie ne double pas l'espace quand le système de fichiers le permet), puis prévient Plex ou Jellyfin. Il repère les doublons, remplace une version par une meilleure, met vos séries en ordre (un seul dossier par série, nommé comme sur TMDB), et tout se défait depuis l'historique (une version remplacée reste 7 jours dans la corbeille). C'est l'ancienne application kesal-rangeur, désormais intégrée.
 
 - **Rien n'est écrit au départ** : il démarre en *simulation* (il propose, il ne touche à rien). Passez en *Manuel* (vous validez chaque élément) ou *Auto* quand le résultat vous convient.
 - **Tout se règle au même endroit : ⚙️ Réglages.** Les connexions (TMDB, Plex/Jellyfin, client de téléchargement) y sont saisies une seule fois, et le bloc « 🗂️ Rangement » de la même page (mêmes champs, même bouton Enregistrer) suit le trajet d'un fichier : le **dossier d'arrivée** est le dossier de téléchargement du client, détecté et proposé en un clic ; les **dossiers de destination** sont proposés d'après vos bibliothèques Plex ou Jellyfin ; les noms de fichiers et les options avancées ont des valeurs par défaut. Le mode (Simulation, Manuel, Auto) se choisit en haut de l'onglet Rangement. Il faut seulement lui donner accès aux dossiers : décommentez le volume dans `docker-compose.yml` (un seul dossier qui contient téléchargements et bibliothèque ; sous Windows, rien à faire). Avec Docker, les chemins sont ceux **vus depuis le conteneur**.

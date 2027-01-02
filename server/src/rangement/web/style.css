@@ -193,4 +193,5 @@ html.embed .top{position:static;border-radius:12px;border:1px solid var(--line)}
 }
 /* petits téléphones : le troisième mode (Auto) était coupé */
 @media (max-width:420px){.modesw button{padding:5px 4px;min-width:0} .modesw .dot-s{display:none}}
-
+.rgrow{display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.rgrow .btn{flex:none}

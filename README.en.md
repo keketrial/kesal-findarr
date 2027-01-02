@@ -110,10 +110,12 @@ Everything that matters is in ⚙️ Settings, and what you save there takes pre
 | `JELLYFIN_URL`, `JELLYFIN_KEY` | Jellyfin, optional (API key: Dashboard → API Keys) |
 | `MEDIA_SERVER` | `plex` or `jellyfin`; empty = whichever is filled in |
 | `DOWNLOAD_SPEED_MBPS`, `PROCESSING_TIME_SECONDS` | For the estimated time |
-| `TRUST_PROXY` | `1` behind a reverse proxy |
+| `TRUST_PROXY` | Number of proxies in front of the app: `1` behind a reverse proxy, `2` if there is another one in front (`true` means `1`) |
+| `FRAME_ANCESTORS` | Addresses of the dashboards (Organizr…) allowed to show the app inside a frame, for example `http://192.168.1.5:7575`. Empty: none |
 | `PUBLIC_URL` | Public address written in the guests' invitation message |
 | `RELEASE_LANG` | `fr` (default: French first, VOSTFR last), `vostfr` or `any` (codec and seeders only); also in ⚙️ Settings |
-| `AUTH=off` | Disables the password (only if an authenticating proxy is in front) |
+| `AUTH=off` | Disables the password (only if an authenticating proxy is in front, with `TRUST_PROXY`) |
+| `ALLOWED_HOSTS` | With `AUTH=off` and without `TRUST_PROXY`: domain names under which the app accepts to be opened, separated by commas. IP addresses and local network names (`nas.local`…) always are |
 | `RANGEMENT=off` | Removes the Library organizer tab |
 | `MCP_TOKEN` | Opens the app to an AI assistant ([see below](#ai-assistant-mcp-optional)) |
 
@@ -123,7 +125,7 @@ Plex, Jellyfin or your download client on the Docker host: use `http://host.dock
 
 ### Organizing downloads (optional)
 
-The **🗂️ Library organizer** tab (owner only) files what your download client downloaded into your library: it identifies each title with TMDB, picks the right folder (movies, shows, cartoons, reality TV, documentaries, stand-up), keeps the original names or renames cleanly, copies or moves the files (your choice; a copy does not double the disk usage when the file system allows it), then tells Plex or Jellyfin. It spots duplicates, replaces a version with a better one, groups a show's seasons into one folder, and everything can be undone from the history (a replaced version stays in the trash for 7 days). This is the former kesal-rangeur application, now built in.
+The **🗂️ Library organizer** tab (owner only) files what your download client downloaded into your library: it identifies each title with TMDB, picks the right folder (movies, shows, cartoons, reality TV, documentaries, stand-up), keeps the original names or renames cleanly, copies or moves the files (your choice; a copy does not double the disk usage when the file system allows it), then tells Plex or Jellyfin. It spots duplicates, replaces a version with a better one, tidies up your shows (one folder per show, named as on TMDB), and everything can be undone from the history (a replaced version stays in the trash for 7 days). This is the former kesal-rangeur application, now built in.
 
 - **Nothing is written at first**: it starts in *simulation* (it proposes, it touches nothing). Switch to *Manual* (you approve each item) or *Auto* once you like the result.
 - **Everything is set in one place: ⚙️ Settings.** The connections (TMDB, Plex/Jellyfin, download client) are entered once, and the “🗂️ Library organizer” block on the same page (same fields, same Save button) follows the path of a file: the **arrival folder** is the client's download folder, detected and offered in one click; the **destination folders** are offered from your Plex or Jellyfin libraries; file names and advanced options have defaults. The mode (Simulation, Manual, Auto) is chosen at the top of the Library organizer tab. You only need to give it access to the folders: uncomment the volume in `docker-compose.yml` (a single folder that contains downloads and library; nothing to do on Windows). With Docker, paths are the ones **seen from inside the container**.

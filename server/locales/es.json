@@ -174,5 +174,8 @@
  "« {title} » est en cours de téléchargement.": "«{title}» se está descargando.",
  "Nouvelle saison disponible": "Nueva temporada disponible",
  "Nouvelles saisons disponibles": "Nuevas temporadas disponibles",
- "{title} : saison {n}": "{title}: temporada {n}"
+ "{title} : saison {n}": "{title}: temporada {n}",
+ "Refusé : cette demande ne vient pas de la page de l'appli.": "Rechazado: esta petición no viene de la página de la aplicación.",
+ "Trop de connexions en même temps : réessayez dans un instant.": "Demasiadas conexiones a la vez: vuelva a intentarlo en un momento.",
+ "Sans mot de passe (AUTH=off), l'appli ne répond pas sous le nom « {host} ». Ajoutez-le à la variable ALLOWED_HOSTS, ou TRUST_PROXY=1 si un proxy est devant.": "Sin contraseña (AUTH=off), la aplicación no responde con el nombre «{host}». Añádalo a la variable ALLOWED_HOSTS, o TRUST_PROXY=1 si hay un proxy delante."
 }

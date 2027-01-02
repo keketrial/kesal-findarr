@@ -27,13 +27,17 @@ use subtle::ConstantTimeEq;
 
 const SESSION_MS: i64 = 30 * 24 * 3600 * 1000; // « Connexion automatique » cochée : le cookie reste 30 jours sur l'appareil
 const SHORT_MS: i64 = 12 * 3600 * 1000; // décochée : cookie de session (effacé à la fermeture du navigateur) et 12 h au plus côté serveur
-const MAX_FAILS: u32 = 5;
+const MAX_FAILS: usize = 5;
+/// Attente après un mauvais mot de passe, la place de calcul occupée : quatre ou cinq essais par seconde au plus, tous visiteurs compris.
+const FAIL_PAUSE: std::time::Duration = std::time::Duration::from_millis(300);
 const LOCK_MS: i64 = 15 * 60 * 1000;
 pub const MIN_LENGTH: usize = 8;
 pub const MCP_TOKEN_MIN: usize = 32;
 const NAME_MIN: usize = 2;
 const NAME_MAX: usize = 30;
 const MAX_GUESTS: usize = 50;
+const OWNER: &str = "propriétaire"; // compte visé par un essai (voir `Tries`) : aucun identifiant d'invité ne s'écrit ainsi
+const SETUP: &str = "installation";
 const OWNER_NAME: &str = "admin"; // nom réservé : quand le propriétaire n'a pas choisi de nom, « admin » vaut un champ laissé vide
 const OPEN: [&str; 4] = ["/api/auth/status", "/api/auth/setup", "/api/auth/login", "/api/auth/logout"];
 
@@ -150,10 +154,16 @@ struct State {
     /// Nom du propriétaire. Absent : il se connecte sans nom.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     owner: Option<String>,
+    /// Empreinte (sel, hachage) de APP_PASSWORD au dernier démarrage : s'il a changé, les sessions ouvertes tombent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    env: Option<(String, String)>,
     #[serde(default)]
     secret: String,
     #[serde(default)]
     guests: Vec<Guest>,
+    /// Sessions fermées par « Se déconnecter » (signature, échéance) : une copie du cookie ne sert plus. Effacées à leur échéance.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    closed: Vec<(String, i64)>,
     #[serde(flatten)]
     extra: Map<String, Value>,
 }
@@ -201,7 +211,18 @@ pub struct Auth {
     mcp_token: Option<String>,
     state: Mutex<State>,
     pub setup_code: String,
-    fails: Mutex<HashMap<String, (u32, i64)>>, // adresse → (essais, bloquée jusqu'à)
+    fails: Mutex<HashMap<String, Tries>>, // par adresse (voir `net::attempt_key`)
+    /// Deux calculs de mot de passe à la fois : chacun prend 16 Mo et un cœur.
+    hashing: std::sync::Arc<tokio::sync::Semaphore>,
+    /// ALLOWED_HOSTS : autres noms sous lesquels l'appli accepte d'être jointe quand elle n'a pas de mot de passe.
+    hosts: Vec<String>,
+}
+
+/// Les essais d'une adresse : (compte visé, heure) de chacun, comptés AVANT de vérifier le mot de passe ; une réussite efface les siens.
+#[derive(Default)]
+struct Tries {
+    list: Vec<(String, i64)>,
+    until: i64,
 }
 
 fn hash_pw(password: &str, salt: &str) -> String {
@@ -266,7 +287,66 @@ impl Auth {
             }
             t => t,
         };
-        Auth { file, env_password: env_password.filter(|p| !p.is_empty()), env_user: std::env::var("APP_USER").ok().map(|u| norm(&u)).filter(|u| !u.is_empty()), disabled, mcp_token, state: Mutex::new(state), setup_code: rand_hex(4).to_uppercase(), fails: Mutex::new(HashMap::new()) }
+        let env_password = env_password.filter(|p| !p.is_empty());
+        if !disabled {
+            Self::follow_env_password(&file, &mut state, env_password.as_deref());
+        }
+        let hosts = std::env::var("ALLOWED_HOSTS").unwrap_or_default();
+        Auth { file, env_password, env_user: std::env::var("APP_USER").ok().map(|u| norm(&u)).filter(|u| !u.is_empty()), disabled, mcp_token, state: Mutex::new(state), setup_code: rand_hex(4).to_uppercase(), fails: Mutex::new(HashMap::new()), hashing: std::sync::Arc::new(tokio::sync::Semaphore::new(2)), hosts: vec![] }.with_hosts(&hosts)
+    }
+
+    /// Le mot de passe du propriétaire a changé entre deux démarrages (APP_PASSWORD modifié, ajouté ou retiré) : tout le monde se
+    /// reconnecte, comme quand on le change dans les réglages. Au premier démarrage de cette version, on note seulement le mot de passe.
+    fn follow_env_password(file: &std::path::Path, state: &mut State, env: Option<&str>) {
+        let changed = match (&state.env, env) {
+            (Some((salt, hash)), Some(p)) if matches_hash(p, salt, hash) => return,
+            (None, None) => return,
+            (None, Some(_)) => state.hash.is_some(),
+            _ => true,
+        };
+        state.env = env.map(new_secret);
+        if changed {
+            state.secret = rand_hex(32);
+        }
+        let _ = write_json(file, &serde_json::to_value(&*state).unwrap(), true); // lecture seule : tant pis
+    }
+
+    /// Noms acceptés en plus (séparés par des virgules) : pour les tests ; en service, ils viennent de ALLOWED_HOSTS.
+    pub fn with_hosts(mut self, list: &str) -> Self {
+        self.hosts = list.split(',').map(|h| h.trim().to_lowercase()).filter(|h| !h.is_empty()).collect();
+        self
+    }
+
+    /// Sans mot de passe, l'appli ne répond que sous un nom du réseau local (voir `net::local_name`), un nom de ALLOWED_HOSTS, ou
+    /// derrière un proxy déclaré (TRUST_PROXY) : sinon, une page piégée pourrait se faire passer pour elle.
+    pub fn refuses_host(&self, host: &str, behind_proxy: bool) -> bool {
+        self.disabled && !behind_proxy && !crate::net::local_name(host) && !self.hosts.iter().any(|h| h == host)
+    }
+
+    /// Réponse à une requête refusée pour cette raison.
+    pub fn refused_host(host: &str) -> Reply {
+        Reply::err(403, tf("Sans mot de passe (AUTH=off), l'appli ne répond pas sous le nom « {host} ». Ajoutez-le à la variable ALLOWED_HOSTS, ou TRUST_PROXY=1 si un proxy est devant.", &[("host", &host)]))
+    }
+
+    /// Une route qui calcule un mot de passe : deux à la fois, les autres attendent leur tour (10 s au plus). La tâche va au bout même si
+    /// le visiteur raccroche : il ne gagne rien à ne pas attendre la réponse. `ip` : adresse déjà bloquée, réponse immédiate.
+    pub async fn hashed(st: &std::sync::Arc<crate::state::AppState>, ip: Option<&str>, f: impl FnOnce(&Auth) -> Reply + Send + 'static) -> Reply {
+        if ip.is_some_and(|ip| st.auth.locked(ip)) {
+            return Self::too_many();
+        }
+        let Ok(Ok(place)) = tokio::time::timeout(std::time::Duration::from_secs(10), st.auth.hashing.clone().acquire_owned()).await else {
+            return Reply::err(503, t("Trop de connexions en même temps : réessayez dans un instant."));
+        };
+        let st = st.clone();
+        let work = tokio::spawn(async move {
+            let r = tokio::task::spawn_blocking(move || f(&st.auth)).await.expect("tâche");
+            if matches!(r.status, 401 | 403) {
+                tokio::time::sleep(FAIL_PAUSE).await; // mot de passe ou code refusé
+            }
+            drop(place);
+            r
+        });
+        work.await.expect("tâche")
     }
 
     /// Active (ou coupe) le jeton MCP : pour les tests ; en service, il vient de MCP_TOKEN.
@@ -375,6 +455,9 @@ impl Auth {
         if exp.is_nan() || exp < now_ms() as f64 {
             return None;
         }
+        if self.state.lock().unwrap().closed.iter().any(|(mac, _)| Some(&mac.as_str()) == parts.last()) {
+            return None;
+        }
         if parts.len() == 2 {
             return (!parts[1].is_empty() && self.mac_ok(parts[0], parts[1])).then(|| Who { admin: true, guest: None });
         }
@@ -407,16 +490,41 @@ impl Auth {
     }
 
     fn locked(&self, ip: &str) -> bool {
-        self.fails.lock().unwrap().get(ip).map(|f| f.1 > now_ms()).unwrap_or(false)
+        self.fails.lock().unwrap().get(&crate::net::attempt_key(ip)).is_some_and(|f| f.until > now_ms())
     }
 
-    fn failed(&self, ip: &str) {
+    /// Un essai commence : compté tout de suite, pour que des essais envoyés ensemble ne passent pas tous avant le premier refus.
+    /// Faux : cette adresse est bloquée.
+    fn attempt(&self, ip: &str, account: &str) -> bool {
+        let now = now_ms();
         let mut fails = self.fails.lock().unwrap();
-        let f = fails.entry(ip.to_string()).or_insert((0, 0));
-        f.0 += 1;
-        if f.0 >= MAX_FAILS {
-            f.1 = now_ms() + LOCK_MS;
-            f.0 = 0;
+        if fails.len() >= 1000 {
+            fails.retain(|_, f| f.until > now || f.list.iter().any(|x| x.1 > now - LOCK_MS)); // adresses oubliées
+        }
+        let f = fails.entry(crate::net::attempt_key(ip)).or_default();
+        if f.until > now {
+            return false;
+        }
+        f.list.retain(|x| x.1 > now - LOCK_MS);
+        f.list.push((account.to_string(), now));
+        if f.list.len() >= MAX_FAILS {
+            f.until = now + LOCK_MS;
+        }
+        true
+    }
+
+    /// Le mot de passe de ce compte était bon : ses essais ne comptent plus. Ceux qui visaient un autre compte restent (un invité qui
+    /// se connecte entre deux ne remet pas à zéro ses essais sur le compte du propriétaire).
+    fn passed(&self, ip: &str, account: &str) {
+        let mut fails = self.fails.lock().unwrap();
+        let key = crate::net::attempt_key(ip);
+        let Some(f) = fails.get_mut(&key) else { return };
+        f.list.retain(|x| x.0 != account);
+        if f.list.len() < MAX_FAILS {
+            f.until = 0;
+        }
+        if f.list.is_empty() {
+            fails.remove(&key);
         }
     }
 
@@ -473,13 +581,15 @@ impl Auth {
         if self.disabled || self.is_set_up() {
             return Reply::err(409, t("Le mot de passe est déjà défini."));
         }
-        if self.locked(&ctx.ip) {
-            return Self::too_many();
-        }
         let code = body["code"].as_str().unwrap_or("").trim().to_uppercase();
-        if !ctx.local && !same(&code, &self.setup_code) {
-            self.failed(&ctx.ip);
-            return Reply::err(403, t("Code d'installation incorrect (voir les journaux du conteneur)."));
+        if !ctx.local {
+            if !self.attempt(&ctx.ip, SETUP) {
+                return Self::too_many();
+            }
+            if !same(&code, &self.setup_code) {
+                return Reply::err(403, t("Code d'installation incorrect (voir les journaux du conteneur)."));
+            }
+            self.passed(&ctx.ip, SETUP);
         }
         let Some(password) = body["password"].as_str().filter(|p| js_len(p) >= MIN_LENGTH) else {
             return Reply::err(400, tf("Mot de passe trop court ({n} caractères minimum).", &[("n", &MIN_LENGTH)]));
@@ -491,6 +601,9 @@ impl Auth {
         let (salt, hash) = new_secret(password);
         {
             let mut st = self.state.lock().unwrap();
+            if st.hash.is_some() {
+                return Reply::err(409, t("Le mot de passe est déjà défini.")); // deux installations en même temps : la première gagne
+            }
             st.salt = Some(salt);
             st.hash = Some(hash);
             st.owner = owner;
@@ -510,37 +623,41 @@ impl Auth {
         if !self.is_set_up() {
             return Reply::err(409, t("Aucun mot de passe défini."));
         }
-        if self.locked(&ctx.ip) {
-            return Self::too_many();
-        }
         let name = body["user"].as_str().map(norm).unwrap_or_default();
         let remember = body.get("remember").and_then(|v| v.as_bool()) != Some(false); // « Connexion automatique » : activée sauf demande contraire
-        let mut ok = false;
-        let mut guest: Option<Guest> = None;
-        if let Some(password) = body["password"].as_str() {
-            if self.is_owner(&name) {
-                ok = self.password_ok(password);
-            } else {
-                guest = self.find_guest(&name);
-                ok = match &guest {
-                    Some(g) => matches_hash(password, &g.salt, &g.hash),
-                    // nom inconnu : on calcule quand même un hachage, pour ne pas révéler quels noms existent par le temps de réponse
-                    None => {
-                        let _ = hash_pw(password, "0123456789abcdef0123456789abcdef");
-                        false
-                    }
-                };
-            }
+        let owner = self.is_owner(&name);
+        let guest = if owner { None } else { self.find_guest(&name) };
+        let account = if owner { OWNER } else { guest.as_ref().map_or("?", |g| g.id.as_str()) };
+        if !self.attempt(&ctx.ip, account) {
+            return Self::too_many();
         }
+        let ok = body["password"].as_str().is_some_and(|password| match &guest {
+            _ if owner => self.password_ok(password),
+            Some(g) => matches_hash(password, &g.salt, &g.hash),
+            // nom inconnu : on calcule quand même un hachage, pour ne pas révéler quels noms existent par le temps de réponse
+            None => {
+                let _ = hash_pw(password, "0123456789abcdef0123456789abcdef");
+                false
+            }
+        });
         if !ok {
-            self.failed(&ctx.ip);
             return Reply::err(401, if name.is_empty() && self.owner().is_none() { t("Mot de passe incorrect.") } else { t("Identifiant ou mot de passe incorrect.") });
         }
-        self.fails.lock().unwrap().remove(&ctx.ip);
+        self.passed(&ctx.ip, account);
         Reply { status: 200, body: json!({ "ok": true, "role": if guest.is_some() { "guest" } else { "admin" } }), cookie: Some(self.cookie(ctx, guest.as_ref(), remember)) }
     }
 
-    pub fn logout(&self) -> Reply {
+    /// Efface le cookie, et ferme cette session pour de bon (les autres appareils restent connectés).
+    pub fn logout(&self, cookie_header: &str) -> Reply {
+        if let Some(tok) = cookie_value(cookie_header).filter(|t| !self.disabled && self.who_of_token(t).is_some()) {
+            let now = now_ms();
+            let mut st = self.state.lock().unwrap();
+            st.closed.retain(|(_, exp)| *exp > now);
+            if let (Some((exp, _)), Some((_, mac))) = (tok.split_once('.'), tok.rsplit_once('.')) {
+                st.closed.push((mac.to_string(), exp.parse().unwrap_or(now + SESSION_MS)));
+            }
+            let _ = self.save(&st); // disque plein ou lecture seule : fermée au moins jusqu'au redémarrage
+        }
         Reply { status: 200, body: json!({ "ok": true }), cookie: Some("session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0".to_string()) }
     }
 
@@ -551,17 +668,24 @@ impl Auth {
 
     // ---- routes réservées au propriétaire (le contrôle d'accès est fait par `guard`)
 
+    /// Le mot de passe actuel, redemandé avant un changement.
+    fn check_current(&self, body: &Value, ctx: &Ctx) -> Result<(), Reply> {
+        if !self.attempt(&ctx.ip, OWNER) {
+            return Err(Self::too_many());
+        }
+        if !body["current"].as_str().is_some_and(|c| self.password_ok(c)) {
+            return Err(Reply::err(403, t("Mot de passe actuel incorrect.")));
+        }
+        self.passed(&ctx.ip, OWNER);
+        Ok(())
+    }
+
     pub fn change_password(&self, body: &Value, ctx: &Ctx) -> Reply {
         if self.env_password.is_some() {
             return Reply::err(400, t("Le mot de passe est fixé par APP_PASSWORD."));
         }
-        if self.locked(&ctx.ip) {
-            return Self::too_many();
-        }
-        let current = body["current"].as_str();
-        if current.map(|c| !self.password_ok(c)).unwrap_or(true) {
-            self.failed(&ctx.ip);
-            return Reply::err(403, t("Mot de passe actuel incorrect."));
+        if let Err(r) = self.check_current(body, ctx) {
+            return r;
         }
         let Some(password) = body["password"].as_str().filter(|p| js_len(p) >= MIN_LENGTH) else {
             return Reply::err(400, tf("Mot de passe trop court ({n} caractères minimum).", &[("n", &MIN_LENGTH)]));
@@ -587,12 +711,8 @@ impl Auth {
         if self.env_user.is_some() {
             return Reply::err(400, t("Le nom est fixé par APP_USER."));
         }
-        if self.locked(&ctx.ip) {
-            return Self::too_many();
-        }
-        if !body["current"].as_str().map_or(false, |c| self.password_ok(c)) {
-            self.failed(&ctx.ip);
-            return Reply::err(403, t("Mot de passe actuel incorrect."));
+        if let Err(r) = self.check_current(body, ctx) {
+            return r;
         }
         let owner = match self.owner_name(body) {
             Ok(o) => o,

@@ -74,8 +74,17 @@
 </ol>
 <p>Le dossier d'arrivée de l'appli doit être le dossier de téléchargement de qBittorrent (ou un dossier dedans). Si l'identifiant est refusé plusieurs fois, qBittorrent bloque l'adresse quelques minutes : attendez avant de réessayer.</p>
 
-<h3 id="regroupement">Regroupement des séries</h3>
-<p>Une saison posée telle quelle à la racine de la bibliothèque (<code>Titre.S01.MULTi.1080p-GROUPE</code>) n'est pas dans un dossier de série. Quand une saison suivante arrive, elle va dans un vrai dossier <code>Titre (Année)/</code> créé à côté. L'onglet <b>Regroupement</b> prépare, <b>en essai à blanc</b>, le déplacement des anciennes saisons dans ce même dossier, avec l'arborescence exacte. Vous validez série par série (mode Manuel). Rien n'est renommé ni supprimé, et chaque regroupement s'annule d'un clic. Plex ou Jellyfin relisent ensuite la série : leur historique de lecture peut être perdu pour ces épisodes.</p>
+<h3 id="regroupement">Mise en ordre des séries</h3>
+<p>Une série, un seul dossier, nommé comme sur TMDB : <code>Titre (Année)/</code>. C'est ce que Plex et Jellyfin reconnaissent le mieux, et c'est là que l'appli range les nouvelles saisons. L'onglet <b>Mise en ordre</b> analyse toute votre bibliothèque, <b>sans rien modifier</b>, et classe ce qu'il propose :</p>
+<ul>
+  <li><b>Plusieurs dossiers pour la même série</b> : ils sont réunis en un seul.</li>
+  <li><b>Saisons posées seules</b> (<code>Titre.S01.MULTi.1080p-GROUPE</code> à la racine) : chacune va dans le dossier de sa série.</li>
+  <li><b>Dossiers à renommer</b> : le dossier prend le titre et l'année de TMDB.</li>
+  <li><b>À regarder de plus près</b> : quelque chose ne colle pas (année, mêmes épisodes en double, Plex ou Jellyfin d'un autre avis). À accepter une par une.</li>
+  <li><b>Non reconnues</b> : « Choisir la série… » donne la bonne fiche, et l'analyse est refaite.</li>
+</ul>
+<p>Vous acceptez série par série, ou par groupe avec « Tout corriger » (mode Manuel ou Auto). Les dossiers de saison et les fichiers gardent leur nom, rien n'est supprimé, et chaque série s'annule d'un clic. Un dossier encore partagé par votre client de téléchargement est laissé tel quel. Plex ou Jellyfin relisent ensuite ces dossiers : l'historique de lecture peut être perdu pour certains épisodes. Essayez d'abord une seule série.</p>
+<p><b>Au rangement</b>, c'est automatique : quand la saison 2 arrive et que la saison 1 est posée seule à la racine, les deux se retrouvent dans le même dossier. La fiche de l'élément l'annonce avant que vous validiez.</p>
 
 <h3 id="docker">Docker</h3><span id="securite"></span><span id="mcp"></span>
 <p>L'appli ne voit que les dossiers montés dans son conteneur. Montez <b>un seul dossier parent</b> qui contient les téléchargements <i>et</i> la bibliothèque : la copie est alors instantanée et ne prend pas de place en plus. Avec deux montages séparés, chaque fichier est recopié en entier, même sur le même disque.</p>

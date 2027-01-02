@@ -1,6 +1,6 @@
 # Interface (React), puis serveur (Rust, binaire statique avec l'interface dedans) : une seule image minuscule, un seul port.
 # L’interface n’est que des fichiers statiques : on la prépare sur la machine qui construit, sans émuler le processeur visé.
-FROM --platform=$BUILDPLATFORM node:20-alpine AS ui
+FROM --platform=$BUILDPLATFORM node:24-alpine AS ui
 WORKDIR /ui
 COPY frontend/package*.json ./
 RUN npm ci
@@ -19,7 +19,7 @@ COPY server/locales ./locales
 COPY --from=ui /ui/build ./ui
 RUN touch src/main.rs src/lib.rs && cargo build --release --locked
 
-FROM alpine:3.20
+FROM alpine:3.25
 RUN apk add --no-cache tini su-exec
 COPY entrypoint.sh /entrypoint.sh
 COPY --from=build /src/target/release/kesal-findarr /usr/local/bin/kesal-findarr

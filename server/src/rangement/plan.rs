@@ -6,7 +6,9 @@ use crate::rangement::parser::{self, Release};
 use crate::rangement::tmdb::{self, Candidate, Media, Tmdb};
 use crate::rangement::naming::{self, Formats};
 use crate::rangement::norm;
+use crate::rangement::regroup::Paire;
 use crate::rangement::replace::{self, Remplacement};
+use crate::rangement::serveur;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
@@ -135,6 +137,8 @@ pub struct Item {
     /// qBittorrent a confirmé que le téléchargement est terminé (le délai sans modification ne s'applique plus).
     #[serde(default)]
     pub termine: bool,
+    /// Saisons de la même série posées seules à la racine : au rangement, elles rejoignent le dossier de la série.
+    pub reunir: Vec<Paire>,
 }
 
 /// Index des films déjà rangés (pour les doublons).
@@ -518,6 +522,16 @@ impl Planner {
         *self.known.lock().unwrap() = m;
     }
 
+    /// Retient la fiche d'une série de la bibliothèque (choisie à la main pendant la mise en ordre).
+    pub fn set_series_choice(&self, rel: &Release, id: u64) {
+        let mut m = self.choices.lock().unwrap();
+        m.insert(series_key(rel), Choice { media: Media::Tv, id, category: None });
+        if let Ok(t) = serde_json::to_string_pretty(&*m) {
+            let _ = std::fs::create_dir_all(&self.cfg.data_dir);
+            let _ = std::fs::write(&self.choices_path, t);
+        }
+    }
+
     /// Fiche déjà choisie à la main pour cette série (toutes saisons confondues), s'il y en a une.
     pub fn series_choice(&self, rel: &Release) -> Option<Choice> {
         self.choices.lock().unwrap().get(&series_key(rel)).cloned()
@@ -546,30 +560,78 @@ impl Planner {
         }
     }
 
+    /// Ressemblance du dossier avec l'un des titres (0 : autre année, ou rien à voir).
+    fn series_score(e: &LibEntry, titles: &[&str], year: Option<u16>) -> f32 {
+        if e.title.is_empty() || matches!((year, e.year), (Some(a), Some(b)) if a.abs_diff(b) > 1) {
+            return 0.0;
+        }
+        titles.iter().map(|t| norm::similarity(t, &e.title)).fold(0.0, f32::max)
+    }
+
     /// Cherche le dossier de série existant qui correspond (toutes catégories confondues).
     fn find_series(&self, titles: &[&str], year: Option<u16>) -> Option<&LibEntry> {
         let mut best: Option<(&LibEntry, f32)> = None;
-        for list in self.series.values() {
-            for e in list {
-                if e.title.is_empty() {
-                    continue;
-                }
-                let year_ok = match (year, e.year) {
-                    (Some(a), Some(b)) => a.abs_diff(b) <= 1,
-                    _ => true,
-                };
-                if !year_ok {
-                    continue;
-                }
-                let s = titles.iter().map(|t| norm::similarity(t, &e.title)).fold(0.0, f32::max);
-                // à ressemblance égale, un vrai dossier de série passe avant un dossier de saison posé à la racine
-                let s = if e.bare { s - 0.001 } else { s };
-                if s >= 0.9 && best.map_or(true, |(_, bs)| s > bs) {
-                    best = Some((e, s));
-                }
+        for e in self.series.values().flatten() {
+            let s = Self::series_score(e, titles, year);
+            // à ressemblance égale, un vrai dossier de série passe avant un dossier de saison posé à la racine
+            let s = if e.bare { s - 0.001 } else { s };
+            if s >= 0.9 && best.map_or(true, |(_, bs)| s > bs) {
+                best = Some((e, s));
             }
         }
         best.map(|(e, _)| e)
+    }
+
+    /// Le dossier de la série TMDB `id` : celui qui porte son titre, sinon celui où Plex ou Jellyfin la voit déjà (« la servante
+    /// ecarlate » pour « The Handmaid's Tale »). Sans serveur de médias : celui qui porte un autre de ses titres connus.
+    async fn find_show(&self, id: u64, names: &[&str], tmdb_year: Option<u16>, rel_year: Option<u16>) -> Option<LibEntry> {
+        if let Some(e) = self.find_series_years(names, tmdb_year, rel_year) {
+            return Some(e.clone());
+        }
+        let connus = serveur::dossiers_de(&self.cfg, id).await;
+        if connus.as_ref().is_some_and(|d| d.is_empty()) {
+            return None;
+        }
+        let alts = self.tmdb.other_titles(Media::Tv, id).await;
+        let alts: Vec<&str> = alts.iter().map(|a| a.as_str()).collect();
+        match connus {
+            Some(dossiers) => {
+                let titres: Vec<&str> = names.iter().chain(&alts).copied().collect();
+                let bons = self.series.values().flatten().filter(|e| dossiers.contains(&e.name) && serveur::plausible(&e.title, &titres));
+                bons.max_by_key(|e| (!e.bare, e.videos)).cloned()
+            }
+            None => self.find_series(&alts, tmdb_year).filter(|e| alts.iter().any(|a| norm::key(a) == norm::key(&e.title))).cloned(),
+        }
+    }
+
+    /// Plusieurs fiches portent ce titre : le serveur de médias sait laquelle vit dans ce dossier.
+    async fn fiche_du_dossier(&self, lib: &LibEntry, cands: &[Candidate]) -> Option<Candidate> {
+        for c in cands.iter().filter(|c| c.media == Media::Tv && c.sim >= 0.8) {
+            if serveur::dossiers_de(&self.cfg, c.id).await?.contains(&lib.name) {
+                return Some(Candidate { sim: 1.0, score: 1.0, ..c.clone() });
+            }
+        }
+        None
+    }
+
+    /// Un téléchargement du client vit-il dans ce dossier ? (le déplacer casserait son partage)
+    pub fn en_partage(&self, dossier: &Path) -> bool {
+        self.qb.lock().unwrap().as_ref().is_some_and(|s| s.torrents.iter().any(|(p, _)| p.starts_with(dossier)))
+    }
+
+    /// Les saisons de cette série posées seules à la racine, à déplacer dans `show`. Le serveur de médias, s'il connaît la
+    /// série, a le dernier mot : une saison d'une série du même nom n'est pas embarquée.
+    async fn a_reunir(&self, id: Option<u64>, titles: &[&str], year: Option<u16>, show: &Path) -> Vec<Paire> {
+        let connus = match id {
+            Some(id) => serveur::dossiers_de(&self.cfg, id).await,
+            None => None,
+        };
+        let seules = self.series.values().flatten().filter(|e| e.bare && e.videos > 0 && e.path.parent() == show.parent() && Self::series_score(e, titles, year) >= 0.9);
+        seules
+            .filter(|e| connus.as_ref().map_or(true, |d| d.contains(&e.name)) && !self.en_partage(&e.path))
+            .map(|e| Paire { de: e.path.clone(), vers: show.join(&e.name) })
+            .filter(|p| !p.vers.exists())
+            .collect()
     }
 
     /// Film déjà présent ? On essaie l'année de TMDB puis celle du nom de fichier (les fichiers portent souvent une autre année).
@@ -637,6 +699,7 @@ impl Planner {
             decision: Decision::Ignorer { raison: String::new() },
             remplacement: None,
             termine: false,
+            reunir: vec![],
         };
         if library::is_junk_name(&name) {
             item.decision = Decision::Ignorer { raison: "fichier système".into() };
@@ -736,10 +799,13 @@ impl Planner {
                 replace::movie(&replace::Movie { source: &item.source, item_name: &item.nom, existing, roots: &roots, dest_root, category, titles: &titles, years: &years })
             });
         }
-        let lib = self.find_series_years(&titles, tmdb_year, rel.year)?;
+        let lib = match known {
+            Some(r) => self.find_show(r.tmdb_id, &titles, tmdb_year, rel.year).await?,
+            None => self.find_series_years(&titles, tmdb_year, rel.year)?.clone(),
+        };
         let category = *self.series.iter().find(|(_, l)| l.iter().any(|e| e.path == lib.path))?.0;
         let root = self.cfg.destinations.get(&category)?;
-        let certain = self.series_certain(item, lib, &titles, tmdb_year).await;
+        let certain = self.series_certain(item, &lib, &titles, tmdb_year).await;
         tokio::task::block_in_place(|| {
             replace::series(&replace::Series { source: &item.source, item_name: &item.nom, release: rel, show: &lib.path, root, category, certain })
         })
@@ -913,6 +979,11 @@ impl Planner {
         } else {
             dossier_de_saison_a_creer(show, s, &item.nom)
         }?;
+        self.fichiers_dans(item, dir, !show.exists())
+    }
+
+    /// Les fichiers d'un dossier reçu, posés directement dans `dir`.
+    fn fichiers_dans(&self, item: &Item, dir: PathBuf, nouveau_dossier: bool) -> Option<Decision> {
         let files = tokio::task::block_in_place(|| list_files(&item.source));
         if !files.iter().any(|(p, _)| p.extension().and_then(|x| x.to_str()).map_or(false, parser::is_video_ext)) {
             return None;
@@ -924,7 +995,29 @@ impl Planner {
         if let Some(f) = fichiers.iter().find(|f| f.dst.exists()) {
             return Some(Decision::ATrier { raison: format!("un fichier existe déjà : {}", f.dst.display()), propositions: vec![] });
         }
-        Some(Decision::Ranger { vers: dir, nouveau_dossier: false, renumerotation: None, renommages: vec![], fichiers })
+        Some(Decision::Ranger { vers: dir, nouveau_dossier, renumerotation: None, renommages: vec![], fichiers })
+    }
+
+    /// Nouvel épisode d'une saison qui a déjà son dossier, posé seul à la racine : il va dedans, avec les autres.
+    fn dans_sa_saison(&self, item: &Item, lib: &LibEntry, seasons: &[u16], renum: bool) -> Option<Decision> {
+        let [s] = seasons else { return None };
+        if !lib.bare || renum || item.release.episodes.is_empty() || !lib.seasons.contains(s) || self.cfg.naming.formats().is_some() {
+            return None;
+        }
+        if item.source.is_dir() {
+            return self.fichiers_dans(item, lib.path.clone(), false);
+        }
+        Some(Decision::Ranger { vers: lib.path.join(&item.nom), nouveau_dossier: false, renumerotation: None, renommages: vec![], fichiers: vec![] })
+    }
+
+    /// La série n'a que des saisons posées seules à la racine : elle reçoit son dossier, la nouvelle saison y va (et les
+    /// anciennes l'y rejoignent, voir `Item::reunir`).
+    fn dans_le_dossier_de_serie(&self, item: &Item, show: &Path, seasons: &[u16], final_name: &str, renum: Option<(u16, u16)>, renommages: Vec<Renommage>) -> Decision {
+        if let Some(d) = self.episode_dir_decision(item, show, seasons, renum.is_some()) {
+            return d;
+        }
+        let vers = episode_in_season_folder(show, &item.source, seasons, final_name, renum.is_none()).unwrap_or_else(|| show.join(final_name));
+        Decision::Ranger { vers, nouveau_dossier: !show.exists(), renumerotation: renum, renommages, fichiers: vec![] }
     }
 
     async fn decide(&self, item: &mut Item, input: &Input) -> Decision {
@@ -969,7 +1062,7 @@ impl Planner {
                 }
             }
         }
-        let cands: Vec<Candidate> = if let Some(ch) = &choice {
+        let mut cands: Vec<Candidate> = if let Some(ch) = &choice {
             match self.tmdb.details(ch.media, ch.id).await {
                 Ok(mut c) => {
                     c.sim = 1.0;
@@ -990,6 +1083,16 @@ impl Planner {
             .take(4)
             .map(|c| format!("{} ({}) [{}] id {}", c.title, c.year.map(|y| y.to_string()).unwrap_or("?".into()), if c.media == Media::Tv { "série" } else { "film" }, c.id))
             .collect();
+        // Des séries du même nom, dont une est déjà dans la bibliothèque : Plex ou Jellyfin sait laquelle.
+        if rel.is_series_like() && !tmdb::is_confident(&cands) {
+            if let Some(lib) = self.find_series(&[rel.title.as_str()], rel.year) {
+                if let Some(c) = self.fiche_du_dossier(lib, &cands).await {
+                    if self.tmdb.tv_seasons(c.id).await.is_ok_and(|l| rel.seasons.iter().all(|s| l.contains(s))) {
+                        cands = vec![c];
+                    }
+                }
+            }
+        }
         if cands.is_empty() || !tmdb::is_confident(&cands) {
             // Série dont le dossier existe déjà dans la bibliothèque : lui seul tranche (homonymes, titre introuvable…).
             // Seulement si on garde les noms d'origine : renommer exige la bonne fiche pour les titres d'épisodes.
@@ -1006,6 +1109,18 @@ impl Planner {
                         if !rel.episodes.is_empty() && rel.episodes.iter().all(|e| lib.episodes.contains(&(*season, *e))) {
                             return Decision::Doublon { existant: lib.path.clone(), raison: "épisode déjà présent".into() };
                         }
+                    }
+                    if let Some(d) = self.dans_sa_saison(item, lib, &rel.seasons, false) {
+                        return d;
+                    }
+                    if let (true, Some(root)) = (lib.bare, lib.path.parent()) {
+                        // pas de fiche sûre : le dossier de la série prend le titre lu dans celui de sa saison
+                        let show = root.join(match lib.year {
+                            Some(y) => format!("{} ({y})", safe_name(&lib.title)),
+                            None => safe_name(&lib.title),
+                        });
+                        item.reunir = self.a_reunir(None, &[rel.title.as_str()], rel.year.or(lib.year), &show).await;
+                        return self.dans_le_dossier_de_serie(item, &show, &rel.seasons, &item.nom, None, vec![]);
                     }
                     if let Some(d) = self.episode_dir_decision(item, &lib.path, &rel.seasons, false) {
                         return d;
@@ -1079,10 +1194,10 @@ impl Planner {
             Some((from, to)) => (renumber_season(&item.nom, from, to), renames_for(&item.source, from, to)),
             None => (item.nom.clone(), vec![]),
         };
-        match self.find_series_years(&names, c.year, rel.year) {
+        match self.find_show(c.id, &names, c.year, rel.year).await {
             Some(lib) => {
                 if renum.is_none() {
-                    if let Some(d) = self.partial_decision(item, lib) {
+                    if let Some(d) = self.partial_decision(item, &lib) {
                         return d;
                     }
                 }
@@ -1104,20 +1219,18 @@ impl Planner {
                         Err(_) => Decision::ATrier { raison: format!("intégrale reçue, mais la série existe déjà (saisons {have:?})"), propositions: vec![lib.path.display().to_string()] },
                     };
                 }
-                // La série n'a qu'un dossier de saison posé à la racine : on crée son dossier de série « Titre (Année) »
-                // à côté, et la nouvelle saison y va (le regroupement y déplacera aussi l'ancienne, après validation).
-                if lib.bare {
-                    if let Some(root) = lib.path.parent() {
-                        let show = self.show_folder(c, root);
-                        let nouveau = !show.exists();
-                        if let Some(fmt) = self.cfg.naming.formats() {
-                            return self.name_series(item, c, &fmt, show, nouveau, renum, None, &props).await;
-                        }
-                        if let Some(d) = self.episode_dir_decision(item, &show, &seasons, renum.is_some()) {
-                            return d;
-                        }
-                        return Decision::Ranger { vers: episode_in_season_folder(&show, &item.source, &seasons, &final_name, renum.is_none()).unwrap_or_else(|| show.join(&final_name)), nouveau_dossier: nouveau, renumerotation: renum, renommages, fichiers: vec![] };
+                if let Some(d) = self.dans_sa_saison(item, &lib, &seasons, renum.is_some()) {
+                    return d;
+                }
+                // La série n'a que des saisons posées seules à la racine : on crée son dossier « Titre (Année) » à côté, la
+                // nouvelle saison y va, et les anciennes l'y rejoignent (sinon la série aurait deux dossiers).
+                if let (true, Some(root)) = (lib.bare, lib.path.parent()) {
+                    let show = self.show_folder(c, root);
+                    item.reunir = self.a_reunir(Some(c.id), &names, c.year, &show).await;
+                    if let Some(fmt) = self.cfg.naming.formats() {
+                        return self.name_series(item, c, &fmt, show.clone(), !show.exists(), renum, None, &props).await;
                     }
+                    return self.dans_le_dossier_de_serie(item, &show, &seasons, &final_name, renum, renommages);
                 }
                 if let Some(fmt) = self.cfg.naming.formats() {
                     return self.name_series(item, c, &fmt, lib.path.clone(), false, renum, Some(naming::detect_season_style(&lib.path)).flatten(), &props).await;
@@ -1303,7 +1416,7 @@ mod tests {
         }
         // (l'identification TMDB d'une intégrale n'est pas joignable en test : on appelle la comparaison directement)
         let nom = "Show.COMPLETE.MULTi.1080p-GRP".to_string();
-        let it = Item { source: root.clone(), entree: input.path.clone(), release: parser::parse(&nom), nom, reconnu: None, candidats: vec![], decision: Decision::Ignorer { raison: String::new() }, remplacement: None, termine: false };
+        let it = Item { source: root.clone(), entree: input.path.clone(), release: parser::parse(&nom), nom, reconnu: None, candidats: vec![], decision: Decision::Ignorer { raison: String::new() }, remplacement: None, termine: false, reunir: vec![] };
         let lib = pl.find_series(&["Show"], None).expect("série de la bibliothèque");
         let d = pl.partial_decision(&it, lib).expect("comparaison épisode par épisode");
         let Decision::Ranger { fichiers, .. } = &d else { panic!("{d:?}") };
@@ -1602,5 +1715,124 @@ mod tests {
         let b = series_target(&show, &[4], false, "Tulsa.King.S04E06.Le.Racket.Club.MULTi.1080p.AMZN.WEB.AV1-BYOR.mkv");
         assert_eq!(a.parent(), b.parent());
         assert_eq!(a.parent().unwrap(), show.join("Tulsa.King.S04.MULTi.1080p.WEBRip.AAC5.1.AV1-R3MiX"));
+    }
+
+    // ---------- une série, un dossier ----------
+
+    /// Faux Plex : (numéro TMDB, dossiers) de chaque série.
+    async fn faux_plex(series: Vec<(u64, Vec<&'static str>)>) -> String {
+        use axum::{extract::Path as P, routing::get, Json, Router};
+        let liste: Vec<serde_json::Value> = series.iter().enumerate().map(|(n, (id, _))| serde_json::json!({ "ratingKey": n.to_string(), "Guid": [{ "id": "imdb://tt1" }, { "id": format!("tmdb://{id}") }] })).collect();
+        let app = Router::new()
+            .route("/library/sections", get(|| async { Json(serde_json::json!({ "MediaContainer": { "Directory": [{ "key": "1", "type": "show" }, { "key": "2", "type": "movie" }] } })) }))
+            .route("/library/sections/1/all", get(move || async move { Json(serde_json::json!({ "MediaContainer": { "Metadata": liste } })) }))
+            .route("/library/metadata/:k", get(move |P(k): P<usize>| async move { Json(serde_json::json!({ "MediaContainer": { "Metadata": [{ "Location": series[k].1.iter().map(|d| serde_json::json!({ "path": format!("/vu/par/plex/{d}") })).collect::<Vec<_>>() }] } })) }));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        url
+    }
+
+    use crate::rangement::tmdb::fiches;
+
+    const FICHES: &[(u64, &str, &str, u16, u16, &[&str])] = &[
+        (1, "Old Dad!", "Old Dad!", 2005, 22, &[]),
+        (2, "Traverse", "Traverse", 2024, 2, &[]),
+        (3, "La Servante : Écarlate", "The Maid's Tale", 2017, 6, &["Maids Tale"]),
+        (4, "Rookie Bleu", "Rookie Bleu", 2010, 6, &[]),
+        (5, "Cat's Nine", "Cat's Nine", 2024, 2, &[]),
+        (6, "Cat's Nine", "Cat's Nine", 1983, 2, &[]),
+        (7, "Vengeances", "Totenfrau", 2022, 2, &["Woman of the Dead"]),
+    ];
+    const RECHERCHES: &[(&str, &[u64])] = &[("Old Dad", &[1]), ("Traverse", &[2]), ("Maids Tale", &[3]), ("Rookie Bleu", &[4]), ("Cats Nine", &[6, 5]), ("Woman of the Dead", &[7])];
+
+    fn labo_dossiers(t: &Path, plex: Option<String>) -> Planner {
+        let s = t.join("series");
+        touch(&s.join("Old Dad.S01-S17.MULTI.1080p.WEB.x264-FTMVHD/Old Dad.S01.MULTI-FTMVHD/Old.Dad.S01E01.mkv"), "x");
+        touch(&s.join("Old Dad.S01-S17.MULTI.1080p.WEB.x264-FTMVHD/Old.Dad.S21.MULTi-FW/Old.Dad.S21E01.mkv"), "x");
+        touch(&s.join("Traverse.S01.MULTi.1080p.WEB.H265-FW/Traverse.S01E01.mkv"), "x");
+        touch(&s.join("la servante ecarlate/S05/Maid.S05E01.mkv"), "x");
+        touch(&s.join("Une Nounou/Saison 1/Nounou.S01E01.mkv"), "x");
+        touch(&s.join("Cat's Nine.2024.S01.VOF.1080p-TyHD/Cats.Nine.S01E01.mkv"), "x");
+        touch(&s.join("woman of the dead/S01/Totenfrau.S01E01.mkv"), "x");
+        fiches(&t.join("data"), FICHES, RECHERCHES);
+        let mut cfg = crate::rangement::api::default_config();
+        cfg.data_dir = t.join("data");
+        cfg.language = "fr-FR".into();
+        cfg.destinations.insert(Category::Serie, s);
+        if let Some(url) = plex {
+            cfg.integrations.plex_url = url;
+            std::fs::write(t.join("data/secrets.json"), r#"{"plex":"jeton"}"#).unwrap();
+        }
+        let tmdb = Arc::new(Tmdb::new("x".into(), "fr-FR".into(), &cfg.data_dir).unwrap());
+        Planner::new(Arc::new(cfg), tmdb)
+    }
+
+    async fn arrive(pl: &Planner, t: &Path, nom: &str, fichier: Option<&str>) -> Item {
+        let a = t.join("arrivee");
+        touch(&match fichier { Some(f) => a.join(nom).join(f), None => a.join(nom) }, "neuf");
+        let input = Input { path: a.clone(), mode: "auto".into(), action: "copy".into(), settle_minutes: 0, masquer_ranges: true, suit_client: false };
+        pl.plan_one(&input, &a.join(nom)).await
+    }
+
+    fn va(it: &Item, t: &Path) -> (String, bool) {
+        match &it.decision {
+            Decision::Ranger { vers, nouveau_dossier, .. } => (vers.strip_prefix(t.join("series")).unwrap().to_string_lossy().replace('\\', "/"), *nouveau_dossier),
+            d => panic!("{} : {d:?}", it.nom),
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn une_nouvelle_saison_va_dans_le_dossier_de_sa_serie() {
+        let d = tempfile::tempdir().unwrap();
+        let t = d.path();
+        let plex = faux_plex(vec![(1, vec!["Old Dad.S01-S17.MULTI.1080p.WEB.x264-FTMVHD"]), (2, vec!["Traverse.S01.MULTi.1080p.WEB.H265-FW"]), (3, vec!["la servante ecarlate"]), (4, vec!["Une Nounou"]), (5, vec!["Cat's Nine.2024.S01.VOF.1080p-TyHD"])]).await;
+        let pl = labo_dossiers(t, Some(plex));
+
+        // un nom de téléchargement, mais toutes les saisons dedans : c'est le dossier de la série
+        let it = arrive(&pl, t, "Old.Dad.S22.MULTI.VFF.WEBRip.x265-KTH", Some("Old.Dad.S22E01.mkv")).await;
+        assert_eq!(va(&it, t), ("Old Dad.S01-S17.MULTI.1080p.WEB.x264-FTMVHD/Old.Dad.S22.MULTI.VFF.WEBRip.x265-KTH".into(), false));
+        assert!(it.reunir.is_empty());
+
+        // une saison posée seule : la série reçoit son dossier, et l'ancienne saison l'y rejoint
+        let it = arrive(&pl, t, "Traverse.S02.MULTi.1080p.AMZN.WEB.AV1-BYOR", Some("Traverse.S02E01.mkv")).await;
+        assert_eq!(va(&it, t), ("Traverse (2024)/Traverse.S02.MULTi.1080p.AMZN.WEB.AV1-BYOR".into(), true));
+        let s1 = "Traverse.S01.MULTi.1080p.WEB.H265-FW";
+        assert_eq!(it.reunir, [Paire { de: t.join("series").join(s1), vers: t.join("series/Traverse (2024)").join(s1) }]);
+        // un épisode qui manquait à cette saison va avec les autres, sans nouveau dossier
+        let it = arrive(&pl, t, "Traverse.S01E02.MULTi.1080p-X.mkv", None).await;
+        assert_eq!(va(&it, t), (format!("{s1}/Traverse.S01E02.MULTi.1080p-X.mkv"), false));
+        assert!(it.reunir.is_empty());
+        let it = arrive(&pl, t, "Traverse.S01E03.MULTi.1080p-X", Some("Traverse.S01E03.MULTi.1080p-X.mkv")).await;
+        assert!(matches!(&it.decision, Decision::Ranger { fichiers, .. } if fichiers.len() == 1 && fichiers[0].dst == t.join("series").join(s1).join("Traverse.S01E03.MULTi.1080p-X.mkv")), "{:?}", it.decision);
+
+        // un tout autre nom : Plex sait où est la série
+        let it = arrive(&pl, t, "Maids.Tale.S06.MULTi.1080p-X", Some("Maids.Tale.S06E01.mkv")).await;
+        assert_eq!(va(&it, t), ("la servante ecarlate/S06".into(), false));
+        // … mais pas quand il se trompe de série
+        let it = arrive(&pl, t, "Rookie.Bleu.S02.MULTi.1080p-X", Some("Rookie.Bleu.S02E01.mkv")).await;
+        assert_eq!(va(&it, t), ("Rookie Bleu (2010)/Rookie.Bleu.S02.MULTi.1080p-X".into(), true));
+
+        // deux séries du même nom : Plex dit laquelle est dans la bibliothèque (jamais un dossier de saison DANS un autre)
+        let it = arrive(&pl, t, "Cats.Nine.S02.FRENCH.1080p.WEBRip-FDRY", Some("Cats.Nine.S02E01.mkv")).await;
+        assert_eq!(va(&it, t), ("Cat's Nine (2024)/Cats.Nine.S02.FRENCH.1080p.WEBRip-FDRY".into(), true));
+        assert_eq!(it.reconnu.as_ref().map(|r| r.tmdb_id), Some(5));
+        assert_eq!(it.reunir.len(), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn sans_serveur_de_medias_les_autres_titres_de_la_fiche_servent() {
+        let d = tempfile::tempdir().unwrap();
+        let t = d.path();
+        let pl = labo_dossiers(t, None);
+        // la release porte le titre d'origine ; le dossier, le titre anglais
+        let it = Item { reconnu: None, ..arrive(&pl, t, "Woman.of.the.Dead.S02.MULTi.1080p-X", Some("Totenfrau.S02E01.mkv")).await };
+        assert_eq!(va(&it, t), ("woman of the dead/S02".into(), false));
+        assert_eq!(pl.find_show(7, &["Vengeances", "Totenfrau"], Some(2022), None).await.map(|e| e.name), Some("woman of the dead".into()));
+        assert_eq!(pl.find_show(4, &["Rookie Bleu"], Some(2010), None).await.map(|e| e.name), None);
+        // homonymes sans personne pour trancher : le dossier de la série prend le nom lu dans celui de sa saison
+        let it = arrive(&pl, t, "Cats.Nine.S02.FRENCH.1080p.WEBRip-FDRY", Some("Cats.Nine.S02E01.mkv")).await;
+        assert_eq!(va(&it, t), ("Cat's Nine (2024)/Cats.Nine.S02.FRENCH.1080p.WEBRip-FDRY".into(), true));
+        assert_eq!(it.reunir.len(), 1);
     }
 }

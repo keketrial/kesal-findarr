@@ -1,6 +1,6 @@
 //! Les routes /api (l'interface web les appelle telles quelles : mêmes adresses, mêmes réponses que l'ancienne version Node).
 use crate::pushes::{self, Event, Note};
-use crate::auth::{Reply, Verdict, Who};
+use crate::auth::{Auth, Reply, Verdict, Who};
 use crate::http::{AppError, Res};
 use crate::i18n::{self, t, tf};
 use crate::matching::Query;
@@ -118,15 +118,28 @@ pub async fn gate(State(st): S, ConnectInfo(peer): ConnectInfo<SocketAddr>, mut 
     let authorization = req.headers().get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     let agent = req.headers().get(header::USER_AGENT).and_then(|v| v.to_str().ok()).map(crate::journal::device).unwrap_or("?");
     let ctx = crate::net::context(&st.trust, req.headers(), &peer);
-    let mut resp = match st.auth.guard(&method, &path, &cookie, &authorization) {
+    let host = crate::net::host_of(req.headers());
+    let api = path == "/api" || path.starts_with("/api/");
+    let verdict = if api && st.auth.refuses_host(&host, !matches!(st.trust, crate::net::Trust::None)) {
+        Verdict::Deny(Auth::refused_host(&host))
+    } else if api && !matches!(method.as_str(), "GET" | "HEAD" | "OPTIONS") && !crate::net::own_page(req.headers()) {
+        Verdict::Deny(Reply { status: 403, body: json!({ "error": t("Refusé : cette demande ne vient pas de la page de l'appli.") }), cookie: None })
+    } else {
+        st.auth.guard(&method, &path, &cookie, &authorization)
+    };
+    let mut resp = match verdict {
         Verdict::Deny(r) => reply(r),
         Verdict::Pass(who) => {
             // Journal des sessions : les actions du propriétaire et ce qui échoue (ni les invités, ni l'assistant par MCP, ni le contenu envoyé).
             let noted = path.starts_with("/api/") && path != "/api/journal" && authorization.is_empty() && !is_guest(&who) && st.logs_sessions();
+            let guest = api && is_guest(&who);
             req.extensions_mut().insert(who);
             req.extensions_mut().insert(ctx);
             let begin = std::time::Instant::now();
-            let resp = next.run(req).await;
+            let mut resp = next.run(req).await;
+            if guest {
+                resp = without_addresses(resp).await;
+            }
             let code = resp.status().as_u16();
             if noted && (method != "GET" || code >= 400) {
                 st.journal.add(agent, &[(0, "serveur".into(), format!("{method} {path} → {code} ({} ms)", begin.elapsed().as_millis()))]);
@@ -137,7 +150,51 @@ pub async fn gate(State(st): S, ConnectInfo(peer): ConnectInfo<SocketAddr>, mut 
     let h = resp.headers_mut();
     h.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
     h.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
+    if !api {
+        h.insert("content-security-policy", PAGE_POLICY.clone());
+    }
     resp
+}
+
+/// Ce que la page a le droit de charger : ses propres fichiers, et les affiches de TMDB. Un script glissé dans un titre ne s'exécuterait
+/// pas. Une autre page ne peut pas afficher l'appli dans un cadre (elle ferait cliquer sans le savoir), sauf celles de FRAME_ANCESTORS.
+static PAGE_POLICY: LazyLock<HeaderValue> = LazyLock::new(|| page_policy(&std::env::var("FRAME_ANCESTORS").unwrap_or_default()));
+
+pub fn page_policy(frames: &str) -> HeaderValue {
+    let with = |frames: &str| format!("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://image.tmdb.org; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'{frames}");
+    // adresses séparées par des espaces ou des virgules ; un point-virgule ouvrirait une autre règle
+    let frames: String = frames.split([' ', ',', ';']).filter(|f| !f.is_empty()).map(|f| format!(" {f}")).collect();
+    HeaderValue::from_str(&with(&frames)).unwrap_or_else(|_| HeaderValue::from_str(&with("")).expect("règle fixe"))
+}
+
+/// Les messages d'erreur vus par un invité ne disent pas où sont les services de la maison (« connect ECONNREFUSED 10.0.0.5:32400 »).
+async fn without_addresses(resp: Response) -> Response {
+    static ADDRESS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)https?://[^\s\x22<>]+|(ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|ETIMEDOUT) [^\s,;)]+|\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b").unwrap());
+    fn clean(v: &mut Value) {
+        match v {
+            Value::Object(o) => o.iter_mut().for_each(|(k, x)| match x {
+                Value::String(s) if matches!(k.as_str(), "error" | "message" | "warning") => *s = ADDRESS.replace_all(s, |c: &regex::Captures| c.get(1).map_or("…", |m| m.as_str()).to_string()).into_owned(),
+                _ => clean(x),
+            }),
+            Value::Array(l) => l.iter_mut().for_each(clean),
+            _ => {}
+        }
+    }
+    if !resp.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|c| c.starts_with("application/json")) {
+        return resp;
+    }
+    let (mut parts, body) = resp.into_parts();
+    let Ok(bytes) = axum::body::to_bytes(body, usize::MAX).await else { return StatusCode::INTERNAL_SERVER_ERROR.into_response() };
+    let suspect = std::str::from_utf8(&bytes).is_ok_and(|t| (t.contains("\"error\"") || t.contains("\"message\"") || t.contains("\"warning\"")) && ADDRESS.is_match(t));
+    let bytes = match suspect.then(|| serde_json::from_slice::<Value>(&bytes)) {
+        Some(Ok(mut v)) => {
+            clean(&mut v);
+            parts.headers.remove(header::CONTENT_LENGTH);
+            Bytes::from(v.to_string())
+        }
+        _ => bytes,
+    };
+    Response::from_parts(parts, axum::body::Body::from(bytes))
 }
 
 // ------------------------------------------------------------------ routes
@@ -230,10 +287,6 @@ async fn not_found() -> Response {
 
 // ------------------------------------------------------------------ identification
 
-fn ctx_of(req_ctx: &crate::auth::Ctx) -> crate::auth::Ctx {
-    req_ctx.clone()
-}
-
 async fn auth_status(State(st): S, Extension(who): Me, Extension(ctx): Extension<crate::auth::Ctx>, headers: axum::http::HeaderMap) -> Response {
     // La route est ouverte : le garde n'a pas lu la session, on la lit ici.
     let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok()).unwrap_or("");
@@ -247,21 +300,14 @@ async fn auth_status(State(st): S, Extension(who): Me, Extension(ctx): Extension
     json_res(v)
 }
 
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
-    tokio::task::spawn_blocking(f).await.expect("tâche")
-}
-
 async fn auth_setup(State(st): S, Extension(ctx): Extension<crate::auth::Ctx>, Body(b): Body) -> Response {
     let lang = js_str(&b["lang"]);
     let known = i18n::SUPPORTED.contains(&lang.as_str());
     if known && !st.auth.is_set_up() {
         i18n::set_lang(&lang); // les messages d'erreur de cet écran aussi
     }
-    let r = blocking({
-        let st = st.clone();
-        move || st.auth.setup(&b, &ctx_of(&ctx))
-    })
-    .await;
+    let ip = ctx.ip.clone();
+    let r = Auth::hashed(&st, (!ctx.local).then_some(ip.as_str()), move |a| a.setup(&b, &ctx)).await;
     if r.status == 200 && known {
         {
             let mut cfg = st.config.write().unwrap();
@@ -281,7 +327,8 @@ async fn auth_setup(State(st): S, Extension(ctx): Extension<crate::auth::Ctx>, B
 }
 
 async fn auth_owner(State(st): S, Extension(ctx): Extension<crate::auth::Ctx>, Body(b): Body) -> Response {
-    reply(blocking(move || st.auth.change_owner(&b, &ctx)).await)
+    let ip = ctx.ip.clone();
+    reply(Auth::hashed(&st, Some(&ip), move |a| a.change_owner(&b, &ctx)).await)
 }
 
 /// Change le port de l'appli (hors Docker) : elle répond tout de suite sur le nouveau, et encore sur l'ancien jusqu'au redémarrage.
@@ -296,15 +343,17 @@ async fn set_port(State(st): S, Body(b): Body) -> Response {
 }
 
 async fn auth_login(State(st): S, Extension(ctx): Extension<crate::auth::Ctx>, Body(b): Body) -> Response {
-    reply(blocking(move || st.auth.login(&b, &ctx)).await)
+    let ip = ctx.ip.clone();
+    reply(Auth::hashed(&st, Some(&ip), move |a| a.login(&b, &ctx)).await)
 }
 
-async fn auth_logout(State(st): S) -> Response {
-    reply(st.auth.logout())
+async fn auth_logout(State(st): S, headers: axum::http::HeaderMap) -> Response {
+    reply(st.auth.logout(headers.get(header::COOKIE).and_then(|v| v.to_str().ok()).unwrap_or("")))
 }
 
 async fn auth_password(State(st): S, Extension(ctx): Extension<crate::auth::Ctx>, Body(b): Body) -> Response {
-    reply(blocking(move || st.auth.change_password(&b, &ctx)).await)
+    let ip = ctx.ip.clone();
+    reply(Auth::hashed(&st, Some(&ip), move |a| a.change_password(&b, &ctx)).await)
 }
 
 async fn guests_list(State(st): S) -> Response {
@@ -312,16 +361,13 @@ async fn guests_list(State(st): S) -> Response {
 }
 
 async fn guests_add(State(st): S, Body(b): Body) -> Response {
-    reply(blocking(move || st.auth.guest_add(&b)).await)
+    reply(Auth::hashed(&st, None, move |a| a.guest_add(&b)).await)
 }
 
 async fn guests_patch(State(st): S, Path(id): Path<String>, Body(b): Body) -> Response {
     let new_password = b.get("password").is_some();
-    let r = blocking({
-        let (st, id) = (st.clone(), id.clone());
-        move || st.auth.guest_patch(&id, &b)
-    })
-    .await;
+    let who = id.clone();
+    let r = Auth::hashed(&st, None, move |a| a.guest_patch(&who, &b)).await;
     // Nouveau mot de passe = accès repris : les anciens appareils ne reçoivent plus rien.
     if new_password && r.status == 200 {
         st.pushes.forget(&id);
@@ -330,27 +376,14 @@ async fn guests_patch(State(st): S, Path(id): Path<String>, Body(b): Body) -> Re
 }
 
 async fn guests_delete(State(st): S, Path(id): Path<String>) -> Response {
-    let (r, removed) = blocking({
-        let st = st.clone();
-        move || st.auth.guest_delete(&id).tap_id(&id)
-    })
-    .await;
-    if let Some(id) = removed {
+    let (r, removed) = st.auth.guest_delete(&id);
+    if removed {
         st.mylist.forget(&id);
         st.countries.forget(&id);
         st.plexlinks.forget(&id);
         st.pushes.forget(&id);
     }
     reply(r)
-}
-
-trait TapId {
-    fn tap_id(self, id: &str) -> (Reply, Option<String>);
-}
-impl TapId for (Reply, bool) {
-    fn tap_id(self, id: &str) -> (Reply, Option<String>) {
-        (self.0, self.1.then(|| id.to_string()))
-    }
 }
 
 // ------------------------------------------------------------------ réglages

@@ -1,5 +1,28 @@
 # Changelog
 
+## 2.8.0
+
+**Une série, un seul dossier.** L'appli créait parfois un nouveau dossier pour une saison alors que la série était déjà dans votre bibliothèque.
+
+- **Rangement : la nouvelle saison va dans le dossier que vous avez déjà**, même s'il porte un nom de téléchargement (« Titre.S01-S17.MULTI.1080p… »), un titre anglais ou un titre abrégé. Plex ou Jellyfin, s'il est branché, dit où est la série ; l'appli ne le croit que si le nom du dossier ressemble à l'un des titres de la fiche.
+- **Une saison 1 posée seule rejoint la saison 2** au moment du rangement : les deux vont dans « Titre (Année) ». La fiche de l'élément l'annonce avant, et un dossier encore partagé par votre client de téléchargement n'est pas touché.
+- **Un épisode qui manquait** à une saison posée seule va avec les autres, au lieu de créer un dossier à part.
+- **Nouvel onglet « Mise en ordre »** (il remplace « Regroupement ») : toutes vos séries sont comparées à TMDB, sans rien modifier. Il propose de réunir les séries éparpillées, de donner un vrai dossier aux saisons posées seules, et de renommer les dossiers comme Plex et Jellyfin les préfèrent. Vous acceptez une série ou tout un groupe.
+- **Ce qui est douteux est à part**, avec la raison, et n'est jamais compris dans « Tout corriger ». Pour une série non reconnue, « Choisir la série… » donne la bonne fiche.
+- Les dossiers de saison et les fichiers gardent leur nom, rien n'est supprimé, et chaque série s'annule d'un clic. L'historique du Rangement suit les déplacements.
+
+**Sécurité.** L'appli a été attaquée exprès, sur des copies jetables. Cinq faiblesses ont été trouvées et corrigées, chacune avec son test. Mise à jour conseillée à tous, surtout si votre appli est accessible depuis Internet.
+
+- **Essais de mots de passe** : envoyés tous en même temps, ils dépassaient la limite de cinq et occupaient beaucoup de mémoire. Ils sont maintenant comptés avant d'être vérifiés, et vérifiés deux par deux. Un invité ne peut plus remettre le compteur à zéro en se connectant à son propre compte.
+- **Page piégée** : une page ouverte sur un autre port de la même machine, ou sur un sous-domaine voisin, pouvait agir avec votre session. Les actions ne sont plus acceptées que depuis la page de l'appli.
+- **Premier lancement et `AUTH=off`** : un site quelconque pouvait choisir le mot de passe à votre place, ou utiliser l'appli sans mot de passe. Ce n'est plus possible. Avec `AUTH=off`, si vous ouvrez l'appli par un nom de domaine, réglez `TRUST_PROXY` ou la nouvelle variable `ALLOWED_HOSTS`.
+- **`TRUST_PROXY=true`** laissait un visiteur écrire lui-même son adresse. Il vaut maintenant `1` ; avec deux proxys à la suite, mettez `2`.
+- **`APP_PASSWORD`** : le changer déconnecte bien tous les appareils, comme annoncé.
+- **Déconnexion** : « Se déconnecter » ferme aussi la session sur le serveur ; une copie du cookie ne sert plus.
+- Les pages n'exécutent que les scripts de l'appli, et un invité ne voit plus l'adresse de vos services dans un message d'erreur.
+- L'appli ne s'affiche plus dans le cadre d'une autre page. Si vous l'affichez dans un tableau de bord (Organizr…), donnez son adresse dans la nouvelle variable `FRAME_ANCESTORS`.
+- Image Docker : systèmes de base à jour (Alpine 3.25, Node 24 pour la fabrication).
+
 ## 2.7.0
 
 **Ne plus rater une nouvelle saison.** Jusqu'ici, l'appli ne surveillait que les séries que vous aviez choisi de suivre.

@@ -34,7 +34,8 @@ pub struct LibEntry {
     /// Meilleure qualité vue dans ce dossier.
     pub best_quality: u32,
     /// Dossier de publication posé tel quel à la racine (« Titre.S01.MULTi.1080p-GROUPE ») : une saison (ou une
-    /// intégrale), pas un dossier de série qui rangerait ses saisons.
+    /// intégrale en vrac), pas un dossier de série qui rangerait ses saisons. Un « Titre.S01-S17…-GROUPE » qui contient
+    /// un dossier par saison est un vrai dossier de série, mal nommé : il ne compte pas ici.
     #[serde(default)]
     pub bare: bool,
 }
@@ -120,6 +121,12 @@ pub fn scan_folder(path: &Path, name: &str) -> LibEntry {
         if !video_paths.iter().any(|v| v.starts_with(&dir)) {
             continue;
         }
+        // un dossier par saison : intégrale, plusieurs saisons, ou une saison que le nom du dossier n'annonce pas
+        if let ([s], true, true) = (p.seasons.as_slice(), p.episodes.is_empty(), dir.parent() == Some(path)) {
+            if top.complete || top.seasons.len() > 1 || !top.seasons.contains(s) {
+                ent.bare = false;
+            }
+        }
         for s in &p.seasons {
             ent.seasons.insert(*s);
         }
@@ -153,11 +160,23 @@ mod tests {
         w("Les Griffin (1999)/Family.Guy.S01.MULTi.1080p.WEB.H264-FW/Family.Guy.S01E01.mkv");
         w("Anne with an E/Anne - S01 - Multi HEVC/Anne.S01E01.mkv");
         w("Baby Reindeer/Baby.Reindeer.S01E01.mkv");
+        // cas réels : un nom de téléchargement, mais un dossier par saison dedans (des saisons y ont été ajoutées depuis)
+        w("Old Dad.S01-S17.MULTI.1080p.WEB.x264-FTMVHD/Old Dad.S01.MULTI.1080p.WEB.x264-FTMVHD/Old.Dad.S01E01.mkv");
+        w("Old Dad.S01-S17.MULTI.1080p.WEB.x264-FTMVHD/Old.Dad.S18.MULTi.1080p.WEB.H264-FW/Old.Dad.S18E01.mkv");
+        w("Suits.INTEGRALE.MULTi.1080p-F5K/Suits.S01.MULTi.1080p-F5K/Suits.S01E01.mkv");
+        w("One Hill INTEGRALE WEBRip 1080p-Antrax/saison 6/One.Hill.S06E01.mkv");
+        // un dossier par épisode, ou la même saison une deuxième fois : toujours une seule saison
+        w("Berlin.S01.MULTi.1080p.WEB.x264-FW/Berlin.S01E01.MULTi.1080p.WEB.x264-FW/Berlin.S01E01.mkv");
+        w("Aliens.S01.2023.MULTI.1080P-NOTAG/S01/Aliens.S01E01.mkv");
         let by: std::collections::BTreeMap<_, _> = scan_series(t.path()).unwrap().into_iter().map(|e| (e.name.clone(), e.bare)).collect();
         assert!(by["Your.Friends.and.Neighbors.S01.MULTi.1080p.WEB.H265-FW"], "dossier de publication à la racine");
         assert!(by["American Dad.S01-S17.MULTI.TRUEFRENCH.1080p.WEB.x264-FTMVHD"], "pack de saisons");
         assert!(by["Friends.COMPLETE.X265.HEVC.1080p.MULTi.BLURAY.AvALoN"], "intégrale");
         assert!(!by["Les Griffin (1999)"] && !by["Anne with an E"] && !by["Baby Reindeer"], "vrais dossiers de série");
+        for n in ["Old Dad.S01-S17.MULTI.1080p.WEB.x264-FTMVHD", "Suits.INTEGRALE.MULTi.1080p-F5K", "One Hill INTEGRALE WEBRip 1080p-Antrax"] {
+            assert!(!by[n], "une saison par dossier, c'est un dossier de série : {n}");
+        }
+        assert!(by["Berlin.S01.MULTi.1080p.WEB.x264-FW"] && by["Aliens.S01.2023.MULTI.1080P-NOTAG"], "une seule saison");
     }
 
     #[test]

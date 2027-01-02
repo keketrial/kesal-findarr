@@ -121,18 +121,25 @@ impl Tmdb {
         }
         *self.requests.lock().unwrap() += 1;
         let url = format!("https://api.themoviedb.org/3{path}");
-        let mut req = self.http.get(&url).query(params);
-        if self.secret.starts_with("eyJ") {
-            req = req.bearer_auth(&self.secret);
-        } else {
-            req = req.query(&[("api_key", self.secret.as_str())]);
-        }
-        let resp = req.send().await.map_err(|e| anyhow!("TMDB injoignable : {}", e.without_url()))?;
-        let status = resp.status();
-        if status.as_u16() == 429 {
-            tokio::time::sleep(Duration::from_secs(2)).await;
-            return Err(anyhow!("TMDB : trop de requêtes (429), réessayer"));
-        }
+        let demande = || {
+            let req = self.http.get(&url).query(params);
+            if self.secret.starts_with("eyJ") { req.bearer_auth(&self.secret) } else { req.query(&[("api_key", self.secret.as_str())]) }
+        };
+        let mut essais = 0;
+        let (resp, status) = loop {
+            let resp = demande().send().await.map_err(|e| anyhow!("TMDB injoignable : {}", e.without_url()))?;
+            let status = resp.status();
+            if status.as_u16() != 429 {
+                break (resp, status);
+            }
+            // trop vite : on attend ce que TMDB demande (2 s s'il ne dit rien), puis on redemande
+            essais += 1;
+            if essais == 3 {
+                return Err(anyhow!("TMDB : trop de requêtes (429), réessayer"));
+            }
+            let s = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok()).unwrap_or(2u64);
+            tokio::time::sleep(Duration::from_secs(s.clamp(1, 10))).await;
+        };
         if !status.is_success() {
             return Err(anyhow!("TMDB a répondu {status} pour {path}"));
         }
@@ -205,6 +212,20 @@ impl Tmdb {
         }
     }
 
+    /// Tous les titres sous lesquels une fiche circule : les titres alternatifs, et le titre anglais, que TMDB range à part
+    /// et que portent la plupart des releases (« Another Self » pour « Le Chemin de l'olivier »).
+    pub async fn other_titles(&self, media: Media, id: u64) -> Vec<String> {
+        let mut v = self.alt_titles(media, id).await;
+        let (path, key) = match media {
+            Media::Movie => (format!("/movie/{id}"), "title"),
+            Media::Tv => (format!("/tv/{id}"), "name"),
+        };
+        if let Ok(r) = self.get(&path, &[("language", "en-US")]).await {
+            v.extend(r[key].as_str().filter(|t| !t.is_empty()).map(String::from));
+        }
+        v
+    }
+
     /// Vérifie que la clé fonctionne (ignore le cache).
     pub async fn test(&self) -> Result<()> {
         self.cache.lock().unwrap().entries.remove("/configuration");
@@ -263,7 +284,7 @@ impl Tmdb {
         if cands.first().map_or(false, |c| c.sim < 0.85) {
             let mut alts: HashMap<u64, Vec<String>> = HashMap::new();
             for c in cands.iter().take(6) {
-                alts.insert(c.id, self.alt_titles(c.media, c.id).await);
+                alts.insert(c.id, self.other_titles(c.media, c.id).await);
             }
             score_candidates_with(rel, &mut cands, &alts);
         }
@@ -338,6 +359,27 @@ pub fn is_confident(c: &[Candidate]) -> bool {
             a.sim >= 0.85 && (clear_gap || far_more_popular)
         }
     }
+}
+
+/// Fiches TMDB en cache (numéro, titre, titre d'origine, année, nombre de saisons, autres titres) : aucun appel réseau.
+#[cfg(test)]
+pub fn fiches(data: &std::path::Path, l: &[(u64, &str, &str, u16, u16, &[&str])], recherches: &[(&str, &[u64])]) {
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let fiche = |id: u64| {
+        let f = l.iter().find(|f| f.0 == id).unwrap();
+        serde_json::json!({ "id": id, "name": f.1, "original_name": f.2, "first_air_date": format!("{}-01-01", f.3), "popularity": 5.0, "genres": [], "seasons": (1..=f.4).map(|n| serde_json::json!({ "season_number": n })).collect::<Vec<_>>() })
+    };
+    let mut e = serde_json::Map::new();
+    for f in l {
+        e.insert(format!("/tv/{}&language=fr-FR", f.0), serde_json::json!([t, fiche(f.0)]));
+        e.insert(format!("/tv/{}&language=en-US", f.0), serde_json::json!([t, { "name": f.1 }]));
+        e.insert(format!("/tv/{}/alternative_titles", f.0), serde_json::json!([t, { "results": f.5.iter().map(|a| serde_json::json!({ "title": a })).collect::<Vec<_>>() }]));
+    }
+    for (q, ids) in recherches {
+        e.insert(format!("/search/tv&query={q}&language=fr-FR&include_adult=false"), serde_json::json!([t, { "results": ids.iter().map(|i| fiche(*i)).collect::<Vec<_>>() }]));
+    }
+    std::fs::create_dir_all(data).unwrap();
+    std::fs::write(data.join("tmdb-cache.json"), serde_json::json!({ "entries": e }).to_string()).unwrap();
 }
 
 #[cfg(test)]

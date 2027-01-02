@@ -6,7 +6,7 @@ const catName = (c) => t("cat_" + c);
 let S = { status: null, items: [], settings: null, view: "accueil", filter: "ranger" };
 
 async function api(path, opts) {
-  const o = Object.assign({ headers: { "Content-Type": "application/json" } }, opts || {});
+  const o = Object.assign({ headers: { "Content-Type": "application/json", "X-Findarr": "1" } }, opts || {});
   if (o.body && typeof o.body !== "string") o.body = JSON.stringify(o.body);
   const r = await fetch(path, o);
   if (!r.ok) throw Object.assign(new Error((await r.text()) || r.statusText), { status: r.status });
@@ -292,8 +292,9 @@ function itemCard(it, opts = {}) {
   let detail = "";
   switch (d.decision) {
     case "ranger":
-      tags.unshift(r && r.media === "movie" ? `<span class="tag ok">${tr`Sera rangé`}</span>` : `<span class="tag ok">${d.nouveau_dossier ? tr("Nouveau dossier") : tr("Dossier de la série existant")}</span>`);
-      detail = `<span class="path mono" title="${esc(d.vers)}">→ ${esc(short(d.vers, 90))}</span>` + treeOf(d.vers, it.source, d.nouveau_dossier);
+      tags.unshift(r && r.media === "movie" ? `<span class="tag ok">${tr`Sera rangé`}</span>` : `<span class="tag ok">${(it.reunir || []).length ? tr("Réunie avec vos autres saisons") : d.nouveau_dossier ? tr("Nouveau dossier") : tr("Dossier de la série existant")}</span>`);
+      detail = `<span class="path mono" title="${esc(d.vers)}">→ ${esc(short(d.vers, 90))}</span>` + treeOf(d.vers, it.source, d.nouveau_dossier)
+        + (it.reunir || []).map((p) => `<div class="muted" style="font-size:13px">${tr`Déjà chez vous, et déplacé dans ce même dossier`}${C} <span class="mono">${esc(p.de.split(/[\\/]/).pop())}</span></div>`).join("");
       if (d.renommages.length) {
         const renum = d.renumerotation ? tr`Renumérotation S${String(d.renumerotation[0]).padStart(2, "0")} → S${String(d.renumerotation[1]).padStart(2, "0")} · ` : "";
         const named = d.fichiers && d.fichiers.length;
@@ -468,17 +469,21 @@ function bindPick(root) {
 }
 function openSearch(nom) {
   const it = S.items.find((i) => i.nom === nom); if (!it) return;
-  $("#searchTitle").textContent = tr("Corriger la fiche");
-  $("#searchQ").value = it.release.title;
+  searchDialog(tr("Corriger la fiche"), it.release.title, it.release.seasons.length ? "tv" : "all", bindPick, nom);
+}
+/** Fenêtre de recherche TMDB ; `bind` branche les boutons « C'est celui-ci ». */
+function searchDialog(titre, q, kind, bind, nom = "") {
+  $("#searchTitle").textContent = titre;
+  $("#searchQ").value = q;
   $("#searchKind").innerHTML = `<option value="all">${tr`Films et séries`}</option><option value="tv">${tr`Séries`}</option><option value="movie">${tr`Films`}</option>`;
-  $("#searchKind").value = it.release.seasons.length ? "tv" : "all";
+  $("#searchKind").value = kind;
   $("#searchForm button").textContent = tr("Chercher");
   const run = async () => {
     $("#searchRes").innerHTML = `<p class="muted"><span class="spin"></span>${tr`Recherche…`}</p>`;
     try {
       const res = await api(`/api/rangement/tmdb/search?q=${encodeURIComponent($("#searchQ").value)}&kind=${$("#searchKind").value}`);
       $("#searchRes").innerHTML = res.length ? res.map((c) => candCard(c, nom)).join("") : `<p class="muted">${tr`Aucun résultat.`}</p>`;
-      bindPick($("#searchRes"));
+      bind($("#searchRes"));
     } catch (e) { $("#searchRes").innerHTML = `<p class="muted">${tr`Erreur`}${C} ${esc(e.message)}</p>`; }
   };
   $("#searchForm").onsubmit = (e) => { e.preventDefault(); run(); };
@@ -522,45 +527,88 @@ async function vHistory(v) {
   bindRun(v);
 }
 
-// ---------- Regroupement ----------
+// ---------- Mise en ordre : une série = un dossier, nommé comme sur TMDB ----------
+const base = (p) => String(p).split(/[\\/]/).pop();
+const RG = [
+  ["double", tr("Plusieurs dossiers pour la même série"), tr("Ils sont réunis en un seul.")],
+  ["saison", tr("Saisons posées seules"), tr("Chacune va dans le dossier de sa série, où la prochaine saison la rejoindra.")],
+  ["nom", tr("Dossiers à renommer"), tr("Le dossier prend le titre et l'année de TMDB. Ce qu'il contient ne change pas.")],
+  ["doute", tr("À regarder de plus près"), tr("Une proposition, mais quelque chose ne colle pas : à accepter une par une.")],
+];
+function rgRow(g, real) {
+  const x = g.groupe, d = x.deplacements;
+  const mot = { nom: tr("Renommer"), double: tr("Réunir"), saison: tr("Ranger"), doute: tr("Accepter") };
+  const go = real ? `<button class="btn small" data-rg="${esc(x.id)}">${mot[x.genre]}</button>` : "";
+  const simple = d.length === 1 && !x.raison;
+  const head = simple ? `<span class="mono muted">${esc(base(d[0].de))}</span><br>→ <b>${esc(base(x.dossier))}</b>${x.genre === "saison" ? `<span class="muted">/</span>` : ""}` : `<b>${esc(base(x.dossier))}</b>`;
+  return `<div class="rgrow"><div style="min-width:0;flex:1">${head}${x.raison ? `<div style="margin:4px 0"><span class="tag warn" style="white-space:normal">${esc(x.raison)}</span></div>` : ""}${simple ? "" : `<pre class="mono tree">${esc(g.arbre)}</pre>`}</div>${go}</div>`;
+}
 async function vRegroup(v) {
   const r = await api("/api/rangement/regroup");
   const real = !r.essai;
-  const gs = r.groupes;
-  const total = gs.reduce((n, g) => n + g.groupe.deplacements.length, 0);
-  const journal = r.journal || [];
-  v.innerHTML = `<h2>${tr`Regroupement des séries`}</h2>
-    <p class="lead">${tr`Certaines saisons sont posées en vrac dans la bibliothèque`} (<span class="mono">${tr`Titre.S01.MULTi.1080p-GROUPE`}</span>). ${tr`Ici, chacune est rangée dans le dossier de sa série, comme`} <span class="mono">${tr`Les Griffin`} (1999)/</span>. ${tr`Rien n'est renommé ni supprimé : un dossier est seulement déplacé d'un cran, et chaque regroupement s'annule d'un clic.`}</p>
-    <div class="actions"><input id="rgF" placeholder="${tr`Une seule série (facultatif)…`}" value="${esc(r.filtre || "")}" style="min-width:240px">
-      <button class="btn primary" id="rgGo" type="button" ${r.en_cours ? "disabled" : ""}>${r.en_cours ? tr`Préparation… ${r.fait}/${r.total}` : tr("Préparer le regroupement (essai à blanc)")}</button></div>
-    ${!real ? `<p class="muted">${tr`Mode simulation : on peut préparer et regarder, mais rien ne sera déplacé. Passez en Manuel pour valider.`}</p>` : ""}
-    ${!r.pret && !r.en_cours ? `<div class="empty"><b>${tr`Rien de préparé`}</b>${tr`Lancez d'abord une analyse (bouton en haut), puis la préparation. Elle ne déplace rien.`}</div>` : ""}
-    ${r.pret ? `<p><b>${gs.length}</b> ${tr`série(s) à regrouper`} · <b>${total}</b> ${tr`dossier(s) à déplacer · ${r.ecartes.length} écarté(s)`}</p>
-    ${gs.map((g) => `<div class="card"><div class="row" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><b>${esc(g.groupe.titre)}</b>${g.groupe.annee ? `<span class="muted">(${g.groupe.annee})</span>` : ""}<span class="tag info">${catName(g.groupe.categorie)}</span>${g.groupe.existe ? `<span class="tag ok">${tr`dossier de la série existant`}</span>` : `<span class="tag warn">${tr`nouveau dossier`}</span>`}</div>
-      <pre class="mono tree">${esc(g.arbre)}</pre>
-      <div class="actions">${real ? `<button class="btn small primary" data-rg="${esc(g.groupe.id)}">${tr`Valider ce regroupement`}</button>` : ""}</div></div>`).join("")}
-    ${r.ecartes.length ? `<details class="card"><summary><b>${tr`Écartés`}</b> <span class="muted">(${r.ecartes.length}) — ${tr`à regrouper à la main ou via « Corriger la fiche »`}</span></summary>${r.ecartes.map((e) => `<div class="mono" style="margin:6px 0">${esc(e.chemin)}<br><span class="muted">${esc(e.raison)}</span></div>`).join("")}</details>` : ""}` : ""}
-    ${journal.length ? `<h3>${tr`Déjà regroupés`}</h3>${journal.map((t) => `<div class="card"><div class="row" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><span class="tag ${t.statut === "fait" ? "ok" : ""}">${t.statut === "fait" ? tr("Regroupé") : tr("Annulé")}</span><b>${esc(t.titre)}</b><span class="muted">${new Date(t.t * 1000).toLocaleString(LANG)}</span></div>
-      ${t.paires.map((p) => `<div class="mono muted">${esc(p.de)}<br>→ ${esc(p.vers)}</div>`).join("")}
-      ${t.statut === "fait" ? `<div class="actions"><button class="btn small danger" data-rgundo="${esc(t.id)}">${tr`Annuler ce regroupement`}</button></div>` : ""}</div>`).join("")}` : ""}`;
+  const of = (k) => r.groupes.filter((g) => g.groupe.genre === k);
+  const ouverts = new Set([...v.querySelectorAll("details[data-rgk][open]")].map((e) => e.dataset.rgk));
+  const section = ([k, titre, aide]) => {
+    const l = of(k); if (!l.length) return "";
+    return `<details class="card" data-rgk="${k}" ${ouverts.has(k) || (!ouverts.size && k === "double") ? "open" : ""}><summary><b>${titre}</b> <span class="tag info">${l.length}</span></summary>
+      <p class="muted">${aide}</p>
+      ${real && k !== "doute" && l.length > 1 ? `<div class="actions" style="margin-bottom:10px"><button class="btn small primary" data-rgall="${k}">${tr`Tout corriger`} (${l.length})</button></div>` : ""}
+      ${l.map((g) => rgRow(g, real)).join("")}</details>`;
+  };
+  const journal = r.journal || [], faits = journal.filter((t) => t.statut === "fait").map((t) => t.id);
+  v.innerHTML = `<h2>${tr`Mettre mes séries en ordre`} ${helpBtn("regroupement")}</h2>
+    <p class="lead">${tr`Une série, un seul dossier, nommé comme sur TMDB`}${C} <span class="mono">${tr`Les Griffin`} (1999)/</span>. ${tr`C'est ce que Plex et Jellyfin reconnaissent le mieux, et l'appli y range ensuite les nouvelles saisons. L'analyse ne change rien : vous acceptez ce que vous voulez, et tout s'annule.`}</p>
+    <div class="actions" style="margin-bottom:12px"><input id="rgF" placeholder="${tr`Une seule série (facultatif)…`}" value="${esc(r.filtre || "")}" style="flex:1;width:auto;min-width:200px">
+      <button class="btn primary" id="rgGo" type="button" ${r.en_cours ? "disabled" : ""}>${r.en_cours ? `<span class="spin"></span>${r.total ? tr`Analyse… ${r.fait}/${r.total}` : tr("Analyse…")}` : tr("Analyser mes séries")}</button></div>
+    ${!real ? `<p class="muted">${tr`Mode simulation : on peut analyser et regarder, mais rien ne sera déplacé. Passez en Manuel pour corriger.`}</p>` : ""}
+    ${r.pret ? `<p>${r.groupes.length ? `<b>${r.groupes.length}</b> ${tr`série(s) à corriger`} · ` : `<b>${tr`Rien à corriger`}</b> · `}${tr`${r.en_ordre} déjà en ordre`}${r.ecartes.length ? ` · ${tr`${r.ecartes.length} non reconnue(s)`}` : ""}</p>
+    ${RG.map(section).join("")}
+    ${r.ecartes.length ? `<details class="card" data-rgk="ecartes" ${ouverts.has("ecartes") ? "open" : ""}><summary><b>${tr`Non reconnues`}</b> <span class="tag">${r.ecartes.length}</span></summary>${r.ecartes.map((e) => `<div class="rgrow"><div style="min-width:0;flex:1"><span class="mono">${esc(base(e.chemin))}</span><br><span class="muted">${esc(e.raison)}</span></div>${e.titre ? `<button class="btn small" data-rgfix="${esc(base(e.chemin))}" data-q="${esc(e.titre)}">${tr`Choisir la série…`}</button>` : ""}</div>`).join("")}</details>` : ""}` : ""}
+    ${journal.length ? `<details class="card" data-rgk="fait" ${ouverts.has("fait") ? "open" : ""}><summary><b>${tr`Déjà fait`}</b> <span class="tag">${journal.length}</span></summary>${faits.length > 1 ? `<div class="actions" style="margin:10px 0"><button class="btn small danger" data-rgundoall>${tr`Tout annuler`} (${faits.length})</button></div>` : ""}${journal.map((t) => `<div class="rgrow"><div style="min-width:0;flex:1"><b>${esc(t.titre)}</b> <span class="muted">${new Date(t.t * 1000).toLocaleString(LANG)}${t.statut === "fait" ? "" : " · " + tr("Annulé")}</span>
+      <details class="ren"><summary>${tr`Détail`}</summary>${t.paires.map((p) => `<div class="mono">${esc(p.de)}<br>→ ${esc(p.vers)}</div>`).join("")}</details></div>
+      ${t.statut === "fait" ? `<button class="btn small danger" data-rgundo="${esc(t.id)}">${tr`Annuler`}</button>` : ""}</div>`).join("")}</details>` : ""}`;
+  const changed = () => { invalidate("accueil", "bibliotheque", "plan", "historique"); vRegroup(v); };
   $("#rgGo", v).addEventListener("click", async () => {
     try { await api("/api/rangement/regroup/scan", { method: "POST", body: { filtre: $("#rgF", v).value } }); } catch (e) { toast(e.message); return; }
-    const poll = async () => { const x = await api("/api/rangement/regroup"); if (x.en_cours) { setTimeout(poll, 1500); const b = $("#rgGo", v); if (b) b.textContent = tr`Préparation… ${x.fait}/${x.total}`; } else vRegroup(v); };
-    poll();
+    vRegroup(v);
   });
-  if (r.en_cours) setTimeout(() => vRegroup(v), 2000);
-  v.querySelectorAll("[data-rg]").forEach((b) => b.addEventListener("click", async () => {
-    const g = gs.find((x) => x.groupe.id === b.dataset.rg);
-    if (!confirm(tr`Déplacer ${g.groupe.deplacements.length} dossier(s) dans « ${g.groupe.dossier.split(/[\\/]/).pop()} » ?\n\nRien n'est supprimé ni renommé, et c'est annulable. Plex re-scannera la série : l'historique de lecture peut être perdu pour ces épisodes.`)) return;
+  if (r.en_cours) setTimeout(() => { if (S.view === "regroupement") vRegroup(v); else dirty.add("regroupement"); }, 1500);
+  const avis = tr("Rien n'est supprimé, et chaque série s'annule d'un clic. Plex ou Jellyfin reliront ces dossiers : l'historique de lecture peut être perdu pour certains épisodes.");
+  const go = async (b, ids, question) => {
+    if (!confirm(question + "\n\n" + avis)) return;
+    b.disabled = true; b.textContent = tr("En cours…");
+    try {
+      const x = await api("/api/rangement/regroup/apply", { method: "POST", body: { ids } });
+      toast(x.erreurs.length ? tr`${x.faits} corrigée(s), ${x.erreurs.length} refusée(s) : voir le Journal` : tr`${x.faits} série(s) en ordre`);
+    } catch (e) { toast(tr("Refusé : ") + e.message); }
+    changed();
+  };
+  v.querySelectorAll("[data-rg]").forEach((b) => b.addEventListener("click", () => {
+    const g = r.groupes.find((x) => x.groupe.id === b.dataset.rg);
+    go(b, [b.dataset.rg], tr`Mettre « ${base(g.groupe.dossier)} » en ordre ?`);
+  }));
+  v.querySelectorAll("[data-rgall]").forEach((b) => b.addEventListener("click", () => {
+    const ids = of(b.dataset.rgall).map((g) => g.groupe.id);
+    go(b, ids, tr`Mettre ${ids.length} séries en ordre d'un coup ? Mieux vaut d'abord en essayer une seule, et regarder le résultat dans votre serveur de médias.`);
+  }));
+  v.querySelectorAll("[data-rgfix]").forEach((b) => b.addEventListener("click", () => searchDialog(tr("Choisir la série"), b.dataset.q, "tv", (root) => {
+    root.querySelectorAll("[data-pick]").forEach((p) => p.addEventListener("click", async () => {
+      p.disabled = true;
+      try { await api("/api/rangement/regroup/choice", { method: "POST", body: { nom: b.dataset.rgfix, tmdb_id: +p.dataset.id } }); toast(tr("Choix retenu : l'appli s'en souviendra")); $("#dlgSearch").close(); changed(); }
+      catch (e) { toast(tr("Erreur : ") + e.message); p.disabled = false; }
+    }));
+  })));
+  const undo = async (b, ids) => {
+    if (!confirm(tr("Remettre les dossiers à leur place et à leur nom d'origine ?") + (ids.length > 1 ? ` (${ids.length})` : ""))) return;
     b.disabled = true;
-    try { await api("/api/rangement/regroup/apply", { method: "POST", body: { id: b.dataset.rg } }); toast(tr("Regroupé")); invalidate("bibliotheque", "plan"); } catch (e) { toast(tr("Refusé : ") + e.message); }
-    vRegroup(v);
-  }));
-  v.querySelectorAll("[data-rgundo]").forEach((b) => b.addEventListener("click", async () => {
-    if (!confirm(tr("Remettre les dossiers à leur place d'origine ?"))) return;
-    try { await api("/api/rangement/regroup/undo", { method: "POST", body: { id: b.dataset.rgundo } }); toast(tr("Annulé")); invalidate("bibliotheque", "plan"); } catch (e) { toast(tr("Annulation refusée : ") + e.message); }
-    vRegroup(v);
-  }));
+    try {
+      const x = await api("/api/rangement/regroup/undo", { method: "POST", body: { ids } });
+      toast(x.erreurs.length ? tr`${x.faits} annulée(s), ${x.erreurs.length} refusée(s) : voir le Journal` : tr("Annulé"));
+    } catch (e) { toast(tr("Annulation refusée : ") + e.message); }
+    changed();
+  };
+  v.querySelectorAll("[data-rgundo]").forEach((b) => b.addEventListener("click", () => undo(b, [b.dataset.rgundo])));
+  v.querySelectorAll("[data-rgundoall]").forEach((b) => b.addEventListener("click", () => undo(b, faits)));
 }
 
 // ---------- Bibliothèque ----------

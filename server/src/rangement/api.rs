@@ -8,6 +8,7 @@ use crate::rangement::orders::Order;
 use crate::rangement::library::LibEntry;
 use crate::rangement::plan::{self, Choice, Decision, Item, Planner};
 use crate::rangement::tmdb::{Candidate, Media, Tmdb};
+use crate::rangement::regroup::{self, Paire};
 use crate::rangement::{norm, parser};
 use axum::extract::{Query, State};
 use axum::http::{header, StatusCode};
@@ -61,7 +62,13 @@ pub struct AppState {
     pub gate: tokio::sync::Semaphore,
     /// Regroupement des dossiers de saison à la racine (essai à blanc puis validation).
     pub regroup: StdMutex<RegroupState>,
-    pub regroup_journal: crate::rangement::regroup::Journal,
+    pub regroup_journal: regroup::Journal,
+    /// Dossiers de série déplacés depuis le démarrage : une analyse commencée avant a lu leurs anciens chemins.
+    pub deplaces: StdMutex<Vec<Vec<Paire>>>,
+    /// Pris pendant une mise en ordre : une analyse des séries lancée au même moment attend la fin pour lire la bibliothèque.
+    ordre: tokio::sync::Mutex<()>,
+    /// Une relecture de la bibliothèque attend déjà son tour : inutile d'en empiler une par série corrigée.
+    relecture: std::sync::atomic::AtomicBool,
     /// Lien avec le suivi de findarr, posé au démarrage (absent dans les essais du moteur seul).
     pub follow: std::sync::OnceLock<Follow>,
 }
@@ -84,7 +91,7 @@ pub struct RegroupState {
     pub total: usize,
     pub at: u64,
     pub filtre: String,
-    pub rapport: Option<crate::rangement::regroup::Rapport>,
+    pub rapport: Option<regroup::Rapport>,
 }
 
 impl AppState {
@@ -136,7 +143,10 @@ pub async fn build(cfg_path: PathBuf, data_dir: PathBuf) -> anyhow::Result<S> {
         queue: StdMutex::new(HashSet::new()),
         gate: tokio::sync::Semaphore::new(1),
         regroup: StdMutex::new(RegroupState::default()),
-        regroup_journal: crate::rangement::regroup::Journal::new(&data_dir),
+        regroup_journal: regroup::Journal::new(&data_dir),
+        deplaces: Default::default(),
+        ordre: Default::default(),
+        relecture: Default::default(),
         follow: Default::default(),
     });
     st.log("info", format!("Rangement démarré (kesal-findarr {})", env!("CARGO_PKG_VERSION")));
@@ -178,6 +188,7 @@ pub fn router(st: S) -> Router {
         .route("/regroup", get(api_regroup))
         .route("/regroup/scan", post(api_regroup_scan))
         .route("/regroup/apply", post(api_regroup_apply))
+        .route("/regroup/choice", post(api_regroup_choice))
         .route("/regroup/undo", post(api_regroup_undo))
         .route("/services/test", post(api_services_test))
         .route("/media-libraries", get(api_media_libraries))
@@ -277,6 +288,7 @@ async fn api_scan(State(st): State<S>) -> R<Value> {
 async fn run_scan(st: S) {
     st.log("info", "Analyse des dossiers d'arrivée…");
     let cfg = Arc::new(st.cfg.read().await.clone());
+    let deja_deplaces = st.deplaces.lock().unwrap().len();
     let demandes = st.orders.all();
     let orders: Vec<Order> = demandes.iter().filter(|o| o.motif.is_empty()).cloned().collect();
     let result: Result<(Arc<Planner>, Vec<Item>), String> = async {
@@ -308,7 +320,13 @@ async fn run_scan(st: S) {
             items.append(&mut wanted);
             let n = items.len();
             *st.planner.write().await = Some(planner);
-            *st.items.write().await = items;
+            {
+                let mut liste = st.items.write().await;
+                for paires in &st.deplaces.lock().unwrap()[deja_deplaces..] {
+                    items.iter_mut().for_each(|it| suivre_item(it, paires));
+                }
+                *liste = items;
+            }
             let c = cfg_now.clone();
             let _ = tokio::task::spawn_blocking(move || c.destinations.values().for_each(|root| { let _ = library_ready(&c.data_dir, root); })).await;
             {
@@ -393,9 +411,10 @@ async fn api_report(State(st): State<S>) -> R<Value> {
     for it in &items {
         let titre = it.reconnu.as_ref().map(|r| match r.annee { Some(a) => format!("{} ({a})", r.titre), None => r.titre.clone() });
         let (kind, vers, raison, nb, taille, changes) = match &it.decision {
-            Decision::Ranger { vers, renommages, fichiers: places, .. } => {
-                // « nouveau » = le dossier de destination n'existe pas encore sur le disque (vérifié, pas déduit).
-                let nouveau_dossier = &!vers.exists();
+            Decision::Ranger { vers, renommages, fichiers: places, nouveau_dossier, .. } => {
+                // Série : c'est le dossier de la SÉRIE qui est nouveau ou non, pas celui de la saison qui arrive. Film : le sien.
+                let serie = it.reconnu.as_ref().map_or(it.release.is_series_like(), |r| r.media == Media::Tv);
+                let nouveau_dossier = &if serie { *nouveau_dossier } else { !vers.exists() };
                 let lf = crate::rangement::plan::list_files(&it.source);
                 let nb = lf.len() as u64;
                 let taille: u64 = lf.iter().map(|(_, n)| *n).sum();
@@ -1164,7 +1183,10 @@ async fn run_followed(st: S) {
             continue;
         }
         let _permit = st.gate.acquire().await;
-        let ok = still_listed(&st, &it).await && run_one(&st, &it, false).await;
+        let ok = match still_listed(&st, &it).await {
+            Some(it) => run_one(&st, &it, false).await,
+            None => false,
+        };
         st.busy.lock().unwrap().remove(&it.nom);
         if ok {
             (follow.ranged)(it.reconnu.as_ref().map_or(it.nom.as_str(), |r| r.titre.as_str()));
@@ -1172,9 +1194,10 @@ async fn run_followed(st: S) {
     }
 }
 
-/// L'élément attendait peut-être derrière une longue copie : supprimé ou mis de côté entre-temps, on n'y touche plus.
-async fn still_listed(st: &S, it: &Item) -> bool {
-    st.items.read().await.iter().any(|x| x.nom == it.nom && x.entree == it.entree)
+/// L'élément attendait peut-être derrière une longue copie : supprimé ou mis de côté entre-temps, on n'y touche plus ; et si le
+/// dossier de sa série a bougé, c'est au nouvel endroit qu'il va.
+async fn still_listed(st: &S, it: &Item) -> Option<Item> {
+    st.items.read().await.iter().find(|x| x.nom == it.nom && x.entree == it.entree).cloned()
 }
 
 /// Range les éléments « À ranger » (un seul si `only` est donné). Une copie à la fois.
@@ -1200,7 +1223,7 @@ async fn run_ready(st: S, only: Option<String>, test: bool, alone: bool) {
             continue;
         }
         let _permit = st.gate.acquire().await;
-        if still_listed(&st, &it).await {
+        if let Some(it) = still_listed(&st, &it).await {
             run_one(&st, &it, test).await;
         }
         st.busy.lock().unwrap().remove(&it.nom);
@@ -1242,6 +1265,9 @@ async fn run_one(st: &S, it: &Item, test: bool) -> bool {
             Ok(Ok(entry)) => {
                 st.log("info", format!("Rangé : « {} » → {} ({} fichier(s), {})", it.nom, entry.vers.display(), entry.fichiers.len(), entry.fichiers.first().map(|f| f.methode.as_str()).unwrap_or("")));
                 st.history.add(entry);
+                if !test {
+                    reunir(st, it, &titre).await;
+                }
                 let mut items = st.items.write().await;
                 if input.masquer_ranges && !test {
                     // L'élément rangé disparaît tout de suite de la liste (il reste dans l'Historique).
@@ -1269,6 +1295,82 @@ async fn run_one(st: &S, it: &Item, test: bool) -> bool {
     st.log("erreur", format!("Échec du rangement de « {} » : {last_err}", it.nom));
     st.history.add(Entry { id: format!("e-{}", exec::unique_id()), t: now(), nom: it.nom.clone(), titre, categorie: cat, action: Action::from_str(&input.action), vers: vers.clone(), fichiers: vec![], dossiers_crees: vec![], taille_totale: 0, plan: false, remplaces: vec![], statut: "erreur".into(), motif: last_err });
     false
+}
+
+/// La série n'avait que des saisons posées seules à la racine : elles rejoignent son dossier, où la nouvelle vient d'arriver.
+/// Un échec ici n'enlève rien au rangement : il est noté, et l'onglet « Mise en ordre » propose la même chose.
+async fn reunir(st: &S, it: &Item, titre: &str) {
+    // la saison d'avant peut déjà avoir été déplacée (deux saisons rangées à la suite)
+    let paires: Vec<Paire> = it.reunir.iter().filter(|p| p.de.is_dir() && !p.vers.exists()).cloned().collect();
+    let Some(show) = paires.first().and_then(|p| p.vers.parent()).map(Path::to_path_buf) else { return };
+    let (st2, p2, titre2) = (st.clone(), paires.clone(), titre.to_string());
+    match tokio::task::spawn_blocking(move || regroup::reunir(&titre2, &show, &p2, &st2.regroup_journal)).await {
+        Ok(Ok(t)) => {
+            suivre(st, &paires).await;
+            st.log("info", format!("Regroupé : « {} » ({} dossier(s) déplacé(s))", t.titre, t.paires.len()));
+            relire(st);
+        }
+        Ok(Err(e)) => st.log("erreur", format!("« {titre} » est rangé, mais ses autres saisons n'ont pas pu le rejoindre : {e}")),
+        Err(e) => st.log("erreur", e.to_string()),
+    }
+}
+
+/// Des dossiers de la bibliothèque viennent de changer de place ou de nom : l'historique et la liste affichée les suivent.
+async fn suivre(st: &S, paires: &[Paire]) {
+    crate::rangement::serveur::oublier();
+    st.history.suivre(paires);
+    // noté avant de toucher à la liste : une analyse qui finit entre les deux corrige la sienne
+    st.deplaces.lock().unwrap().push(paires.to_vec());
+    st.items.write().await.iter_mut().for_each(|it| suivre_item(it, paires));
+}
+
+fn suivre_item(it: &mut Item, paires: &[Paire]) {
+    let bouge = |p: &mut PathBuf| {
+        if let Some(n) = regroup::suivre(p, paires) {
+            *p = n;
+        }
+    };
+    match &mut it.decision {
+        Decision::Ranger { vers, fichiers, .. } => {
+            bouge(vers);
+            fichiers.iter_mut().for_each(|f| bouge(&mut f.dst));
+        }
+        Decision::Doublon { existant, .. } => bouge(existant),
+        Decision::Fait { vers } => bouge(vers),
+        _ => {}
+    }
+    for r in it.remplacement.iter_mut() {
+        bouge(&mut r.ancre);
+        bouge(&mut r.vers);
+        for p in &mut r.paires {
+            p.placements.iter_mut().for_each(|x| bouge(&mut x.dst));
+            p.retraits.iter_mut().for_each(|x| bouge(&mut x.chemin));
+        }
+    }
+}
+
+/// Relit la bibliothèque (après l'analyse en cours, s'il y en a une).
+fn relire(st: &S) {
+    use std::sync::atomic::Ordering::SeqCst;
+    if st.relecture.swap(true, SeqCst) {
+        return;
+    }
+    let st = st.clone();
+    tokio::spawn(async move {
+        loop {
+            {
+                let mut sc = st.scan.lock().unwrap();
+                if !sc.running {
+                    sc.running = true;
+                    sc.error = None;
+                    break;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        }
+        st.relecture.store(false, SeqCst);
+        run_scan_guarded(st).await;
+    });
 }
 
 /// Les bibliothèques déjà vues avec du contenu (`bibliotheques.json`) : l'une d'elles soudain vide est un disque démonté,
@@ -1520,14 +1622,15 @@ async fn api_regroup(State(st): State<S>) -> R<Value> {
     let essai = st.cfg.read().await.essai;
     let groupes: Vec<Value> = rapport
         .as_ref()
-        .map(|r| r.groupes.iter().map(|g| json!({ "groupe": g, "arbre": crate::rangement::regroup::arbre(g) })).collect())
+        .map(|r| r.groupes.iter().map(|g| json!({ "groupe": g, "arbre": regroup::arbre(g) })).collect())
         .unwrap_or_default();
     let ecartes = rapport.as_ref().map(|r| r.ecartes.clone()).unwrap_or_default();
+    let (en_ordre, lus) = rapport.as_ref().map(|r| (r.en_ordre, r.dossiers_lus)).unwrap_or_default();
     let mut journal = st.regroup_journal.all();
     journal.reverse();
     Ok(Json(json!({
         "en_cours": running, "fait": done, "total": total, "date": at, "filtre": filtre, "essai": essai,
-        "pret": rapport.is_some(), "groupes": groupes, "ecartes": ecartes, "journal": journal,
+        "pret": rapport.is_some(), "groupes": groupes, "ecartes": ecartes, "en_ordre": en_ordre, "lus": lus, "journal": journal,
     })))
 }
 
@@ -1538,7 +1641,7 @@ struct RegroupScanReq {
 }
 
 async fn api_regroup_scan(State(st): State<S>, Json(req): Json<RegroupScanReq>) -> R<Value> {
-    let planner = st.planner.read().await.clone().ok_or_else(|| bad("la bibliothèque n'est pas encore lue : lancez d'abord une analyse"))?;
+    let tmdb = st.tmdb.read().await.clone().ok_or_else(|| bad("clé TMDB manquante"))?;
     {
         let mut g = st.regroup.lock().unwrap();
         if g.running {
@@ -1549,8 +1652,20 @@ async fn api_regroup_scan(State(st): State<S>, Json(req): Json<RegroupScanReq>) 
     let st2 = st.clone();
     tokio::spawn(async move {
         let filtre = Some(req.filtre.as_str()).filter(|f| !f.trim().is_empty());
+        // la bibliothèque est relue : des dossiers ont pu changer de nom depuis la dernière analyse, ici ou à la main
+        let planner = {
+            let _ordre = st2.ordre.lock().await;
+            let cfg = Arc::new(st2.cfg.read().await.clone());
+            match tokio::task::spawn_blocking(move || Planner::new(cfg, tmdb)).await {
+                Ok(p) => p,
+                Err(e) => {
+                    st2.regroup.lock().unwrap().running = false;
+                    return st2.log("erreur", e.to_string());
+                }
+            }
+        };
         let st3 = st2.clone();
-        let rap = crate::rangement::regroup::plan(&planner, filtre, &move |n, t| {
+        let rap = regroup::plan(&planner, filtre, &move |n, t| {
             let mut g = st3.regroup.lock().unwrap();
             g.done = n;
             g.total = t;
@@ -1563,14 +1678,43 @@ async fn api_regroup_scan(State(st): State<S>, Json(req): Json<RegroupScanReq>) 
         s.at = now();
         s.rapport = Some(rap);
         drop(s);
-        st2.log("info", format!("Regroupement préparé (essai à blanc) : {g} série(s) à regrouper, {e} écartée(s)"));
+        st2.log("info", format!("Séries analysées : {g} à mettre en ordre, {e} à vérifier à la main (rien n'a été modifié)"));
     });
     Ok(Json(json!({"ok": true})))
 }
 
 #[derive(Deserialize)]
+struct RegroupChoiceReq {
+    /// Nom du dossier de la série.
+    nom: String,
+    tmdb_id: u64,
+}
+
+/// « Choisir la série » : la fiche d'un dossier que l'analyse n'a pas su reconnaître. Puis l'analyse est refaite.
+async fn api_regroup_choice(State(st): State<S>, Json(req): Json<RegroupChoiceReq>) -> R<Value> {
+    let planner = st.planner.read().await.clone().ok_or_else(|| bad("lancez d'abord une analyse"))?;
+    let propose = st.regroup.lock().unwrap().rapport.as_ref().is_some_and(|r| r.ecartes.iter().any(|e| e.titre.is_some() && e.chemin.file_name().is_some_and(|n| n.to_string_lossy() == req.nom)));
+    if !propose {
+        return Err(bad("élément introuvable"));
+    }
+    planner.set_series_choice(&parser::parse(&req.nom), req.tmdb_id);
+    st.log("info", format!("Choix retenu pour « {} » : fiche TMDB {}", req.nom, req.tmdb_id));
+    let filtre = st.regroup.lock().unwrap().filtre.clone();
+    api_regroup_scan(State(st), Json(RegroupScanReq { filtre })).await
+}
+
+#[derive(Deserialize)]
 struct RegroupApplyReq {
+    #[serde(default)]
     id: String,
+    /// Plusieurs séries d'un coup (« Tout corriger »).
+    #[serde(default)]
+    ids: Vec<String>,
+}
+
+/// Aucune copie ne doit être en route pendant qu'un dossier change de nom : son fichier n'aurait plus où aller.
+fn aucune_copie(st: &S) -> Result<tokio::sync::SemaphorePermit<'_>, (StatusCode, String)> {
+    st.gate.try_acquire().map_err(|_| bad("une copie est en cours : réessayez quand elle sera finie"))
 }
 
 async fn api_regroup_apply(State(st): State<S>, Json(req): Json<RegroupApplyReq>) -> R<Value> {
@@ -1578,34 +1722,92 @@ async fn api_regroup_apply(State(st): State<S>, Json(req): Json<RegroupApplyReq>
     if cfg.essai {
         return Err(bad("en simulation, rien n'est déplacé : passez en mode Manuel"));
     }
-    let groupe = {
+    let ids: Vec<String> = req.ids.into_iter().chain([req.id]).filter(|i| !i.is_empty()).collect();
+    let groupes: Vec<regroup::Groupe> = {
         let g = st.regroup.lock().unwrap();
-        g.rapport.as_ref().and_then(|r| r.groupes.iter().find(|x| x.id == req.id).cloned())
+        let tous = g.rapport.as_ref().map(|r| r.groupes.as_slice()).unwrap_or(&[]);
+        ids.iter().filter_map(|i| tous.iter().find(|x| x.id == *i).cloned()).collect()
+    };
+    if groupes.is_empty() {
+        return Err(bad("série introuvable dans la préparation : relancez-la"));
     }
-    .ok_or_else(|| bad("série introuvable dans la préparation : relancez-la"))?;
-    let g2 = groupe.clone();
-    let st2 = st.clone();
-    let res = tokio::task::spawn_blocking(move || crate::rangement::regroup::appliquer(&g2, &st2.regroup_journal)).await.map_err(err500)?;
-    let trace = res.map_err(bad)?;
-    if let Some(r) = st.regroup.lock().unwrap().rapport.as_mut() {
-        r.groupes.retain(|x| x.id != groupe.id);
+    let planner = st.planner.read().await.clone();
+    let _seul = aucune_copie(&st)?;
+    let _ordre = st.ordre.lock().await;
+    let (mut faits, mut erreurs, mut roots) = (vec![], vec![], BTreeMap::new());
+    for g in groupes {
+        let (g2, st2) = (g.clone(), st.clone());
+        match tokio::task::spawn_blocking(move || regroup::appliquer(&g2, &st2.regroup_journal)).await.map_err(err500)? {
+            Ok(trace) => {
+                suivre(&st, &trace.paires).await;
+                // le dossier porte maintenant le nom de cette fiche : on la retient, TMDB a parfois des homonymes de la même année
+                if let Some(pl) = &planner {
+                    pl.set_series_choice(&parser::parse(&trace.dossier.file_name().unwrap_or_default().to_string_lossy()), g.tmdb_id);
+                }
+                if let Some(r) = st.regroup.lock().unwrap().rapport.as_mut() {
+                    r.groupes.retain(|x| x.id != g.id);
+                    r.en_ordre += 1;
+                }
+                st.log("info", format!("Regroupé : « {} » ({} dossier(s) déplacé(s))", trace.titre, trace.paires.len()));
+                if let Some(root) = g.dossier.parent() {
+                    roots.insert(root.to_path_buf(), g.categorie);
+                }
+                faits.push(trace.titre);
+            }
+            Err(e) if ids.len() == 1 => return Err(bad(e)),
+            Err(e) => {
+                st.log("erreur", format!("« {} » n'a pas pu être mis en ordre : {e}", g.titre));
+                erreurs.push(json!({ "titre": g.titre, "raison": e }));
+            }
+        }
     }
-    st.log("info", format!("Regroupé : « {} » ({} dossier(s) déplacé(s))", trace.titre, trace.paires.len()));
-    if let Some(root) = groupe.dossier.parent() {
-        let sec = Secrets::load(&cfg.data_dir);
-        for (ok, msg) in notify::refresh(&cfg, &sec, groupe.categorie, root).await {
+    let sec = Secrets::load(&cfg.data_dir);
+    for (root, cat) in roots {
+        for (ok, msg) in notify::refresh(&cfg, &sec, cat, &root).await {
             st.log(if ok { "info" } else { "erreur" }, msg);
         }
     }
-    Ok(Json(json!({"ok": true, "trace": trace})))
+    relire(&st);
+    Ok(Json(json!({"ok": true, "faits": faits.len(), "erreurs": erreurs})))
 }
 
-async fn api_regroup_undo(State(st): State<S>, Json(req): Json<UndoReq>) -> R<Value> {
-    let st2 = st.clone();
-    let id = req.id.clone();
-    tokio::task::spawn_blocking(move || crate::rangement::regroup::annuler(&id, &st2.regroup_journal)).await.map_err(err500)?.map_err(bad)?;
+async fn api_regroup_undo(State(st): State<S>, Json(req): Json<RegroupApplyReq>) -> R<Value> {
+    let ids: Vec<String> = req.ids.into_iter().chain([req.id]).filter(|i| !i.is_empty()).collect();
+    let _seul = aucune_copie(&st)?;
+    let _ordre = st.ordre.lock().await;
+    // du plus récent au plus ancien : une série a pu être corrigée deux fois
+    let faits: Vec<regroup::Trace> = st.regroup_journal.all().into_iter().rev().filter(|t| ids.contains(&t.id)).collect();
+    if faits.is_empty() {
+        return Err(bad("regroupement introuvable"));
+    }
+    let cfg = st.cfg.read().await.clone();
+    let (mut n, mut erreurs, mut roots) = (0, vec![], BTreeMap::new());
+    for f in faits {
+        let (st2, id) = (st.clone(), f.id.clone());
+        match tokio::task::spawn_blocking(move || regroup::annuler(&id, &st2.regroup_journal)).await.map_err(err500)? {
+            Ok(t) => {
+                suivre(&st, &regroup::inverse(&t.paires)).await;
+                n += 1;
+                if let Some((cat, root)) = destination_of(&cfg, &t.dossier) {
+                    roots.insert(root, cat);
+                }
+            }
+            Err(e) if ids.len() == 1 => return Err(bad(e)),
+            Err(e) => {
+                st.log("erreur", format!("« {} » n'a pas pu être remis comme avant : {e}", f.titre));
+                erreurs.push(json!({ "titre": f.titre, "raison": e }));
+            }
+        }
+    }
     st.log("info", "Regroupement annulé : les dossiers sont revenus à leur place");
-    Ok(Json(json!({"ok": true})))
+    let sec = Secrets::load(&cfg.data_dir);
+    for (root, cat) in roots {
+        for (ok, msg) in notify::refresh(&cfg, &sec, cat, &root).await {
+            st.log(if ok { "info" } else { "erreur" }, msg);
+        }
+    }
+    relire(&st);
+    Ok(Json(json!({"ok": true, "faits": n, "erreurs": erreurs})))
 }
 
 async fn api_services_test(State(st): State<S>) -> R<Value> {
@@ -1717,6 +1919,7 @@ mod tests {
                 decision: Decision::Ranger { vers: films.join(nom), nouveau_dossier: false, renumerotation: None, renommages: vec![], fichiers: vec![] },
                 remplacement: None,
                 termine: true,
+                reunir: vec![],
             }
         };
         *st.items.write().await = vec![film("Suivi.2020.mkv", 1), film("Autre.2020.mkv", 2)];
@@ -1755,7 +1958,7 @@ mod tests {
 
         // supprimé de la liste pendant qu'il attendait derrière une autre copie : ni copié, ni annoncé
         let parti = film("Parti.2020.mkv", 1);
-        assert!(!still_listed(&st, &parti).await);
+        assert!(still_listed(&st, &parti).await.is_none());
         // copie impossible : pas d'annonce
         let mut perdu = film("Perdu.2020.mkv", 1);
         perdu.source = arrivee.join("n-existe-pas.mkv");
@@ -1936,12 +2139,181 @@ mod tests {
     }
 }
 
+/// Une série, un dossier : du rangement à la mise en ordre, avec de vrais fichiers et les fiches TMDB en cache.
+#[cfg(test)]
+mod tests_dossier_de_serie {
+    use super::*;
+    use crate::rangement::tmdb::fiches;
+
+    fn touch(p: &Path) {
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, p.to_string_lossy().as_bytes()).unwrap();
+    }
+
+    async fn labo(t: &Path) -> S {
+        let (arrivee, series, data) = (t.join("in"), t.join("series"), t.join("data"));
+        std::fs::create_dir_all(&arrivee).unwrap();
+        std::fs::create_dir_all(&series).unwrap();
+        fiches(&data, &[(2, "Traverse", "Traverse", 2024, 3, &[]), (8, "Le Bleu", "Blue", 2020, 2, &[]), (9, "Blue", "Blue", 1999, 2, &[])], &[("Traverse", &[2]), ("traverse", &[2]), ("Blue Show", &[]), ("Blue", &[9, 8])]);
+        let st = build(t.join("config.toml"), data.clone()).await.unwrap();
+        {
+            let mut c = st.cfg.write().await;
+            c.essai = false;
+            c.auto_range = false;
+            c.language = "fr-FR".into();
+            c.destinations.insert(Category::Serie, series);
+            c.inputs = vec![Input { path: arrivee, mode: "auto".into(), action: "copy".into(), settle_minutes: 0, masquer_ranges: true, suit_client: false }];
+        }
+        *st.tmdb.write().await = Some(Arc::new(Tmdb::new("x".into(), "fr-FR".into(), &data).unwrap()));
+        st
+    }
+
+    async fn calme(st: &S) {
+        for _ in 0..200 {
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            if !st.scan.lock().unwrap().running && !st.regroup.lock().unwrap().running {
+                return;
+            }
+        }
+        panic!("analyse sans fin");
+    }
+
+    async fn vers(st: &S, nom: &str) -> Option<PathBuf> {
+        st.items.read().await.iter().find(|i| i.nom == nom).and_then(|i| match &i.decision { Decision::Ranger { vers, .. } => Some(vers.clone()), _ => None })
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn la_saison_d_avant_rejoint_la_nouvelle_et_tout_s_annule() {
+        let d = tempfile::tempdir().unwrap();
+        let t = d.path();
+        let st = labo(t).await;
+        let (s1, s2, ep) = ("Traverse.S01.MULTi.1080p.WEB.H265-FW", "Traverse.S02.MULTi.1080p.WEB.AV1-BYOR", "Traverse.S01E02.MULTi.1080p-X.mkv");
+        let series = t.join("series");
+        touch(&series.join(s1).join("Traverse.S01E01.mkv"));
+        touch(&t.join("in").join(s2).join("Traverse.S02E01.mkv"));
+        touch(&t.join("in").join(ep));
+        run_scan(st.clone()).await;
+        let show = series.join("Traverse (2024)");
+        assert_eq!(vers(&st, s2).await, Some(show.join(s2)));
+        assert_eq!(vers(&st, ep).await, Some(series.join(s1).join(ep)), "l'épisode va avec sa saison");
+
+        // les deux d'un coup : la saison 2 déplace la saison 1, et l'épisode la suit au lieu de recréer l'ancien dossier
+        run_ready(st.clone(), None, false, false).await;
+        calme(&st).await;
+        for f in [show.join(s1).join("Traverse.S01E01.mkv"), show.join(s1).join(ep), show.join(s2).join("Traverse.S02E01.mkv")] {
+            assert!(f.exists(), "{}", f.display());
+        }
+        assert_eq!(std::fs::read_dir(&series).unwrap().flatten().filter(|e| !e.file_name().to_string_lossy().starts_with('.')).count(), 1, "un seul dossier pour la série");
+        run_scan(st.clone()).await;
+        assert!(st.items.read().await.is_empty(), "rien n'est proposé à nouveau");
+
+        // l'historique défait le rangement là où les fichiers sont maintenant
+        let e = st.history.all().into_iter().find(|e| e.nom == ep).unwrap();
+        assert_eq!(e.fichiers[0].dst, show.join(s1).join(ep));
+        // puis le déplacement lui-même s'annule : la saison 1 revient à la racine, l'historique la suit
+        let j = st.regroup_journal.all();
+        assert_eq!(j.len(), 1);
+        let _ = api_regroup_undo(State(st.clone()), Json(serde_json::from_value(json!({ "id": j[0].id })).unwrap())).await.unwrap();
+        calme(&st).await;
+        assert!(series.join(s1).join("Traverse.S01E01.mkv").exists() && show.join(s2).exists() && !show.join(s1).exists());
+        assert_eq!(st.history.get(&e.id).unwrap().fichiers[0].dst, series.join(s1).join(ep));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn une_analyse_commencee_avant_un_deplacement_suit_les_dossiers() {
+        let d = tempfile::tempdir().unwrap();
+        let t = d.path();
+        let st = labo(t).await;
+        let (s1, ep) = ("Traverse.S01.MULTi.1080p.WEB.H265-FW", "Traverse.S01E02.MULTi.1080p-X.mkv");
+        touch(&t.join("series").join(s1).join("Traverse.S01E01.mkv"));
+        touch(&t.join("in").join(ep));
+        // la liste reste prise le temps du déplacement : l'analyse, déjà finie de lire, attend pour la remplacer
+        let bloque = st.items.write().await;
+        let scan = tokio::spawn(run_scan(st.clone()));
+        for _ in 0..200 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            if st.planner.read().await.is_some() { break }
+        }
+        let p = Paire { de: t.join("series").join(s1), vers: t.join("series/Traverse (2024)").join(s1) };
+        st.deplaces.lock().unwrap().push(vec![p.clone()]);
+        drop(bloque);
+        scan.await.unwrap();
+        assert_eq!(vers(&st, ep).await, Some(p.vers.join(ep)));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn mise_en_ordre_par_lot_refusee_en_simulation_et_pendant_une_copie() {
+        let d = tempfile::tempdir().unwrap();
+        let t = d.path();
+        let st = labo(t).await;
+        let series = t.join("series");
+        touch(&series.join("traverse/S01/Traverse.S01E01.mkv"));
+        touch(&series.join("Blue Show/S01/Blue.S01E01.mkv"));
+        run_scan(st.clone()).await;
+        let analyse = |st: S| async move { let _ = api_regroup_scan(State(st.clone()), Json(serde_json::from_value(json!({ "filtre": "" })).unwrap())).await.unwrap(); calme(&st).await; api_regroup(State(st)).await.unwrap().0 };
+        let r = analyse(st.clone()).await;
+        assert_eq!((r["groupes"].as_array().unwrap().len(), r["ecartes"][0]["titre"].as_str()), (1, Some("Blue Show")), "{r}");
+
+        // série non reconnue : la fiche choisie à la main, et l'analyse repart
+        let _ = api_regroup_choice(State(st.clone()), Json(RegroupChoiceReq { nom: "Blue Show".into(), tmdb_id: 8 })).await.unwrap();
+        calme(&st).await;
+        assert!(api_regroup_choice(State(st.clone()), Json(RegroupChoiceReq { nom: "../ailleurs".into(), tmdb_id: 8 })).await.is_err());
+        let r = api_regroup(State(st.clone())).await.unwrap().0;
+        let ids: Vec<String> = r["groupes"].as_array().unwrap().iter().map(|g| g["groupe"]["id"].as_str().unwrap().into()).collect();
+        assert_eq!(ids.len(), 2, "{r}");
+
+        let applique = |ids: Vec<String>| api_regroup_apply(State(st.clone()), Json(RegroupApplyReq { id: String::new(), ids }));
+        st.cfg.write().await.essai = true;
+        assert!(applique(ids.clone()).await.unwrap_err().1.contains("simulation"));
+        st.cfg.write().await.essai = false;
+        let copie = st.gate.acquire().await.unwrap();
+        assert!(applique(ids.clone()).await.unwrap_err().1.contains("copie"));
+        drop(copie);
+        assert!(series.join("traverse").exists());
+
+        // un dossier disparu entre-temps n'empêche pas les autres
+        std::fs::rename(series.join("traverse"), t.join("ailleurs")).unwrap();
+        let x = applique(ids).await.unwrap().0;
+        assert_eq!((x["faits"].as_u64(), x["erreurs"][0]["titre"].as_str()), (Some(1), Some("Traverse")), "{x}");
+        assert!(series.join("Le Bleu (2020)/S01/Blue.S01E01.mkv").exists());
+        calme(&st).await;
+        let r = analyse(st.clone()).await;
+        assert_eq!((r["groupes"].as_array().unwrap().len(), r["en_ordre"].as_u64()), (0, Some(1)), "{r}");
+
+        // tout remettre comme avant, d'un coup ; ce qui ne peut pas l'être est signalé sans bloquer le reste
+        std::fs::rename(t.join("ailleurs"), series.join("traverse")).unwrap();
+        let r = analyse(st.clone()).await;
+        let _ = applique(vec![r["groupes"][0]["groupe"]["id"].as_str().unwrap().into()]).await.unwrap();
+        calme(&st).await;
+        assert!(series.join("Traverse (2024)/S01/Traverse.S01E01.mkv").exists());
+        std::fs::create_dir(series.join("Blue Show")).unwrap();
+        let ids: Vec<String> = st.regroup_journal.all().into_iter().map(|t| t.id).collect();
+        let annule = |ids: Vec<String>| api_regroup_undo(State(st.clone()), Json(RegroupApplyReq { id: String::new(), ids }));
+        let x = annule(ids.clone()).await.unwrap().0;
+        assert_eq!((x["faits"].as_u64(), x["erreurs"][0]["titre"].as_str()), (Some(1), Some("Le Bleu (2020)")), "{x}");
+        assert!(series.join("traverse/S01/Traverse.S01E01.mkv").exists() && series.join("Le Bleu (2020)").exists());
+        std::fs::remove_dir(series.join("Blue Show")).unwrap();
+        assert!(annule(vec!["inconnu".into()]).await.is_err());
+        calme(&st).await;
+
+        // une analyse demandée pendant une mise en ordre attend la fin : elle voit les nouveaux noms
+        let ordre = st.ordre.lock().await;
+        let _ = api_regroup_scan(State(st.clone()), Json(RegroupScanReq { filtre: String::new() })).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        std::fs::rename(series.join("Le Bleu (2020)"), series.join("Blue Show")).unwrap();
+        drop(ordre);
+        calme(&st).await;
+        let r = api_regroup(State(st.clone())).await.unwrap().0;
+        assert_eq!(r["groupes"][0]["groupe"]["deplacements"][0]["de"], json!(series.join("Blue Show")), "{r}");
+    }
+}
+
 #[cfg(test)]
 mod tests_masquer {
     use super::*;
 
     fn item(nom: &str, entree: &Path, d: Decision) -> Item {
-        Item { source: entree.join(nom), entree: entree.to_path_buf(), nom: nom.into(), release: crate::rangement::parser::parse(nom), reconnu: None, candidats: vec![], decision: d, remplacement: None, termine: false }
+        Item { source: entree.join(nom), entree: entree.to_path_buf(), nom: nom.into(), release: crate::rangement::parser::parse(nom), reconnu: None, candidats: vec![], decision: d, remplacement: None, termine: false, reunir: vec![] }
     }
     fn entree(nom: &str, vers: &Path, statut: &str) -> Entry {
         Entry { id: "e".into(), t: 0, nom: nom.into(), titre: nom.into(), categorie: None, action: exec::Action::Copy, vers: vers.to_path_buf(), fichiers: vec![], dossiers_crees: vec![], taille_totale: 0, plan: false, remplaces: vec![], statut: statut.into(), motif: String::new() }
@@ -2109,6 +2481,7 @@ pub fn static_router() -> Router {
     Router::new()
         .route("/", get(|| async { ([(header::CACHE_CONTROL, "no-cache")], axum::response::Html(include_str!("web/index.html"))) }))
         .route("/app.js", js(include_str!("web/app.js")))
+        .route("/embed.js", js(include_str!("web/embed.js")))
         .route("/phrases.js", get(|| async { ([(CONTENT_TYPE, "text/javascript; charset=utf-8")], crate::rangement::lang::script()) }))
         .route("/i18n.js", js(include_str!("web/i18n.js")))
         .route("/style.css", get(|| async { ([(CONTENT_TYPE, "text/css; charset=utf-8")], include_str!("web/style.css")) }))

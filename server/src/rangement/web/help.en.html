@@ -73,8 +73,17 @@
 </ol>
 <p>If the login is refused several times, qBittorrent blocks the address for a few minutes: wait before trying again.</p>
 
-<h3 id="regroupement">Regrouping shows</h3>
-<p>A season placed as is at the top level of the library (<code>Title.S01.MULTi.1080p-GROUP</code>) is not in a show folder. When a later season arrives, it goes into a real <code>Title (Year)/</code> folder created next to it. The <b>Regrouping</b> tab prepares, <b>as a dry run</b>, moving the older seasons into that same folder, with the exact tree. You approve show by show (Manual mode). Nothing is renamed or deleted, and each regrouping can be undone with one click. Plex or Jellyfin then rescan the show: the watch history of these episodes may be lost.</p>
+<h3 id="regroupement">Tidying up your shows</h3>
+<p>One show, one folder, named as on TMDB: <code>Title (Year)/</code>. This is what Plex and Jellyfin recognize best, and it is where the app puts new seasons. The <b>Tidy up</b> tab analyzes your whole library, <b>without changing anything</b>, and sorts its suggestions:</p>
+<ul>
+  <li><b>Several folders for the same show</b>: they are merged into one.</li>
+  <li><b>Seasons on their own</b> (<code>Title.S01.MULTi.1080p-GROUP</code> at the top level): each one goes into its show's folder.</li>
+  <li><b>Folders to rename</b>: the folder takes the title and year from TMDB.</li>
+  <li><b>Worth a closer look</b>: something does not add up (year, same episodes twice, Plex or Jellyfin disagreeing). Accept them one by one.</li>
+  <li><b>Not recognized</b>: “Choose the show…” sets the right entry, and the analysis runs again.</li>
+</ul>
+<p>You accept show by show, or a whole group with “Fix all” (Manual or Auto mode). Season folders and files keep their names, nothing is deleted, and each show can be undone with one click. A folder still shared by your download client is left as is. Plex or Jellyfin then rescan these folders: the watch history of some episodes may be lost. Try a single show first.</p>
+<p><b>When organizing</b>, it is automatic: when season 2 arrives and season 1 lies on its own at the top level, both end up in the same folder. The item's card says so before you approve.</p>
 
 <h3 id="docker">Docker</h3><span id="securite"></span><span id="mcp"></span>
 <p>The app only sees the folders mounted in its container. Mount <b>a single parent folder</b> that contains the downloads <i>and</i> the library: copies are then instant and take no extra space. With two separate mounts, each file is fully copied, even on the same disk.</p>

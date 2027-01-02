@@ -98,7 +98,7 @@ fn translate(v: &mut Value, d: &Dict) {
                 match x {
                     Value::String(s) if MESSAGES.contains(&k.as_str()) => *s = d.say(s),
                     Value::String(s) if k == "arbre" => {
-                        for w in ["(nouveau dossier)", "déplacé depuis"] {
+                        for w in ["(nouveau dossier)", "déplacé depuis", "s'appelait"] {
                             let w = w.trim_matches(['(', ')']);
                             *s = s.replace(w, d.exact.get(w).map_or(w, |t| t));
                         }

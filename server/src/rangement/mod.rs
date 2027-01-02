@@ -17,6 +17,7 @@ pub mod plan;
 pub mod qbit;
 pub mod regroup;
 pub mod replace;
+pub mod serveur;
 pub mod tmdb;
 
 use std::path::PathBuf;

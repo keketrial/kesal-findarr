@@ -32,7 +32,9 @@ services:
       - APP_PASSWORD=${APP_PASSWORD:-}
       - AUTH=${AUTH:-}                    # off = aucun mot de passe (seulement derrière un proxy d'authentification)
       - APP_LANG=${APP_LANG:-}            # fr, en ou es : langue avant la première visite
-      - TRUST_PROXY=${TRUST_PROXY:-}
+      - ALLOWED_HOSTS=${ALLOWED_HOSTS:-}  # avec AUTH=off et sans TRUST_PROXY : noms de domaine acceptés, séparés par des virgules
+      - FRAME_ANCESTORS=${FRAME_ANCESTORS:-}  # tableaux de bord autorisés à afficher l'appli dans un cadre (adresses)
+      - TRUST_PROXY=${TRUST_PROXY:-}      # nombre de proxys devant l'appli (1 derrière un proxy inverse)
       - PUBLIC_URL=${PUBLIC_URL:-}
       - RELEASE_LANG=${RELEASE_LANG:-}
       - RANGEMENT=${RANGEMENT:-}          # off = pas d'onglet Rangement
