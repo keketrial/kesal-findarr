@@ -6,7 +6,7 @@ use crate::history::History;
 use crate::http::Res;
 use crate::i18n::{self, t, tf};
 use crate::jellyfin::Jellyfin;
-use crate::matching::{Owned, Query};
+use crate::matching::{Entry, Owned, Query};
 use crate::countries::Countries;
 use crate::mylist::MyList;
 use crate::plexlink::PlexLinks;
@@ -42,6 +42,7 @@ pub struct AppState {
     pub jellyfin: Jellyfin,
     pub history: Arc<History>,
     pub journal: crate::journal::Journal,
+    pub seasons: crate::seasons::Seasons,
     pub requests: Requests,
     /// Titres demandés qui viennent d'être rangés → numéro du dernier rangement (voir `announce_filed`).
     pub filed: Mutex<std::collections::HashMap<String, u64>>,
@@ -151,6 +152,7 @@ impl AppState {
             jellyfin: Jellyfin::new(),
             history: Arc::new(History::new(dir("history.json", "HISTORY_FILE"))),
             journal: crate::journal::Journal::new(dir("sessions.log", "SESSIONS_FILE")),
+            seasons: crate::seasons::Seasons::new(dir("seasons.json", "SEASONS_FILE")),
             requests: Requests::new(dir("requests.json", "REQUESTS_FILE")),
             filed: Default::default(),
             mylist: MyList::new(dir("mylist.json", "MYLIST_FILE")),
@@ -571,6 +573,21 @@ impl AppState {
             None => Ok(vec![]),
             Some("plex") => self.plex.season_versions(&self.c("plex.url"), &self.c("plex.token"), q, season, episode).await,
             Some(_) => self.jellyfin.season_versions(&self.c("jellyfin.url"), &self.c("jellyfin.key"), q, season, episode).await,
+        }
+    }
+
+    /// Toutes les séries du serveur, et la plus haute saison présente de chacune (par identifiant du serveur).
+    pub async fn media_series(&self) -> Res<(Vec<Entry>, std::collections::HashMap<String, i64>)> {
+        match self.active_server() {
+            None => Ok(Default::default()),
+            Some("plex") => {
+                let (url, token) = (self.c("plex.url"), self.c("plex.token"));
+                futures::try_join!(self.plex.library(&url, &token, true), self.plex.tops(&url, &token))
+            }
+            Some(_) => {
+                let (url, key) = (self.c("jellyfin.url"), self.c("jellyfin.key"));
+                futures::try_join!(self.jellyfin.library(&url, &key, true), self.jellyfin.tops(&url, &key))
+            }
         }
     }
 

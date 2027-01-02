@@ -173,6 +173,26 @@ impl Jellyfin {
         Ok(SeasonsOnServer { present: true, rating_key: found.rating_key, seasons })
     }
 
+    /// La plus haute saison présente de chaque série (par identifiant Jellyfin). On lit les épisodes : la liste des saisons ne distingue pas
+    /// celles dont Jellyfin affiche seulement les épisodes « manquants ».
+    pub async fn tops(&self, base: &str, key: &str) -> Res<HashMap<String, i64>> {
+        const PAGE: usize = 2000;
+        let (mut out, mut start) = (HashMap::<String, i64>::new(), 0);
+        loop {
+            let (from, limit) = (start.to_string(), PAGE.to_string());
+            let r = get(base, key, "/Items", &[("IncludeItemTypes", "Episode"), ("Recursive", "true"), ("IsMissing", "false"), ("EnableImages", "false"), ("EnableUserData", "false"), ("EnableTotalRecordCount", "false"), ("SortBy", "SortName"), ("StartIndex", &from), ("Limit", &limit)]).await?;
+            let items = r["Items"].as_array().map(|a| a.as_slice()).unwrap_or(&[]);
+            for e in items.iter().filter(|e| e["LocationType"].as_str() != Some("Virtual")) {
+                let top = out.entry(js_str(&e["SeriesId"])).or_default();
+                *top = (*top).max(as_i64(&e["ParentIndexNumber"]).unwrap_or(0));
+            }
+            if items.len() < PAGE {
+                return Ok(out);
+            }
+            start += PAGE;
+        }
+    }
+
     pub async fn presence(&self, base: &str, key: &str, items: &[Value]) -> Res<Vec<Value>> {
         let (movies, shows) = futures::try_join!(self.library(base, key, false), self.library(base, key, true))?;
         Ok(presence_in(&movies, &shows, items))

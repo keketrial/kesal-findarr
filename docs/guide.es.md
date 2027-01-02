@@ -32,6 +32,8 @@ Arriba, el punto de cada servicio está verde cuando la conexión funciona, rojo
 4. Para cada título seguido, elige **Auto: descargar y ordenar** o **Manual: avisarme** (aparece entonces un botón «Descargar» cuando está disponible). Si no tocas nada, es Auto.
 5. En la página de inicio (pestaña Búsqueda), un aviso **🔔 Novedades** anuncia un episodio nuevo, una temporada nueva o una película estrenada entre tus títulos seguidos. Permanece 14 días; ✕ lo oculta. Un clic abre la ficha del título.
 
+**¿Y las series que no sigues?** Si Plex o Jellyfin está configurado, la página de inicio muestra también **📺 Nuevas temporadas de tus series**: una vez al día, toda tu biblioteca se compara con TMDB. Para cada temporada que te falta, la aplicación dice si tu indexador la tiene, con tres botones: **📥 Descargar** (si la temporada aún está en emisión, el resto queda en seguimiento), **＋ Seguir**, o **No me interesa** para las series que has dejado (se pueden volver a mostrar, al final de la lista). Recibes un aviso cuando una nueva temporada está disponible en el idioma y el códec exigidos. Una temporada que tuviste y borraste no se propone. Para desactivarlo todo: ⚙️ Ajustes → Servidor multimedia.
+
 Cada 15 minutos (ajustable de 15 minutos a 2 horas en los ajustes de la descarga automática), la aplicación lee las últimas novedades del indexador (una sola petición) y solo busca un título si aparece ahí, más una búsqueda real al día. Un título que ya está en Plex no se vuelve a descargar, ni uno ya enviado.
 
 Salvaguardas: CAM/TS ignorados, 48 h de espera antes de aceptar 720p, 6 envíos como máximo por pasada. **Comprobar ahora** fuerza una búsqueda; el interruptor **Activado / En pausa** lo detiene todo.

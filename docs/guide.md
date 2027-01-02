@@ -32,6 +32,8 @@ En haut de page, la pastille de chaque service est verte quand la connexion marc
 4. Pour chaque titre suivi, choisissez **Auto : télécharger et ranger** ou **Manuel : me prévenir** (un bouton « Télécharger » apparaît alors quand il est disponible). Sans rien toucher, c'est Auto.
 5. Sur la page d'accueil (onglet Recherche), un bandeau **🔔 Nouveautés** annonce un nouvel épisode, une nouvelle saison ou un film sorti parmi vos titres suivis. Il reste 14 jours ; ✕ le masque. Un clic ouvre la fiche du titre.
 
+**Et les séries que vous ne suivez pas ?** Si Plex ou Jellyfin est réglé, l'accueil affiche aussi **📺 Nouvelles saisons de vos séries** : une fois par jour, toute votre bibliothèque est comparée avec TMDB. Pour chaque saison qui vous manque, l'appli dit si elle est disponible chez votre indexeur, avec trois boutons : **📥 Télécharger** (pour une saison en cours, la suite est suivie en même temps), **＋ Suivre**, ou **Ça ne m'intéresse pas** pour les séries que vous avez arrêtées (on peut les remettre, en bas de la liste). Vous êtes prévenu quand une nouvelle saison devient disponible dans la langue et le codec exigés. Une saison que vous avez eue puis effacée n'est pas proposée. Pour tout couper : ⚙️ Réglages → Serveur de médias.
+
 Toutes les 15 minutes (réglable de 15 minutes à 2 heures, dans les réglages du téléchargement automatique), l'application lit les derniers ajouts de l'indexeur (une seule demande) et ne cherche un titre que s'il y apparaît, plus une vraie recherche par jour. Un titre déjà sur Plex n'est jamais repris, ni un titre déjà envoyé.
 
 Garde-fous : CAM/TS ignorés, 48 h d'attente avant d'accepter du 720p, 6 envois au plus par passage. **Vérifier maintenant** force une recherche ; l'interrupteur **Activé / En pause** arrête tout.

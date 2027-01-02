@@ -32,6 +32,8 @@ At the top, each service's dot is green when the connection works, red when it f
 4. For each followed title, choose **Auto: download and file** or **Manual: notify me** (a “Download” button then appears once it is available). If you change nothing, it is Auto.
 5. On the home page (Search tab), a **🔔 News** banner announces a new episode, a new season or a released movie among the titles you follow. It stays for 14 days; ✕ hides it. Click it to open the title.
 
+**What about shows you do not follow?** If Plex or Jellyfin is set up, the home page also shows **📺 New seasons of your shows**: once a day, your whole library is compared with TMDB. For each season you are missing, the app says whether your indexer has it, with three buttons: **📥 Download** (for a season still airing, the rest is followed at the same time), **＋ Follow**, or **Not interested** for shows you have given up on (they can be put back, at the bottom of the list). You are told when a new season becomes available in the required language and codec. A season you once had and then deleted is not offered. To turn it all off: ⚙️ Settings → Media server.
+
 Every 15 minutes (adjustable from 15 minutes to 2 hours in the automatic download settings) the app reads the indexer's latest additions (a single request) and only searches a title if it shows up there, plus one real search a day. A title already on Plex is never taken again, nor one already sent.
 
 Safeguards: CAM/TS ignored, 48 h wait before accepting 720p, at most 6 sends per pass. **Check now** forces a search; the **On / Paused** switch stops everything.

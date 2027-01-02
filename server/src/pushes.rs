@@ -45,6 +45,7 @@ pub struct Settings {
     pub on_request: bool,
     pub on_download: bool,
     pub on_follow: bool,
+    pub on_season: bool,
     pub ha_url: String,
     pub ha_token: String,
     pub ha_service: String,
@@ -54,7 +55,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { on_request: true, on_download: true, on_follow: true, ha_url: String::new(), ha_token: String::new(), ha_service: String::new(), ntfy_url: String::new(), discord_url: String::new() }
+        Settings { on_request: true, on_download: true, on_follow: true, on_season: true, ha_url: String::new(), ha_token: String::new(), ha_service: String::new(), ntfy_url: String::new(), discord_url: String::new() }
     }
 }
 
@@ -72,6 +73,8 @@ pub enum Event {
     Download,
     /// Nouveautés des titres suivis : disponible (mode Manuel) ou copié dans la bibliothèque (mode Auto).
     Follow,
+    /// Une saison plus récente d'une série de la bibliothèque est disponible (voir `seasons.rs`).
+    Season,
 }
 
 /// Une notification : titre, texte et écran de l'appli à ouvrir quand on la touche (« /#requests »).
@@ -259,7 +262,7 @@ impl Pushes {
     /// Réglages tels que la page les affiche : le jeton et le lien Discord (qui permet d'écrire dans le salon) ne sont jamais renvoyés.
     pub fn public_settings(&self) -> Value {
         let s = self.settings();
-        json!({ "onRequest": s.on_request, "onDownload": s.on_download, "onFollow": s.on_follow, "haUrl": s.ha_url, "haService": s.ha_service, "haTokenSet": !s.ha_token.is_empty(), "ntfyUrl": s.ntfy_url, "discordSet": !s.discord_url.is_empty() })
+        json!({ "onRequest": s.on_request, "onDownload": s.on_download, "onFollow": s.on_follow, "onSeason": s.on_season, "haUrl": s.ha_url, "haService": s.ha_service, "haTokenSet": !s.ha_token.is_empty(), "ntfyUrl": s.ntfy_url, "discordSet": !s.discord_url.is_empty() })
     }
 
     /// Enregistre les champs envoyés. Jeton et lien Discord vides = gardés (« discordRemove » efface le lien) ; un jeton n'est valable que
@@ -273,6 +276,9 @@ impl Pushes {
         }
         if let Some(v) = b["onFollow"].as_bool() {
             s.on_follow = v;
+        }
+        if let Some(v) = b["onSeason"].as_bool() {
+            s.on_season = v;
         }
         if let Some(v) = b["onDownload"].as_bool() {
             s.on_download = v;
@@ -391,6 +397,7 @@ impl Pushes {
             Event::Request => s.on_request,
             Event::Download => s.on_download,
             Event::Follow => s.on_follow,
+            Event::Season => s.on_season,
         }) {
             return;
         }

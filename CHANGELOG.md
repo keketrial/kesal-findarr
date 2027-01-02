@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.7.0
+
+**Ne plus rater une nouvelle saison.** Jusqu'ici, l'appli ne surveillait que les séries que vous aviez choisi de suivre.
+
+- **📺 Nouvelles saisons de vos séries**, sur l'accueil : une fois par jour, toutes les séries de votre Plex ou Jellyfin sont comparées avec TMDB. Les saisons sorties après votre dernière s'affichent, avec ce qui est disponible chez votre indexeur (version, taille, sources).
+- **Trois boutons** : « 📥 Télécharger » (pour une saison en cours, la suite est suivie en même temps), « ＋ Suivre », et « Ça ne m'intéresse pas » pour les séries que vous avez arrêtées. On peut les remettre.
+- **Une notification** quand une nouvelle saison devient disponible dans la langue et le codec que vous voulez. Ce qui manquait déjà le premier jour est dans la liste, sans notification.
+- Les saisons sorties depuis plus d'un an sont à part, et ne sont cherchées chez l'indexeur que si vous le demandez.
+- Une saison que vous avez eue puis effacée n'est pas proposée.
+- **Rien n'est téléchargé tout seul.** Tout se coupe dans ⚙️ Réglages → Serveur de médias.
+
 ## 2.6.0
 
 - **Rangement : la pastille part dès que vous cliquez sur « Ranger »**, sans attendre la fin de la copie. Un élément en cours de copie est marqué « Copie en cours… » et n'a plus de bouton.

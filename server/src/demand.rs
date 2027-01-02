@@ -81,6 +81,11 @@ fn sent(st: &AppState) -> Vec<(String, String)> {
     st.history.list().iter().filter(|h| h["t"].as_str().unwrap_or("") >= since.as_str()).map(|h| (js_str(&h["key"]), js_str(&h["name"]))).collect()
 }
 
+/// Parmi ces saisons, celles dont quelque chose est parti récemment au téléchargement.
+pub fn sent_seasons(st: &AppState, key: &str, seasons: &[Season]) -> HashSet<i64> {
+    sent(st).iter().filter(|(k, _)| k == key).flat_map(|(_, name)| covers(name, seasons)).map(|(s, _)| s).filter(|s| seasons.iter().any(|x| x.number == *s)).collect()
+}
+
 /// Quelque chose est-il parti récemment au téléchargement pour cette demande ?
 pub fn under_way(st: &AppState, r: &Request) -> bool {
     sent(st).iter().any(|(k, _)| *k == r.key())

@@ -6,6 +6,7 @@ import Seasons from './Seasons';
 import History from './History';
 import Requests, { seasonList } from './Requests';
 import Tutorial from './Tutorial';
+import NewSeasons from './NewSeasons';
 import Notifications, { installed, leaveDevice } from './Notifications';
 import NotifyTip from './NotifyTip';
 import Invite, { genPassword } from './Invite';
@@ -22,7 +23,7 @@ const CLIENT_NAMES = { qbittorrent: 'qBittorrent', transmission: 'Transmission',
 // Adresse d'exemple d'un service sur la même machine : sous Docker, « localhost » désignerait le conteneur.
 const here = status => (status?.docker === false ? 'http://localhost' : 'http://host.docker.internal');
 const CLIENT_PORTS = { qbittorrent: ':8080', transmission: ':9091', deluge: ':8112' };
-const EMPTY = { tmdbKey: '', indexerName: '', indexerUrl: '', indexerKey: '', tmdbLanguage: '', tmdbRegion: '', qbitUrl: '', qbitUser: '', qbitPass: '', qbitSavepath: '', qbitCategory: '', downloader: 'qbittorrent', dlFolder: '', dlPaths: '', plexUrl: '', plexToken: '', jellyfinUrl: '', jellyfinKey: '', mediaServer: 'plex', speed: '', processingTime: '', releaseLang: 'fr', publicUrl: '', gName: '', gPw: '', gDl: false, backups: null, searchEmpty: false };
+const EMPTY = { tmdbKey: '', indexerName: '', indexerUrl: '', indexerKey: '', tmdbLanguage: '', tmdbRegion: '', qbitUrl: '', qbitUser: '', qbitPass: '', qbitSavepath: '', qbitCategory: '', downloader: 'qbittorrent', dlFolder: '', dlPaths: '', plexUrl: '', plexToken: '', jellyfinUrl: '', jellyfinKey: '', mediaServer: 'plex', speed: '', processingTime: '', releaseLang: 'fr', newSeasons: true, publicUrl: '', gName: '', gPw: '', gDl: false, backups: null, searchEmpty: false };
 
 function Field({ label, value, onChange, type = 'text', placeholder }) {
   return (
@@ -416,6 +417,7 @@ function App() {
   const [account, setAccount] = useState({ available: false, linked: false, name: '' }); // compte Plex relié (invité) ; url = accord en attente
   const [smsg, setSmsg] = useState(null);       // message de la page Réglages
   const [alerts, setAlerts] = useState([]);   // nouveautés des titres suivis
+  const [newSeasons, setNewSeasons] = useState(null); // saisons sorties après celles de la bibliothèque (propriétaire)
   const [notice, setNotice] = useState(null);   // confirmation affichée sous l'en-tête, quel que soit l'écran
   const [title, setTitle] = useState('');
   const [year, setYear] = useState('');
@@ -559,6 +561,9 @@ function App() {
 
   const loadAlerts = useCallback(() => { if (!isGuest) axios.get('/api/alerts').then(r => setAlerts(r.data.items || [])).catch(() => {}); }, [isGuest]);
   useEffect(() => { if (view === 'search') loadAlerts(); }, [view, loadAlerts]);
+  const loadSeasons = useCallback(() => { if (!isGuest) axios.get('/api/seasons').then(r => setNewSeasons(r.data)).catch(() => {}); }, [isGuest]);
+  useEffect(() => { if (view === 'search' && !selected) loadSeasons(); }, [view, selected, loadSeasons]); // au retour d'une fiche : ce qui vient de partir n'est plus à proposer
+  const sayDone = useCallback(text => setNotice({ type: 'ok', text }), []);
   useEffect(() => { const id = setInterval(loadAlerts, 10 * 60 * 1000); return () => clearInterval(id); }, [loadAlerts]);
   const dismissAlert = key => { setAlerts(a => a.filter(x => x.key !== key)); axios.post('/api/alerts/dismiss', { key }).catch(() => {}); };
   const [getting, setGetting] = useState(false);
@@ -592,7 +597,7 @@ function App() {
   }, [go]);
   // Notification touchée alors que l'appli est déjà ouverte : le service worker dit quel écran montrer.
   const openHash = useRef(null);
-  openHash.current = h => { const v = vfh(h); if (v === 'search') { goHome(); loadAlerts(); } else openTab(v); };
+  openHash.current = h => { const v = vfh(h); if (v === 'search') { goHome(); loadAlerts(); loadSeasons(); } else openTab(v); };
   useEffect(() => {
     const sw = navigator.serviceWorker;
     if (!sw) return;
@@ -627,7 +632,7 @@ function App() {
         qbitSavepath: data.qbitSavepath, qbitCategory: data.qbitCategory, downloader: data.downloader || 'qbittorrent', dlFolder: data.downloadFolder || '', dlPaths: data.downloadPaths || '', plexUrl: data.plexUrl, jellyfinUrl: data.jellyfinUrl,
         mediaServer: data.mediaServer || data.server || 'plex',
         speed: String(data.speed ?? ''), processingTime: String(data.processingTime ?? ''), releaseLang: data.releaseLang || 'fr',
-        backups: (data.indexerBackups || []).map(b => ({ name: b.name || '', url: b.url || '', key: '', keySet: b.keySet })), searchEmpty: !!data.indexerSearchEmpty
+        backups: (data.indexerBackups || []).map(b => ({ name: b.name || '', url: b.url || '', key: '', keySet: b.keySet })), searchEmpty: !!data.indexerSearchEmpty, newSeasons: data.newSeasons !== false
       }));
       if (data.lang !== getLang()) axios.post('/api/lang', { lang: getLang() }).catch(() => {});
       return data;
@@ -682,7 +687,7 @@ function App() {
         downloader: form.downloader, downloadFolder: form.dlFolder.trim(), downloadPaths: form.dlPaths.trim(),
         qbittorrent: { url: form.qbitUrl, user: form.qbitUser, pass: form.qbitPass, savepath: form.qbitSavepath, category: form.qbitCategory },
         mediaServer: form.mediaServer,
-        releaseLang: form.releaseLang,
+        releaseLang: form.releaseLang, newSeasons: form.newSeasons,
         publicUrl: form.publicUrl.trim(),
         plex: { url: form.plexUrl, token: form.plexToken },
         jellyfin: { url: form.jellyfinUrl, key: form.jellyfinKey },
@@ -896,10 +901,11 @@ function App() {
   // Suivi (téléchargement automatique) : même liste que le calendrier. Le titre ouvert se suit ou se retire en un clic.
   const [followed, setFollowed] = useState(null); // clés « movie123 » des titres suivis, null tant que non lues
   const [followErr, setFollowErr] = useState(null);
-  useEffect(() => {
+  const loadFollowed = useCallback(() => {
     if (isGuest || !canGet) return;
     axios.get('/api/watch').then(r => setFollowed((r.data.items || []).map(i => i.type + i.id))).catch(() => {});
-  }, [isGuest, canGet, reqs]); // répondre à une demande peut ajouter ou retirer un titre
+  }, [isGuest, canGet]);
+  useEffect(loadFollowed, [loadFollowed, reqs]); // répondre à une demande peut ajouter ou retirer un titre
   const toggleFollow = async it => {
     const key = it.type + it.id;
     const on = followed.includes(key);
@@ -1353,6 +1359,13 @@ function App() {
               <Field label={t('URL Plex')} value={form.plexUrl} onChange={set('plexUrl')} placeholder={here(status) + ':32400'} />
               <Field label={t('Token Plex') + (status?.plexTokenSet ? t(' (déjà enregistré)') : '')} type="password" value={form.plexToken} onChange={set('plexToken')} placeholder={status?.plexTokenSet ? t('•••••• (laisser vide pour garder)') : ''} />
             </>}
+            <label className="check" style={{ gridColumn: '1 / -1' }}>
+              <input type="checkbox" checked={form.newSeasons} onChange={e => set('newSeasons')(e.target.checked)} />
+              <span>
+                <b>{t('Me signaler les nouvelles saisons de mes séries')}</b>
+                <span className="small" style={{ display: 'block' }}>{t('Une fois par jour, toutes les séries de votre bibliothèque sont comparées avec TMDB. Les saisons qui vous manquent s\'affichent sur l\'accueil ; rien n\'est téléchargé tout seul.')}</span>
+              </span>
+            </label>
           </Group>
           {status?.rangement && <>
             <h2 className="sstep"><span>4</span>{t('Ranger dans la bibliothèque')} <em>{t('facultatif')}</em></h2>
@@ -1543,6 +1556,10 @@ function App() {
 
       {alerts.length > 0 && !results && !selected && !person && (
         <Alerts items={alerts} onOpen={openFromCalendar} onDismiss={dismissAlert} onDismissAll={dismissAllAlerts} onGet={getAlert} busy={getting} />
+      )}
+
+      {newSeasons && !results && !selected && !person && (
+        <NewSeasons data={newSeasons} site={site} canSearch={!noIndexer} onData={setNewSeasons} onOpen={openFromCalendar} onDone={sayDone} onFollowed={loadFollowed} />
       )}
 
       {msg && <div className={'banner ' + msg.type}>{msg.text}</div>}

@@ -195,6 +195,20 @@ impl Plex {
         Ok(SeasonsOnServer { present: true, rating_key: found.rating_key, seasons })
     }
 
+    /// La plus haute saison présente de chaque série (par ratingKey) : une seule demande par bibliothèque.
+    pub async fn tops(&self, base: &str, token: &str) -> Res<HashMap<String, i64>> {
+        let sections = get(base, token, "/library/sections", &[]).await?;
+        let mut out: HashMap<String, i64> = HashMap::new();
+        for section in arr(container(&sections), "Directory").iter().filter(|s| s["type"].as_str() == Some("show")) {
+            let all = get(base, token, &format!("/library/sections/{}/all", js_str(&section["key"])), &[("type", "3")]).await?;
+            for m in arr(container(&all), "Metadata") {
+                let top = out.entry(js_str(&m["parentRatingKey"])).or_default();
+                *top = (*top).max(as_i64(&m["index"]).unwrap_or(0));
+            }
+        }
+        Ok(out)
+    }
+
     /// Identifiant du serveur Plex (nécessaire pour construire un lien direct vers une fiche).
     pub async fn identity(&self, base: &str, token: &str) -> Res<String> {
         let r = send(client().get(format!("{base}/identity")).header("X-Plex-Token", token.trim()).header("Accept", "application/json"), 8_000).await?.json()?;

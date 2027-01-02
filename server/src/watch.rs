@@ -957,6 +957,11 @@ impl Watcher {
         true
     }
 
+    /// Première saison suivie d'une série (None : elle n'est pas suivie).
+    pub fn since(&self, key: &str) -> Option<i64> {
+        self.state.lock().unwrap().items.iter().find(|i| key_of(i) == key).map(since_season)
+    }
+
     /// Titres suivis en mode Auto : (série ?, numéro TMDB). Le Rangement les copie tout seul.
     pub fn automatic(&self) -> Vec<(bool, u64)> {
         let s = self.state.lock().unwrap();

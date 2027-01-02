@@ -73,6 +73,19 @@ async fn run() {
             }
         });
     }
+    // Séries de la bibliothèque : une fois par jour, a-t-on raté une nouvelle saison ? (le rythme est gardé d'un démarrage à l'autre)
+    {
+        let s = state.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(150)).await;
+            loop {
+                if s.seasons.due() {
+                    s.look_for_seasons().await;
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(10 * 60)).await;
+            }
+        });
+    }
     kesal_findarr::rangement::init(&state).await;
     let app = kesal_findarr::routes::router(state.clone()).into_make_service_with_connect_info::<SocketAddr>();
     let port = state.port.lock().unwrap().current;

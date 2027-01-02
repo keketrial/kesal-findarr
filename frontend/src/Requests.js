@@ -1,23 +1,13 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import axios from 'axios';
 import { t, date, locale } from './i18n';
+import { summary, confirmBig, sendAll } from './send';
 
 const when = ts => new Date(ts).toLocaleString(locale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 const kindName = type => (type === 'tv' ? t('Série') : t('Film'));
 // « · S02, S03 » quand la demande porte sur des saisons précises
 export const seasonList = r => (r.seasons && r.seasons.length ? ' · ' + r.seasons.map(n => 'S' + String(n).padStart(2, '0')).join(', ') : '');
-const uniq = l => [...new Set(l.filter(Boolean))].join('/');
 const slot = r => r.id + r.status; // une réponse par demande et par état
-const BIG_GB = 100; // au-delà, on redemande avant de tout télécharger
-
-// La version à prendre, en une ligne : « S01 E1-E8 · 1080p · H265 · MULTI · 12.40 Go · 34 sources ».
-const summary = a => {
-  const { items } = a;
-  return [
-    a.episodes, uniq(items.map(x => x.quality)), uniq(items.map(x => x.codec)), uniq(items.map(x => x.lang)), t('{size} Go', { size: a.sizeGB }),
-    t('🌱 {n} sources', { n: Math.min(...items.map(x => x.seeders)) }), items.length > 1 && t('{n} fichiers', { n: items.length })
-  ].filter(Boolean).join(' · ');
-};
 
 // Une demande : l'appli regarde elle-même si le titre est disponible, et ne propose que ce qui a un sens.
 // `a` : réponse de /check ; 'busy' tant qu'elle cherche ; { error } si elle n'a pas pu.
@@ -132,13 +122,8 @@ export default function Requests({ items, site, hasServer, onOpen, onStatus, onR
 
   // Télécharger ce qui est proposé : un fichier après l'autre, puis la demande est traitée (ou suivie, s'il reste des épisodes à venir).
   const get = async (r, a) => {
-    if (Number(a.sizeGB) >= BIG_GB && !window.confirm(t('« {title} » : {size} Go à télécharger ({what}). Continuer ?', { title: r.title, size: a.sizeGB, what: a.episodes || a.items[0].title }))) return;
-    let error = null;
-    for (let i = 0; i < a.items.length; i++) {
-      setWork({ id: r.id, a: i + 1, b: a.items.length });
-      try { await axios.post('/api/download', { releaseId: a.items[i].id, item: { type: r.type, id: r.tmdbId }, request: r.id }); } catch (e) { error = e.response?.data?.error || e.message; }
-      if (i + 1 < a.items.length) await new Promise(done => setTimeout(done, 1500));
-    }
+    if (!confirmBig(r.title, a)) return;
+    const error = await sendAll(a.items, { item: { type: r.type, id: r.tmdbId }, request: r.id }, (x, b) => setWork({ id: r.id, a: x, b }));
     if (error) {
       setWork({ id: r.id, error });
       check(r); // ce qui est parti ne sera plus proposé

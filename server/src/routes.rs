@@ -196,6 +196,11 @@ pub fn router(st: Arc<AppState>) -> Router {
         .route("/api/requests/mine/seen", post(requests_seen))
         .route("/api/requests/:id", post(requests_set).delete(requests_remove))
         .route("/api/requests/:id/check", get(requests_check))
+        // nouvelles saisons des séries de la bibliothèque
+        .route("/api/seasons", get(seasons_list))
+        .route("/api/seasons/run", post(seasons_run))
+        .route("/api/seasons/:id", post(seasons_set))
+        .route("/api/seasons/:id/check", get(seasons_check))
         // notifications
         .route("/api/notify", get(notify_get))
         .route("/api/notify/settings", post(notify_settings))
@@ -535,7 +540,7 @@ async fn get_config(State(st): S, Extension(me): Me) -> Response {
         "rangement": st.rangement.get().is_some(),
         "docker": crate::port::in_docker(), "port": Some(st.port.lock().unwrap()).filter(|p| p.editable).map(|p| p.current),
         "tmdbKeySet": set("tmdb.key"), "lang": i18n::get_lang(),
-        "speed": speed, "processingTime": processing, "sessionLog": st.logs_sessions()
+        "speed": speed, "processingTime": processing, "sessionLog": st.logs_sessions(), "newSeasons": st.wants_seasons()
     }))
 }
 
@@ -1467,11 +1472,14 @@ fn requests_view(st: &AppState) -> Response {
 /// ?fresh=1 : redemander à l'indexeur même si la réponse est récente.
 async fn requests_check(State(st): S, Path(id): Path<String>, q: Q) -> Response {
     let Some(r) = st.requests.get(&id) else { return err(StatusCode::NOT_FOUND, t("Introuvable")) };
-    let want = st.watcher().asks(&r.key());
-    let key = check_key(&st, &r);
-    let ttl = if q.get("fresh").is_some() { 0 } else { CHECK_MS };
-    let st2 = st.clone();
-    let found = st
+    res(availability(&st, &r, if q.get("fresh").is_some() { 0 } else { CHECK_MS }).await)
+}
+
+/// Ce qui est demandé est-il disponible, et que faut-il prendre ? Une réponse de moins de `ttl` ms est reprise telle quelle.
+pub(crate) async fn availability(st: &Arc<AppState>, r: &requests::Request, ttl: u64) -> Res<Value> {
+    let (want, key) = (st.watcher().asks(&r.key()), check_key(st, r));
+    let (st2, r) = (st.clone(), r.clone());
+    let mut v = st
         .cached(&key, ttl, async move {
             let f = demand::check(&st2, &r).await?;
             let bytes: f64 = f.items.iter().map(|x| x.size).sum();
@@ -1481,15 +1489,53 @@ async fn requests_check(State(st): S, Path(id): Path<String>, q: Q) -> Response 
                 "date": f.date, "originalTitle": f.original, "want": want, "at": now_ms()
             }))
         })
-        .await;
-    match found {
-        Ok(mut v) => {
-            v["paused"] = json!(!st.watcher().enabled());
-            if v["state"] == "noindexer" {
-                st.cache.lock().unwrap().shift_remove(&key); // dès qu'un indexeur est réglé, on regarde pour de vrai
-            }
-            json_res(v)
+        .await?;
+    v["paused"] = json!(!st.watcher().enabled());
+    if v["state"] == "noindexer" {
+        st.cache.lock().unwrap().shift_remove(&key); // dès qu'un indexeur est réglé, on regarde pour de vrai
+    }
+    Ok(v)
+}
+
+// ------------------------------------------------------------------ nouvelles saisons des séries de la bibliothèque
+
+async fn seasons_list(State(st): S) -> Response {
+    json_res(st.seasons_view())
+}
+
+/// « Vérifier maintenant » : le passage continue en arrière-plan, la page regarde où il en est.
+async fn seasons_run(State(st): S) -> Response {
+    let s = st.clone();
+    tokio::spawn(async move { s.look_for_seasons().await });
+    let mut v = st.seasons_view();
+    v["running"] = v["on"].clone(); // il vient de partir
+    json_res(v)
+}
+
+/// { hide: true | false } : « Ça ne m'intéresse pas » et son contraire. { follow: true } : suivre la série à partir de sa dernière saison.
+async fn seasons_set(State(st): S, Path(id): Path<String>, Body(b): Body) -> Response {
+    let done = if b["follow"] == true {
+        if !st.watcher().enabled() {
+            return err(StatusCode::CONFLICT, t("Le téléchargement automatique est en pause : réactivez-le dans l'onglet Calendrier."));
         }
+        match st.follow_seasons(&id).await {
+            Ok(done) => done,
+            Err(e) => return e500(e),
+        }
+    } else {
+        st.seasons.hide(&id, b["hide"] == true)
+    };
+    if !done {
+        return err(StatusCode::NOT_FOUND, t("Introuvable"));
+    }
+    st.alerts().invalidate();
+    json_res(st.seasons_view())
+}
+
+/// Ce qui est disponible maintenant pour une série (null : plus rien à proposer, elle est déjà sur le serveur ou en route).
+async fn seasons_check(State(st): S, Path(id): Path<String>) -> Response {
+    match st.check_seasons(&id, CHECK_MS).await {
+        Ok(v) => json_res(v.map_or(Value::Null, |x| x.0)),
         Err(e) => e500(e),
     }
 }

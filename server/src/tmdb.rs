@@ -155,8 +155,17 @@ impl Tmdb {
     }
 
     pub async fn tv_details(&self, key: &str, id: &str) -> Res<TvDetails> {
+        Ok(self.tv_card(key, id).await?.0)
+    }
+
+    /// Les saisons d'une série, avec de quoi l'afficher (titre, année, affiche).
+    pub async fn tv_card(&self, key: &str, id: &str) -> Res<(TvDetails, Value)> {
         Self::key_ok(key)?;
         let data = self.get(key, &format!("/tv/{}", enc(id)), &[]).await?;
+        let card = json!({
+            "title": first_str(&data, &["name", "original_name"]), "originalTitle": first_str(&data, &["original_name", "name"]),
+            "year": year_of(&data["first_air_date"]), "poster": poster(&data, IMG)
+        });
         let next = data.get("next_episode_to_air").filter(|v| v.is_object());
         let last = data.get("last_episode_to_air").filter(|v| v.is_object());
         let today = today();
@@ -181,7 +190,7 @@ impl Tmdb {
                 Season { number, name: sn["name"].clone(), episodes, year: year_of(&Value::String(air.clone())), air_date: air.clone(), upcoming: air.is_empty() || air > today, aired }
             })
             .collect();
-        Ok(TvDetails { id: data["id"].clone(), last: last_out, seasons })
+        Ok((TvDetails { id: data["id"].clone(), last: last_out, seasons }, card))
     }
 
     /// Titre d'origine et dates de sortie d'un film (gardés en mémoire comme les fiches du calendrier).

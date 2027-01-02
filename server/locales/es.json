@@ -171,5 +171,8 @@
  "{site} : adresse incorrecte. Avec Prowlarr, elle se termine par le numéro de l'indexeur : http://prowlarr:9696/1/": "{site}: dirección incorrecta. Con Prowlarr, termina con el número del indexador: http://prowlarr:9696/1/",
  "« {title} » sera téléchargé automatiquement dès que possible.": "«{title}» se descargará automáticamente en cuanto sea posible.",
  "« {title} » : ce qui est déjà sorti arrive, la suite sera téléchargée automatiquement.": "«{title}»: lo que ya ha salido está en camino; el resto se descargará automáticamente.",
- "« {title} » est en cours de téléchargement.": "«{title}» se está descargando."
+ "« {title} » est en cours de téléchargement.": "«{title}» se está descargando.",
+ "Nouvelle saison disponible": "Nueva temporada disponible",
+ "Nouvelles saisons disponibles": "Nuevas temporadas disponibles",
+ "{title} : saison {n}": "{title}: temporada {n}"
 }

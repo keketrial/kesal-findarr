@@ -24,6 +24,7 @@ pub mod rangement;
 pub mod release;
 pub mod requests;
 pub mod routes;
+pub mod seasons;
 pub mod state;
 pub mod store;
 pub mod tmdb;
